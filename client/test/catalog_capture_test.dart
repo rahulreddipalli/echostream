@@ -475,6 +475,8 @@ void main() {
       await controllerPress('menu');
       await tester.pump(const Duration(milliseconds: 280));
       await controllerPress('down');
+      await controllerPress('down');
+      await tester.pump(const Duration(milliseconds: 160));
       await writeFrame('$output/echostream-controller-settings.png');
       await controllerPress('b');
       await tester.pump(const Duration(milliseconds: 280));

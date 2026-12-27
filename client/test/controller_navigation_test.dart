@@ -92,6 +92,13 @@ void main() {
 
       await _button(tester, 'menu');
       expect(find.text('Video & display'), findsOneWidget);
+      await _button(tester, 'down');
+      await _button(tester, 'down');
+      await _button(tester, 'a');
+      expect(find.text('Video & display'), findsWidgets);
+      expect(find.text('Resolution'), findsOneWidget);
+      await _button(tester, 'b');
+      expect(find.text('Resolution'), findsNothing);
       await _button(tester, 'b');
       expect(find.text('Video & display'), findsNothing);
       await tester.tap(search);

@@ -1459,8 +1459,8 @@ class _EchoScreenState extends State<EchoScreen>
               excluding: covered,
               child: loaded
                   ? Stack(fit: StackFit.expand, children: [
-                    Offstage(offstage: compactSearch, child: ExcludeFocus(
-                      excluding: compactSearch,
+                    Offstage(offstage: compactSearch, child: FocusTraversalGroup(
+                      descendantsAreTraversable: !compactSearch,
                       child: LibraryRefresh(
                       onRefresh: canRefreshLibrary && !covered && !compactSearch ? refreshLibrary : null,
                       child: libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
