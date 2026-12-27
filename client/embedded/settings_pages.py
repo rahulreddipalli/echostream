@@ -14,12 +14,12 @@ def validate_pages(xml: Path, pages: list[dict]) -> None:
     root = ET.parse(xml).getroot()
     inventory = Counter(node.get(A + "key") for node in root.iter()
                         if node.tag not in ("PreferenceScreen", "PreferenceCategory") and node.get(A + "key"))
-    assigned = Counter(key for page in pages for level in ("basic", "advanced") for key in page[level])
+    assigned = Counter(key for page in pages for level in ("basic", "advanced", "hidden") for key in page[level])
     if inventory != assigned:
         raise ValueError(f"Settings inventory mismatch: unassigned {inventory - assigned}; duplicate/unknown {assigned - inventory}")
     ids = [page["id"] for page in pages]
-    if len(ids) != len(set(ids)) or any(not page["basic"] or not page["advanced"] for page in pages):
-        raise ValueError("Each unique category must have both basic and advanced pages")
+    if len(ids) != len(set(ids)) or any(not page["basic"] or not set(page["game"]) <= set(page["basic"] + page["advanced"]) for page in pages):
+        raise ValueError("Each category needs a basic page and game overrides must be visible global keys")
     print(f"Settings routing covers all {sum(inventory.values())} upstream preferences exactly once")
 
 
@@ -32,10 +32,10 @@ def generate_routes(xml: Path, java: Path) -> None:
     lines = ["package com.limelight.preferences;", "", "final class EchoSettingsPages {",
              "    static final class Page {",
              "        final String id, title, summary;",
-             "        final String[] basic, advanced;",
-             "        Page(String id, String title, String summary, String[] basic, String[] advanced) {",
+             "        final String[] basic, advanced, game;",
+             "        Page(String id, String title, String summary, String[] basic, String[] advanced, String[] game) {",
              "            this.id = id; this.title = title; this.summary = summary;",
-             "            this.basic = basic; this.advanced = advanced;",
+             "            this.basic = basic; this.advanced = advanced; this.game = game;",
              "        }", "    }", "    static final Page[] ALL = {"]
     for p in pages:
         lines.append("        new Page(" + ", ".join([quoted(p[k]) for k in ("id", "title", "summary")]

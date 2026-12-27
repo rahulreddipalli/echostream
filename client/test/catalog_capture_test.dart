@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/catalog_cache.dart';
 import 'package:nightshift/demo.dart';
+import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/game_detail_layout.dart';
 import 'package:nightshift/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +23,7 @@ void main() {
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
   const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
+  const settingsCleanupCapture = bool.fromEnvironment('ECHO_CAPTURE_SETTINGS_CLEANUP');
   const searchCapture = bool.fromEnvironment('ECHO_CAPTURE_SEARCH');
   const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
@@ -55,6 +57,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     final font = File(fontFile).readAsBytesSync();
     await tester.runAsync(() async {
+      await DemoSettingsInventory.initialize();
       await (FontLoader('Roboto')
             ..addFont(Future.value(ByteData.sublistView(font)))
             ..addFont(Future.value(ByteData.sublistView(
@@ -166,6 +169,33 @@ void main() {
       expect((tester.getRect(panel).center - anchor.center).distance, lessThan(2));
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
+    }
+
+    if (settingsCleanupCapture) {
+      tester.view.physicalSize = const Size(412, 1230);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await capture('settings-global-categories');
+      await tester.tap(find.text('Video & display'));
+      await capture('settings-video-global');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('steam-1091500')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit game settings'));
+      await capture('settings-game-categories');
+      await tester.tap(find.text('Controller'));
+      await tester.pumpAndSettle();
+      final mapping = find.byTooltip('Left bumper');
+      await tester.scrollUntilVisible(mapping, 350, scrollable: find.byType(Scrollable).last);
+      await capture('settings-game-mapping');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Video & display'));
+      await capture('settings-video-game');
+      return;
     }
 
     if (searchCapture) {

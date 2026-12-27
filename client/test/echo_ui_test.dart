@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/artwork.dart';
 import 'package:nightshift/demo_session.dart';
+import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,6 +16,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const stream = MethodChannel('nightshift/stream');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUpAll(DemoSettingsInventory.initialize);
   setUp(() {
     SharedPreferences.setMockInitialValues({'echo.demo.defaults.resolution': '1440p'});
     messenger.setMockMethodCallHandler(stream, (call) async => null);
@@ -160,17 +162,22 @@ void main() {
     expect(find.text('2560 × 1440 × 60Hz'), findsOneWidget);
     await tester.tap(find.text('Edit game settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Resolution'));
+    await tester.tap(find.text('Video & display'));
     await tester.pumpAndSettle();
     final lastStop = find.byKey(const ValueKey('resolution-dot-6'));
     await tester.ensureVisible(lastStop);
     await tester.tapAt(tester.getCenter(lastStop));
     await tester.pumpAndSettle();
+    final hz = find.byKey(const ValueKey('refresh-rate-entry'));
+    await tester.ensureVisible(hz);
+    await tester.enterText(hz, '72');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Done'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('3840 × 2160 × 60Hz'), findsOneWidget);
+    expect(find.text('3840 × 2160 × 72Hz'), findsOneWidget);
     await tester.tap(find.text('Launch'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
@@ -235,6 +242,7 @@ void main() {
     expect(tester.element(page), same(originalPage));
     expect(tester.getSize(button), buttonSize);
     expect(find.text('Close game'), findsOneWidget);
+    expect(find.text('3840 × 2160 × 72Hz'), findsOneWidget);
     expect(immersive, [true, false]);
 
     expect(find.byTooltip('Demo session controls'), findsNothing);
@@ -624,7 +632,7 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Demo mode'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
     final library = find.byKey(const PageStorageKey('android-library'));
@@ -771,7 +779,7 @@ void main() {
     final gameOptions = find.text('Edit game settings');
     await tester.tap(gameOptions);
     await tester.pumpAndSettle();
-    final toolbar = find.widgetWithText(AppBar, 'Cyberpunk 2077 settings');
+    final toolbar = find.widgetWithText(AppBar, 'Cyberpunk 2077');
     expect(tester.getSize(toolbar).width, lessThan(520));
     expect(tester.getTopRight(toolbar).dx, greaterThan(900));
 

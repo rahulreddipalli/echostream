@@ -39,6 +39,17 @@ def patch_game_profiles(artemis: Path) -> None:
         if (echoResolution != null)
             gameIntent.putExtra(com.limelight.preferences.EchoGameProfile.RESOLUTION, echoResolution);
         gameIntent.putExtra(Game.EXTRA_HOST,""")
+    # Snapshot and launch validation must use the same override values as the
+    # player, even before the game Activity (and its profile intent) exists.
+    config = java / "preferences/PreferenceConfiguration.java"
+    source = config.read_text()
+    for return_type, method in [("FormatOption", "getVideoFormatValue"),
+                                ("int", "getFramePacingValue")]:
+        source = once(source, f"{return_type} {method}(Context context) {{\n"
+                              "        SharedPreferences prefs = ProfilesManager.getInstance().getOverlayingSharedPreferences(context);",
+                              f"{return_type} {method}(SharedPreferences prefs) {{")
+        source = once(source, f"{method}(context);", f"{method}(prefs);")
+    config.write_text(source)
     handler = java / "binding/input/ControllerHandler.java"
     code = handler.read_text()
     anchor = "        if (prefConfig.flipFaceButtons) {\n            keyCode = handleFlipFaceButtons(keyCode);\n        }"

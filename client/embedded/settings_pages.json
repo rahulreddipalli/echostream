@@ -2,113 +2,740 @@
   {
     "id": "video",
     "title": "Video & display",
-    "summary": "Resolution, refresh rate, HDR and virtual displays",
+    "summary": "Resolution, refresh rate, HDR and orientation",
     "basic": [
-      "list_resolution", "list_fps", "checkbox_enable_hdr", "checkbox_use_virtual_display",
-      "checkbox_auto_orientation", "checkbox_auto_invert_video_resolution", "list_video_scale_mode"
+      "list_resolution",
+      "list_fps",
+      "checkbox_enable_hdr",
+      "checkbox_auto_orientation"
     ],
     "advanced": [
-      "edit_diy_w_h", "custom_refresh_rate", "seekbar_resolution_scale_factor",
-      "checkbox_enable_view_top_center", "checkbox_enforce_display_mode", "render_mode_list",
-      "parallax_depth", "convergence_ratio", "balance_shift", "checkbox_enable_fullexdisplay",
-      "checkbox_unlock_fps", "checkbox_reduce_refresh_rate", "checkbox_full_range"
+      "checkbox_full_range",
+      "checkbox_use_virtual_display",
+      "checkbox_enable_fullexdisplay"
+    ],
+    "game": [
+      "list_resolution",
+      "list_fps",
+      "checkbox_enable_hdr"
+    ],
+    "hidden": [
+      "checkbox_auto_invert_video_resolution",
+      "list_video_scale_mode",
+      "edit_diy_w_h",
+      "custom_refresh_rate",
+      "seekbar_resolution_scale_factor",
+      "checkbox_enable_view_top_center",
+      "checkbox_enforce_display_mode",
+      "render_mode_list",
+      "parallax_depth",
+      "convergence_ratio",
+      "balance_shift",
+      "checkbox_unlock_fps",
+      "checkbox_reduce_refresh_rate"
+    ],
+    "demo": [
+      {
+        "key": "list_resolution",
+        "title": "Resolution",
+        "kind": "choice",
+        "value": "1280x720"
+      },
+      {
+        "key": "list_fps",
+        "title": "Refresh rate",
+        "kind": "choice",
+        "value": "60"
+      },
+      {
+        "key": "checkbox_enable_hdr",
+        "title": "Enable HDR (Experimental)",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_auto_orientation",
+        "title": "Auto Orientation",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_full_range",
+        "title": "Force full range video (Experimental)",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_use_virtual_display",
+        "title": "Virtual display compatibility",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_fullexdisplay",
+        "title": "Fully External Display Mode (Beta)",
+        "kind": "toggle",
+        "value": false
+      }
     ]
   },
   {
     "id": "performance",
     "title": "Streaming performance",
-    "summary": "Bitrate, codec, frame pacing and latency",
-    "basic": ["seekbar_bitrate_kbps", "video_format", "frame_pacing"],
+    "summary": "Bitrate, codec, frame pacing and metered networks",
+    "basic": [
+      "seekbar_bitrate_kbps",
+      "video_format",
+      "frame_pacing",
+      "seekbar_metered_bitrate_kbps"
+    ],
     "advanced": [
-      "seekbar_metered_bitrate_kbps", "edit_diy_bitrate", "pref_low_latency_frame_balance",
-      "checkbox_ultra_low_latency", "checkbox_forceTightThresholds", "checkbox_prevent_packet_loss"
+      "checkbox_ultra_low_latency",
+      "checkbox_prevent_packet_loss"
+    ],
+    "game": [
+      "seekbar_bitrate_kbps",
+      "video_format",
+      "frame_pacing",
+      "seekbar_metered_bitrate_kbps",
+      "checkbox_ultra_low_latency"
+    ],
+    "hidden": [
+      "edit_diy_bitrate",
+      "pref_low_latency_frame_balance",
+      "checkbox_forceTightThresholds"
+    ],
+    "demo": [
+      {
+        "key": "seekbar_bitrate_kbps",
+        "title": "Video bitrate",
+        "kind": "slider",
+        "value": 50000,
+        "min": 500,
+        "max": 300000,
+        "step": 1,
+        "divisor": 1000,
+        "suffix": " Mbps",
+        "manualMax": 9999000
+      },
+      {
+        "key": "video_format",
+        "title": "Change codec settings",
+        "kind": "choice",
+        "value": "auto",
+        "options": [
+          {
+            "label": "Automatic (Recommended)",
+            "value": "auto"
+          },
+          {
+            "label": "Prefer AV1 (Experimental)",
+            "value": "forceav1"
+          },
+          {
+            "label": "Prefer HEVC",
+            "value": "forceh265"
+          },
+          {
+            "label": "Prefer H.264",
+            "value": "neverh265"
+          }
+        ]
+      },
+      {
+        "key": "frame_pacing",
+        "title": "Video frame pacing",
+        "kind": "choice",
+        "value": "latency",
+        "options": [
+          {
+            "label": "Warp 2 (Experimental)",
+            "value": "warp2"
+          },
+          {
+            "label": "Warp Drive (Experimental)",
+            "value": "warp"
+          },
+          {
+            "label": "Prefer lowest latency",
+            "value": "latency"
+          },
+          {
+            "label": "Balanced",
+            "value": "balanced"
+          },
+          {
+            "label": "Balanced with FPS limit",
+            "value": "cap-fps"
+          },
+          {
+            "label": "Prefer smoothest video (may significantly increase latency)",
+            "value": "smoothness"
+          }
+        ]
+      },
+      {
+        "key": "seekbar_metered_bitrate_kbps",
+        "title": "Video bitrate on metered networks",
+        "kind": "slider",
+        "value": 50000,
+        "min": 0,
+        "max": 300000,
+        "step": 1,
+        "divisor": 1000,
+        "suffix": " Mbps",
+        "manualMax": 9999000
+      },
+      {
+        "key": "checkbox_ultra_low_latency",
+        "title": "Ultra Low Latency (experimental)",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_prevent_packet_loss",
+        "title": "Network keepalive",
+        "kind": "toggle",
+        "value": false
+      }
     ]
   },
   {
     "id": "audio",
     "title": "Audio",
-    "summary": "Surround sound and playback",
-    "basic": ["list_audio_config", "checkbox_host_audio"],
-    "advanced": ["checkbox_enable_audiofx"]
+    "summary": "Stereo, surround sound and host playback",
+    "basic": [
+      "list_audio_config",
+      "checkbox_host_audio"
+    ],
+    "advanced": [
+      "checkbox_enable_audiofx"
+    ],
+    "game": [
+      "list_audio_config"
+    ],
+    "hidden": [],
+    "demo": [
+      {
+        "key": "list_audio_config",
+        "title": "Surround sound configuration",
+        "kind": "choice",
+        "value": "2",
+        "options": [
+          {
+            "label": "Stereo",
+            "value": "2"
+          },
+          {
+            "label": "5.1 Surround Sound",
+            "value": "51"
+          },
+          {
+            "label": "7.1 Surround Sound",
+            "value": "71"
+          }
+        ]
+      },
+      {
+        "key": "checkbox_host_audio",
+        "title": "Play audio on PC",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_audiofx",
+        "title": "Enable system equalizer support",
+        "kind": "toggle",
+        "value": false
+      }
+    ]
   },
   {
     "id": "controller",
     "title": "Controller",
-    "summary": "Gamepads, vibration and on-screen controls",
+    "summary": "Gamepads, vibration and button mapping",
     "basic": [
-      "seekbar_deadzone", "checkbox_multi_controller", "checkbox_flip_face_buttons",
-      "checkbox_enable_rumble", "checkbox_show_onscreen_controls", "checkbox_hide_osc_when_has_gamepad",
-      "checkbox_onscreen_style_official", "seekbar_osc_opacity"
+      "seekbar_deadzone",
+      "checkbox_multi_controller",
+      "checkbox_flip_face_buttons",
+      "checkbox_enable_rumble",
+      "seekbar_osc_opacity",
+      "checkbox_mouse_emulation",
+      "checkbox_gamepad_touchpad_as_mouse",
+      "checkbox_gamepad_motion_sensors",
+      "checkbox_vibrate_osc",
+      "checkbox_show_guide_button",
+      "option_reset_osc_preference"
     ],
     "advanced": [
-      "checkbox_usb_driver", "checkbox_usb_bind_all", "checkbox_mouse_emulation", "analog_scrolling",
-      "checkbox_gamepad_touchpad_as_mouse", "checkbox_gamepad_motion_sensors",
-      "checkbox_gamepad_motion_fallback", "checkbox_force_device_motion", "checkbox_enable_joyconfix",
-      "checkbox_gamepad_enable_battery_report", "checkbox_vibrate_fallback",
-      "checkbox_enable_device_rumble", "seekbar_vibrate_fallback_strength", "checkbox_vibrate_osc",
-      "checkbox_only_show_L3R3", "checkbox_show_guide_button", "checkbox_enable_analog_stick_new",
-      "seekbar_osc_free_analog_stick_opacity", "option_reset_osc_preference"
+      "checkbox_usb_driver",
+      "checkbox_usb_bind_all",
+      "checkbox_enable_joyconfix",
+      "checkbox_gamepad_motion_fallback",
+      "checkbox_vibrate_fallback",
+      "seekbar_vibrate_fallback_strength",
+      "checkbox_enable_device_rumble"
+    ],
+    "game": [
+      "seekbar_deadzone",
+      "checkbox_multi_controller",
+      "checkbox_flip_face_buttons",
+      "checkbox_enable_rumble",
+      "seekbar_osc_opacity",
+      "checkbox_gamepad_touchpad_as_mouse",
+      "checkbox_gamepad_motion_sensors",
+      "checkbox_vibrate_osc"
+    ],
+    "hidden": [
+      "checkbox_show_onscreen_controls",
+      "checkbox_hide_osc_when_has_gamepad",
+      "checkbox_onscreen_style_official",
+      "analog_scrolling",
+      "checkbox_force_device_motion",
+      "checkbox_gamepad_enable_battery_report",
+      "checkbox_only_show_L3R3",
+      "checkbox_enable_analog_stick_new",
+      "seekbar_osc_free_analog_stick_opacity"
+    ],
+    "demo": [
+      {
+        "key": "seekbar_deadzone",
+        "title": "Adjust analog stick deadzone",
+        "kind": "slider",
+        "value": 5,
+        "min": -20,
+        "max": 20,
+        "step": 1,
+        "divisor": 1,
+        "suffix": ""
+      },
+      {
+        "key": "checkbox_multi_controller",
+        "title": "Automatic gamepad presence detection",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_flip_face_buttons",
+        "title": "Flip face buttons",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_rumble",
+        "title": "Enable Rumble",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "seekbar_osc_opacity",
+        "title": "Change opacity",
+        "kind": "slider",
+        "value": 90,
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "divisor": 1,
+        "suffix": ""
+      },
+      {
+        "key": "checkbox_mouse_emulation",
+        "title": "Mouse emulation via gamepad",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_gamepad_touchpad_as_mouse",
+        "title": "Always control mouse with touchpad",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_gamepad_motion_sensors",
+        "title": "Allow use of gamepad motion sensors",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_vibrate_osc",
+        "title": "Enable vibration",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_show_guide_button",
+        "title": "Show Guide Button",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "option_reset_osc_preference",
+        "title": "Clear saved on-screen controls layout",
+        "kind": "action",
+        "value": ""
+      },
+      {
+        "key": "checkbox_usb_driver",
+        "title": "Xbox 360/One/NintendoPro USB gamepad driver",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_usb_bind_all",
+        "title": "Override native Xbox gamepad support",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_joyconfix",
+        "title": "Compatible with Switch JoyCon",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_gamepad_motion_fallback",
+        "title": "Emulate gamepad motion sensor support",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_vibrate_fallback",
+        "title": "Emulate rumble support with vibration",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "seekbar_vibrate_fallback_strength",
+        "title": "Adjust emulated rumble intensity",
+        "kind": "slider",
+        "value": 100,
+        "min": 0,
+        "max": 200,
+        "step": 1,
+        "divisor": 1,
+        "suffix": ""
+      },
+      {
+        "key": "checkbox_enable_device_rumble",
+        "title": "Force vibration on device",
+        "kind": "toggle",
+        "value": false
+      }
     ]
   },
   {
     "id": "input",
     "title": "Mouse & keyboard",
-    "summary": "Touch, trackpad, keyboard and custom keys",
+    "summary": "Cursor, gestures and trackpad sensitivity",
     "basic": [
-      "mouse_mode_list", "checkbox_remember_mouse_mode", "checkbox_mouse_local_cursor",
-      "checkbox_multi_touch_gestures", "checkbox_mouse_nav_buttons", "seekbar_trackpad_sensitivity_x",
-      "seekbar_trackpad_sensitivity_y", "checkbox_force_qwerty", "checkbox_enable_keyboard",
-      "keyboard_axi_list"
+      "checkbox_mouse_local_cursor",
+      "checkbox_multi_touch_gestures",
+      "checkbox_mouse_nav_buttons",
+      "seekbar_trackpad_sensitivity_x",
+      "seekbar_trackpad_sensitivity_y"
     ],
     "advanced": [
-      "checkbox_absolute_mouse_mode", "checkbox_trackpad_drag_drop_vibration",
-      "seekbar_trackpad_drag_drop_threshold", "checkbox_trackpad_swap_axis",
-      "checkbox_back_as_meta", "checkbox_right_alt_as_meta", "checkbox_back_as_guide",
-      "checkbox_ignore_synth_events", "checkbox_enable_commit_text",
-      "checkbox_enable_clear_default_special_button", "checkbox_vibrate_keyboard",
-      "checkbox_enable_keyboard_square", "option_reset_osc", "import_keyboard_file",
-      "export_keyboard_file", "checkbox_enable_touch_sensitivity",
-      "checkbox_enable_global_touch_sensitivity", "checkbox_enable_touch_sensitivity_rotation_auto",
-      "seekbar_touch_sensitivity_opacity_x", "seekbar_touch_sensitivity_opacity_y",
-      "seekbar_touchpad_sensitivity_opacity", "seekbar_touchpad_sensitivity_y_opacity",
-      "import_special_button_file", "option_help_custom_keys"
+      "checkbox_force_qwerty",
+      "checkbox_right_alt_as_meta",
+      "checkbox_ignore_synth_events",
+      "checkbox_enable_commit_text",
+      "keyboard_axi_list",
+      "checkbox_enable_touch_sensitivity",
+      "checkbox_enable_global_touch_sensitivity",
+      "checkbox_enable_touch_sensitivity_rotation_auto"
+    ],
+    "game": [
+      "checkbox_mouse_local_cursor",
+      "checkbox_multi_touch_gestures",
+      "seekbar_trackpad_sensitivity_x",
+      "seekbar_trackpad_sensitivity_y"
+    ],
+    "hidden": [
+      "mouse_mode_list",
+      "checkbox_remember_mouse_mode",
+      "checkbox_enable_keyboard",
+      "checkbox_absolute_mouse_mode",
+      "checkbox_trackpad_drag_drop_vibration",
+      "seekbar_trackpad_drag_drop_threshold",
+      "checkbox_trackpad_swap_axis",
+      "checkbox_back_as_meta",
+      "checkbox_back_as_guide",
+      "checkbox_enable_clear_default_special_button",
+      "checkbox_vibrate_keyboard",
+      "checkbox_enable_keyboard_square",
+      "option_reset_osc",
+      "import_keyboard_file",
+      "export_keyboard_file",
+      "seekbar_touch_sensitivity_opacity_x",
+      "seekbar_touch_sensitivity_opacity_y",
+      "seekbar_touchpad_sensitivity_opacity",
+      "seekbar_touchpad_sensitivity_y_opacity",
+      "import_special_button_file",
+      "option_help_custom_keys"
+    ],
+    "demo": [
+      {
+        "key": "checkbox_mouse_local_cursor",
+        "title": "Use local mouse cursor",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_multi_touch_gestures",
+        "title": "Enable multi-touch gestures",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_mouse_nav_buttons",
+        "title": "Enable forward/back mouse buttons",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "seekbar_trackpad_sensitivity_x",
+        "title": "Trackpad Sensitivity X",
+        "kind": "slider",
+        "value": 100,
+        "min": -200,
+        "max": 200,
+        "step": 1,
+        "divisor": 1,
+        "suffix": ""
+      },
+      {
+        "key": "seekbar_trackpad_sensitivity_y",
+        "title": "Trackpad Sensitivity Y",
+        "kind": "slider",
+        "value": 100,
+        "min": -200,
+        "max": 200,
+        "step": 1,
+        "divisor": 1,
+        "suffix": ""
+      },
+      {
+        "key": "checkbox_force_qwerty",
+        "title": "Force QWERTY layout",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_right_alt_as_meta",
+        "title": "Right Alt as Command (Mac)",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_ignore_synth_events",
+        "title": "Ignore synthetic events",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_commit_text",
+        "title": "Enable commit-text input (swipe/voice)",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "keyboard_axi_list",
+        "title": "Default layout profile",
+        "kind": "choice",
+        "value": "OSC_Keyboard",
+        "options": [
+          {
+            "label": "Profile 1",
+            "value": "OSC_Keyboard"
+          },
+          {
+            "label": "Profile 1",
+            "value": "OSC_Keyboard_2"
+          },
+          {
+            "label": "Profile 1",
+            "value": "OSC_Keyboard_3"
+          },
+          {
+            "label": "Profile 1",
+            "value": "OSC_Keyboard_4"
+          },
+          {
+            "label": "Profile 1",
+            "value": "OSC_Keyboard_5"
+          }
+        ]
+      },
+      {
+        "key": "checkbox_enable_touch_sensitivity",
+        "title": "Touch Screen Sensitivity",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_global_touch_sensitivity",
+        "title": "Touch Screen Sensitivity Global Effect",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "checkbox_enable_touch_sensitivity_rotation_auto",
+        "title": "Automatically return to screen center when touch coordinates exceed boundary",
+        "kind": "toggle",
+        "value": true
+      }
     ]
   },
   {
     "id": "host",
     "title": "Host",
-    "summary": "Game optimisation and clipboard",
-    "basic": ["checkbox_enable_sops", "checkbox_smart_clipboard_sync"],
-    "advanced": ["checkbox_smart_clipboard_sync_toast", "checkbox_hide_clipboard_content"]
+    "summary": "Game optimisation and private clipboard sync",
+    "basic": [
+      "checkbox_enable_sops",
+      "checkbox_smart_clipboard_sync"
+    ],
+    "advanced": [],
+    "game": [],
+    "hidden": [
+      "checkbox_smart_clipboard_sync_toast",
+      "checkbox_hide_clipboard_content"
+    ],
+    "demo": [
+      {
+        "key": "checkbox_enable_sops",
+        "title": "Optimize game settings",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_smart_clipboard_sync",
+        "title": "Smart Clipboard Sync (Experimental)",
+        "kind": "toggle",
+        "value": false
+      }
+    ]
   },
   {
     "id": "interface",
     "title": "Interface",
-    "summary": "Quick resume, fullscreen, overlays and language",
+    "summary": "Quit confirmation, picture-in-picture, language and artwork",
     "basic": [
-      "checkbox_resume_without_confirm", "checkbox_enable_quit_dialog",
-      "checkbox_enable_floating_button", "checkbox_full_screen",
-      "checkbox_enable_pip", "list_languages"
+      "checkbox_enable_quit_dialog",
+      "checkbox_enable_pip",
+      "list_languages"
     ],
     "advanced": [
-      "seekbar_keyboard_axi_opacity", "onscreen_keyboard_autofit",
-      "seekbar_onscreen_keyboard_height", "seekbar_onscreen_keyboard_width",
-      "list_onscreen_keyboard_align_mode", "checkbox_enable_sticky_modifier_key_virtual_keyboard",
-      "checkbox_disable_warnings", "checkbox_show_overlay_zoom_toggle_button",
-      "checkbox_remember_zoom_pan", "checkbox_enable_post_stream_toast", "checkbox_small_icon_mode"
+      "checkbox_full_screen"
+    ],
+    "game": [],
+    "hidden": [
+      "checkbox_resume_without_confirm",
+      "checkbox_enable_floating_button",
+      "seekbar_keyboard_axi_opacity",
+      "onscreen_keyboard_autofit",
+      "seekbar_onscreen_keyboard_height",
+      "seekbar_onscreen_keyboard_width",
+      "list_onscreen_keyboard_align_mode",
+      "checkbox_enable_sticky_modifier_key_virtual_keyboard",
+      "checkbox_disable_warnings",
+      "checkbox_show_overlay_zoom_toggle_button",
+      "checkbox_remember_zoom_pan",
+      "checkbox_enable_post_stream_toast",
+      "checkbox_small_icon_mode"
+    ],
+    "demo": [
+      {
+        "key": "checkbox_enable_quit_dialog",
+        "title": "Back Menu",
+        "kind": "toggle",
+        "value": true
+      },
+      {
+        "key": "checkbox_enable_pip",
+        "title": "Enable Picture-in-Picture observer mode",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "list_languages",
+        "title": "Language",
+        "kind": "action",
+        "value": ""
+      },
+      {
+        "key": "checkbox_full_screen",
+        "title": "Enable Full Screen",
+        "kind": "toggle",
+        "value": true
+      }
     ]
   },
   {
     "id": "diagnostics",
     "title": "Diagnostics & about",
-    "summary": "Performance statistics, debugging and updates",
+    "summary": "Performance overlay, logging and debug information",
     "basic": [
-      "checkbox_enable_perf_overlay", "checkbox_enable_perf_overlay_lite",
-      "checkbox_enable_perf_overlay_bottom", "pref_debug_info", "option_software_release"
+      "checkbox_enable_perf_overlay",
+      "checkbox_enable_perf_overlay_bottom",
+      "pref_debug_info"
     ],
     "advanced": [
-      "checkbox_enable_perf_overlay_lite_dialog", "checkbox_enable_perf_logging",
-      "share_performance_logs", "option_view_shared_pref_logs", "option_follow_update"
+      "checkbox_enable_perf_logging",
+      "share_performance_logs"
+    ],
+    "game": [],
+    "hidden": [
+      "checkbox_enable_perf_overlay_lite",
+      "option_software_release",
+      "checkbox_enable_perf_overlay_lite_dialog",
+      "option_view_shared_pref_logs",
+      "option_follow_update"
+    ],
+    "demo": [
+      {
+        "key": "echo_perf_overlay",
+        "title": "Performance overlay",
+        "kind": "compactChoice",
+        "value": "off",
+        "options": [
+          {
+            "value": "off",
+            "label": "Off"
+          },
+          {
+            "value": "lite",
+            "label": "Lite"
+          },
+          {
+            "value": "full",
+            "label": "Full"
+          }
+        ]
+      },
+      {
+        "key": "checkbox_enable_perf_overlay_bottom",
+        "title": "Move overlay to bottom",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "pref_debug_info",
+        "title": "Debug Info",
+        "kind": "action",
+        "value": ""
+      },
+      {
+        "key": "checkbox_enable_perf_logging",
+        "title": "Enable Performance Logging",
+        "kind": "toggle",
+        "value": false
+      },
+      {
+        "key": "share_performance_logs",
+        "title": "Share Performance Logs",
+        "kind": "action",
+        "value": ""
+      }
     ]
   }
 ]

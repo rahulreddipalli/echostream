@@ -5,7 +5,6 @@ import android.net.ConnectivityManager;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
 import com.limelight.EditProfileActivity;
-import java.util.Collections;
 import java.util.Objects;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.EditTextPreference;
@@ -35,7 +34,7 @@ public final class EchoSettingsBridge {
     private static final String[] BUTTON_LABELS = {
         "A", "B", "X", "Y", "Left bumper", "Right bumper", "Left stick", "Right stick"
     };
-    private static final int[] BUTTON_CODES = {96, 97, 99, 100, 102, 103, 106, 107};
+    private static final int[] BUTTON_CODES = EchoGameProfile.BUTTON_CODES;
 
     public static final class ProfileFragment extends StreamSettings.SettingsFragment {
         private SharedPreferences prefs;
@@ -109,11 +108,25 @@ public final class EchoSettingsBridge {
         List<Map<String,Object>> out = new ArrayList<>();
         for (String key : keys) {
             if (merged(key) || (profile != null && !EchoGameProfile.allowsOverride(key))) continue;
+            if ("checkbox_enable_fullexdisplay".equals(key)) {
+                android.hardware.display.DisplayManager displays =
+                    activity.getSystemService(android.hardware.display.DisplayManager.class);
+                if (displays == null || displays.getDisplays(
+                        android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION).length == 0)
+                    continue;
+            }
+            if ("checkbox_enable_perf_overlay".equals(key)) {
+                out.add(performanceOverlay(f.getPrefs()));
+                continue;
+            }
             Preference p = f.findPreference(key);
             if (p == null || !p.isVisible()) continue;
             Map<String,Object> row = new HashMap<>();
             row.put("key", key);
-            row.put("title", str(p.getTitle()));
+            String title = str(p.getTitle());
+            if ("checkbox_prevent_packet_loss".equals(key)) title = "Network keepalive";
+            if ("checkbox_use_virtual_display".equals(key)) title = "Virtual display compatibility";
+            row.put("title", title);
             row.put("summary", str(p.getSummary()));
             row.put("enabled", p.isEnabled());
             if (p instanceof SeekBarPreference) {
@@ -129,7 +142,8 @@ public final class EchoSettingsBridge {
             } else if (p instanceof ListPreference) {
                 ListPreference list = (ListPreference) p;
                 row.put("kind", "choice");
-                row.put("value", list.getValue());
+                row.put("value", "list_fps".equals(key)
+                    ? f.getPrefs().getString(key, "60") : list.getValue());
                 if ("list_resolution".equals(key))
                     row.put("configured", PreferenceManager.getDefaultSharedPreferences(activity).contains(key));
                 List<Map<String,Object>> options = new ArrayList<>();
@@ -184,21 +198,11 @@ public final class EchoSettingsBridge {
     private List<Map<String,Object>> snapshot() {
         StreamSettings.SettingsFragment f = model();
         List<Map<String,Object>> pages = new ArrayList<>();
-        if (profile != null) {
-            pages.add(page("video", "Video", "Resolution, frame rate and HDR",
-                rows(f, EchoGameProfile.VIDEO), Collections.emptyList()));
-            pages.add(page("performance", "Streaming", "Bitrate, codec and frame pacing",
-                rows(f, EchoGameProfile.STREAMING), Collections.emptyList()));
-            List<Map<String,Object>> controls = rows(f, EchoGameProfile.CONTROLS);
-            appendMappings(controls);
-            pages.add(page("controller", "Controls", "Controller, touch, mouse and keyboard",
-                controls, Collections.emptyList()));
-            return pages;
-        }
         for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
+            if (profile != null && page.game.length == 0) continue;
             List<Map<String,Object>> basic = rows(f, page.basic);
             List<Map<String,Object>> advanced = rows(f, page.advanced);
-            if ("controller".equals(page.id)) appendMappings(advanced);
+            if ("controller".equals(page.id)) appendMappings(basic);
             if (basic.isEmpty() && advanced.isEmpty()) continue;
             pages.add(page(page.id, page.title, page.summary, basic, advanced));
         }
@@ -210,12 +214,29 @@ public final class EchoSettingsBridge {
                                : EchoGameProfile.stored(activity, profile);
     }
 
-    private int mapped(SharedPreferences prefs, int source) {
-        SharedPreferences defaults = PreferenceManager.getDefaultSharedPreferences(activity);
-        return prefs.getInt("echo_button_" + source, defaults.getInt("echo_button_" + source, source));
+    private Map<String, Object> performanceOverlay(SharedPreferences prefs) {
+        boolean enabled = prefs.getBoolean("checkbox_enable_perf_overlay", false);
+        boolean lite = prefs.getBoolean("checkbox_enable_perf_overlay_lite", false);
+        return new HashMap<>(Map.of("key", "echo_perf_overlay", "title", "Performance overlay",
+            "kind", "compactChoice", "value", enabled ? (lite ? "lite" : "full") : "off",
+            "options", List.of(
+                Map.of("value", "off", "label", "Off"),
+                Map.of("value", "lite", "label", "Lite"),
+                Map.of("value", "full", "label", "Full"))));
+    }
+
+    private void setPerformanceOverlay(Object value) {
+        if (!(value instanceof String) || !List.of("off", "lite", "full").contains(value))
+            throw new IllegalArgumentException("Select Off, Lite or Full.");
+        if (!PreferenceManager.getDefaultSharedPreferences(activity).edit()
+                .putBoolean("checkbox_enable_perf_overlay", !"off".equals(value))
+                .putBoolean("checkbox_enable_perf_overlay_lite", "lite".equals(value)).commit())
+            throw new IllegalStateException("Could not save performance overlay");
+        dirty = true;
     }
 
     private void appendMappings(List<Map<String,Object>> rows) {
+        Map<Integer, Integer> effective = EchoGameProfile.effectiveButtons(activity, profile);
         for (int i = 0; i < BUTTON_CODES.length; i++) {
             int source = BUTTON_CODES[i];
             String key = "echo_button_" + source;
@@ -224,8 +245,8 @@ public final class EchoSettingsBridge {
                 choices.add(new HashMap<>(Map.of("label", BUTTON_LABELS[j],
                                                 "value", Integer.toString(BUTTON_CODES[j]))));
             Map<String,Object> row = new HashMap<>(Map.of(
-                "key", key, "title", BUTTON_LABELS[i] + " button mapping", "kind", "choice",
-                "value", Integer.toString(mapped(mappingStore(), source)), "options", choices));
+                "key", key, "title", BUTTON_LABELS[i], "kind", "compactChoice",
+                "value", Integer.toString(effective.get(source)), "options", choices));
             if (profile != null) row.put("overridden", mappingStore().contains(key));
             rows.add(row);
         }
@@ -239,18 +260,25 @@ public final class EchoSettingsBridge {
             throw new IllegalArgumentException("Invalid controller button");
         SharedPreferences prefs = mappingStore();
         SharedPreferences.Editor edit = prefs.edit();
-        int oldTarget = mapped(prefs, source);
+        Map<Integer, Integer> effective = EchoGameProfile.effectiveButtons(activity, profile);
+        int oldTarget = effective.get(source);
+        if (oldTarget == target) return;
+        edit.putInt("echo_button_" + source, target);
         for (int code : BUTTON_CODES) {
-            int mappedCode = mapped(prefs, code);
-            if (code == source) mappedCode = target;
-            else if (mappedCode == target) mappedCode = oldTarget;
-            edit.putInt("echo_button_" + code, mappedCode);
+            if (code != source && effective.get(code) == target) {
+                edit.putInt("echo_button_" + code, oldTarget);
+                break;
+            }
         }
         if (!edit.commit()) throw new IllegalStateException("Could not save button mapping");
     }
 
     private void changeProfile(String key, Object value) {
         Map<String, ?> before = model().getPrefs().getAll();
+        Object inherited = before.get(key);
+        if (Objects.equals(inherited, value)
+                || (inherited instanceof Number && value instanceof Number
+                    && ((Number) inherited).doubleValue() == ((Number) value).doubleValue())) return;
         change(key, value);
         Map<String, ?> after = model().getPrefs().getAll();
         SharedPreferences.Editor edit = EchoGameProfile.stored(activity, profile).edit();
@@ -271,7 +299,7 @@ public final class EchoSettingsBridge {
         if (key == null) throw new IllegalArgumentException("Missing setting key");
         if (profile != null && !EchoGameProfile.allowsOverride(key))
             throw new IllegalArgumentException("This setting is managed in global Settings.");
-        boolean known = false;
+        boolean known = "edit_diy_w_h".equals(key) || "custom_refresh_rate".equals(key);
         for (EchoSettingsPages.Page page : EchoSettingsPages.ALL) {
             for (String k : page.basic) if (key.equals(k)) known = true;
             for (String k : page.advanced) if (key.equals(k)) known = true;
@@ -343,6 +371,23 @@ public final class EchoSettingsBridge {
             // Rebuilding the preference tree after saving restores its dynamic entry.
             f.getPrefs().edit().putString(target, selected).apply();
         } else select(list, selected);
+    }
+
+    private void setRefreshRate(Object value) {
+        String raw = String.valueOf(value).trim();
+        if (!raw.matches("[0-9]{1,3}(\\.[0-9]{1,3})?"))
+            throw new IllegalArgumentException("Enter 30–120 Hz with up to three decimal places.");
+        double hz = Double.parseDouble(raw);
+        if (hz < 30 || hz > 120)
+            throw new IllegalArgumentException("Enter a refresh rate from 30 to 120 Hz.");
+        // Store the active value and its editable representation together.
+        // The embedded player reads list_fps as a float when the next stream starts.
+        Preference p = accessible(model(), "list_fps");
+        if (!(p instanceof ListPreference)) throw new IllegalArgumentException("Refresh rate is unavailable.");
+        if (!mappingStore().edit().putString("list_fps", raw)
+                .putString("custom_refresh_rate", raw).commit())
+            throw new IllegalStateException("Could not save the refresh rate");
+        dirty = true;
     }
 
     private void change(String key, Object value) {
@@ -471,7 +516,9 @@ public final class EchoSettingsBridge {
                 case "settingsChange":
                     scope(call.argument("profile"));
                     String key = call.argument("key");
-                    if (key != null && key.startsWith("echo_button_"))
+                    if ("custom_refresh_rate".equals(key)) setRefreshRate(call.argument("value"));
+                    else if ("echo_perf_overlay".equals(key) && profile == null) setPerformanceOverlay(call.argument("value"));
+                    else if (key != null && key.startsWith("echo_button_"))
                         mapButton(key, call.argument("value"));
                     else if (profile != null) changeProfile(key, call.argument("value"));
                     else change(key, call.argument("value"));

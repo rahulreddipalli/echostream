@@ -10,6 +10,7 @@ import 'echo_material.dart';
 import 'library_refresh.dart';
 import 'library_search.dart';
 import 'demo_settings.dart';
+import 'demo_settings_inventory.dart';
 import 'demo_session.dart';
 import 'core.dart';
 import 'demo.dart';
@@ -291,10 +292,10 @@ class _EchoScreenState extends State<EchoScreen>
       discoveryTimer?.cancel();
     }
   }
-  Future<void> loadDemoSettings() async {
+  Future<void> loadDemoSettings({bool reload = false}) async {
     _explicitDemoResolution = await demoSettings.read('defaults.resolution') != null;
     final profiles = <String, Map<DemoSetting, String>>{};
-    final defaults = Map<DemoSetting, String>.of(demoDefaults);
+    final defaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
     final paired = await demoSettings.read('paired');
     final autoSleep = await demoSettings.read('autoSleep');
     for (final setting in DemoSetting.values) {
@@ -311,11 +312,16 @@ class _EchoScreenState extends State<EchoScreen>
     }
     if (!mounted) return;
     setState(() {
+      detailQuality = null;
       for (final entry in defaults.entries) {
-        if (demoDefaults[entry.key] == entry.key.defaultValue) demoDefaults[entry.key] = entry.value;
+        if (reload || demoDefaults[entry.key] == entry.key.defaultValue) demoDefaults[entry.key] = entry.value;
       }
       for (final entry in profiles.entries) {
-        demoProfiles.putIfAbsent(entry.key, () => entry.value);
+        if (reload) {
+          demoProfiles[entry.key] = entry.value;
+        } else {
+          demoProfiles.putIfAbsent(entry.key, () => entry.value);
+        }
       }
       demoPaired = demoPaired || paired == 'true';
       demoAutoSleep = demoAutoSleep && autoSleep != 'false';
@@ -348,32 +354,15 @@ class _EchoScreenState extends State<EchoScreen>
           change: (key, value) => changeStreamSetting(key, value, profile: profile),
           action: (_) async => [],
           reset: () => _resetResolutionProfile(profile),
+          resolutionPage: (legacy, inherit) => _resolutionPage(
+            profile: profile, game: game, legacy: legacy, inherit: inherit),
         ),
       ));
       return;
     }
-    final profile = demoProfiles.putIfAbsent(game.id, () => {});
-    showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(builder: (context, update) => AlertDialog(
-        title: Text('${catalog.titleFor(game)} settings'),
-        content: SingleChildScrollView(child: DemoQualityFields(
-          values: profile,
-          defaults: demoDefaults,
-          onChanged: (setting, value) {
-            update(() {
-              if (value == null) {
-                profile.remove(setting);
-              } else {
-                profile[setting] = value;
-              }
-            });
-            saveDemoSetting('game.${game.id}.${setting.name}', value);
-          },
-        )),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
-      )),
-    );
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => _demoSettingsView(game: game),
+    ));
   }
 
   Future<void> initialize() async {
@@ -894,7 +883,13 @@ class _EchoScreenState extends State<EchoScreen>
       final from = demoStreamFormat(game);
       final choice = _demoResolutionChoice(game);
       final size = choice.effective(resolutionSettings.display);
-      return size == null ? from : StreamFormat(size.$1, size.$2, from.fps, from.bitrateMbps);
+      final preferences = DemoSettingsInventory(demoSettings, game: game.id);
+      final encoding = switch (await preferences.effective('video_format')) {
+        'forceav1' => 'AV1', 'forceh265' => 'HEVC', 'neverh265' => 'H.264', _ => 'Auto',
+      };
+      final hdr = await preferences.effective('checkbox_enable_hdr') == 'true';
+      return StreamFormat(size?.$1 ?? from.width, size?.$2 ?? from.height,
+        from.fps, from.bitrateMbps, encoding: encoding, hdr: hdr);
     }
     if (!embeddedStreaming) return demoStreamFormat(game);
     final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
@@ -957,19 +952,32 @@ class _EchoScreenState extends State<EchoScreen>
     return rows;
   }
 
-  void _openStandaloneResolution(BuildContext context, {Game? game}) {
-    final profile = game == null ? null : 'demo-${game.id}';
-    final manual = game == null ? null : demoProfiles[game.id]?[DemoSetting.resolution];
-    final old = manual ?? (_explicitDemoResolution ? demoDefaults[DemoSetting.resolution] : null);
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (context) => Scaffold(
-        appBar: AppBar(title: const Text('Resolution')),
-        body: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-          children: [_resolutionPage(profile: profile, game: game,
-            legacy: old == null ? null : _demoResolutionSeed(old),
-            inherit: manual == null)])),
-      ),
-    ));
+  Widget _demoSettingsView({Game? game, ValueChanged<bool>? onDemo, bool useToolbar = true}) {
+    final inventory = DemoSettingsInventory(demoSettings, game: game?.id);
+    return EchoSettingsView(
+      useToolbar: useToolbar,
+      gameName: game == null ? null : catalog.titleFor(game),
+      demo: demo,
+      demoEnabled: supportsLiveHost && !busy,
+      onDemo: onDemo ?? setDemo,
+      load: inventory.snapshot,
+      change: (key, value) async {
+        final rows = await inventory.change(key, value);
+        await loadDemoSettings(reload: true);
+        return rows;
+      },
+      action: (_) async => inventory.snapshot(),
+      reset: game == null ? null : () async {
+        final rows = await inventory.reset();
+        await resolutionSettings.resetGame('demo-${game.id}');
+        await loadDemoSettings(reload: true);
+        return rows;
+      },
+      resolutionPage: (legacy, inherit) => _resolutionPage(
+        profile: game == null ? null : 'demo-${game.id}',
+        game: game, legacy: legacy, inherit: inherit),
+      artworkSettings: game == null ? ArtworkSettings(catalog: catalog) : null,
+    );
   }
 
   StreamFormat demoStreamFormat(Game game) {
@@ -1449,7 +1457,7 @@ class _EchoScreenState extends State<EchoScreen>
         },
         child: StatefulBuilder(builder: (context, update) {
           if (game != null && profile != null) {
-            if (!embeddedStreaming) return demoGameSettingsPage(game, update);
+            if (!embeddedStreaming) return _demoSettingsView(game: game);
             return EchoSettingsView(
               useToolbar: true, gameName: catalog.titleFor(game), demo: demo, demoEnabled: false,
               onDemo: (_) {},
@@ -1478,51 +1486,6 @@ class _EchoScreenState extends State<EchoScreen>
       detailQuality = null;
     });
     if (focus?.context != null && focus!.canRequestFocus) focus.requestFocus();
-  }
-
-  Widget demoGameSettingsPage(Game game, StateSetter update) {
-    final profile = demoProfiles.putIfAbsent(game.id, () => {});
-    Widget fields(String title, List<DemoSetting> settings) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        DemoQualityFields(values: profile, defaults: demoDefaults, settings: settings,
-          onChanged: (setting, value) {
-            update(() {
-              if (value == null) {
-                profile.remove(setting);
-              } else {
-                profile[setting] = value;
-              }
-            });
-            saveDemoSetting('game.${game.id}.${setting.name}', value);
-          }),
-      ],
-    );
-    return Scaffold(
-      appBar: AppBar(backgroundColor: Theme.of(context).colorScheme.surface,
-        surfaceTintColor: Colors.transparent, title: Text('${catalog.titleFor(game)} settings')),
-      body: ListView(padding: const EdgeInsets.all(20), children: [
-        ListTile(contentPadding: EdgeInsets.zero, title: const Text('Resolution'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _openStandaloneResolution(context, game: game)),
-        fields('Video', const [DemoSetting.refreshRate]),
-        fields('Streaming', const [DemoSetting.bitrate]),
-        TextButton(
-          onPressed: () {
-            final changed = profile.keys.toList();
-            update(profile.clear);
-            unawaited(resolutionSettings.resetGame('demo-${game.id}'));
-            for (final setting in changed) {
-              saveDemoSetting('game.${game.id}.${setting.name}', null);
-            }
-          },
-          child: const Text('Reset game settings to defaults'),
-        ),
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
-      ]),
-    );
   }
 
   static const originCardBottom = 10.0;
@@ -1976,16 +1939,6 @@ class _EchoScreenState extends State<EchoScreen>
       ]),
     ],
     if (demo && demoPaired) ...[
-      if (!embeddedStreaming) ...[
-      const SizedBox(height: 20),
-      Text('Stream defaults', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 12),
-      DemoQualityFields(values: demoDefaults, onChanged: (setting, value) {
-        if (value == null) return;
-        setState(() => demoDefaults[setting] = value);
-        saveDemoSetting('defaults.${setting.name}', value);
-      }),
-      ],
       SwitchListTile(
         title: const Text('Sleep when a session ends'),
         value: demoAutoSleep,
@@ -2017,6 +1970,7 @@ class _EchoScreenState extends State<EchoScreen>
         artworkSettings: ArtworkSettings(catalog: catalog),
       );
     }
+    if (androidLayout || demo) return _demoSettingsView(onDemo: onDemo, useToolbar: useToolbar);
     final content = PanelPage(children: [
       if (!useToolbar) const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
       const SizedBox(height: 22),
@@ -2034,12 +1988,6 @@ class _EchoScreenState extends State<EchoScreen>
         ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
             title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
             trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
-        if (androidLayout) Material(
-          type: MaterialType.transparency,
-          child: ListTile(contentPadding: EdgeInsets.zero,
-            title: const Text('Resolution'), trailing: const Icon(Icons.chevron_right),
-            onTap: () => _openStandaloneResolution(context)),
-        ),
         const Divider(),
         Padding(padding: const EdgeInsets.symmetric(vertical: 9),
           child: Text(embeddedStreaming

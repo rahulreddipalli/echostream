@@ -121,6 +121,40 @@ def patch_launch(artemis: Path) -> None:
     anchor = "    public boolean onGenericMotionEvent(MotionEvent event) {"
     source = once(source, anchor, anchor + """
         if (echoArtwork != null && echoArtwork.blocksInput()) return true;""")
+    anchor = "        prefConfig = PreferenceConfiguration.readPreferences(this);"
+    source = once(source, anchor, anchor + """
+        if (com.nightshift.gaming.EchoLaunch.isManaged(this)) {
+            // Apply Echo's streaming presentation without changing saved engine preferences.
+            prefConfig.renderMode = 0;
+            prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.FIT;
+            prefConfig.resolutionScaleFactor = 100;
+            prefConfig.alignDisplayTopCenter = false;
+            prefConfig.autoInvertVideoResolution = prefConfig.width > prefConfig.height;
+            prefConfig.enforceDisplayMode = false;
+            prefConfig.reduceRefreshRate = true;
+            prefConfig.enableBatteryReport = true;
+            prefConfig.enableOnScreenStyleOfficial = false;
+            prefConfig.enableNewAnalogStick = false;
+            prefConfig.enableNewAnalogStickOpacity = prefConfig.oscOpacity;
+            prefConfig.hideOSCWhenHasGamepad = true;
+            prefConfig.onlyL3R3 = false;
+            prefConfig.hideClipboardContent = true;
+            prefConfig.trackpadDragDropVibration = false;
+            prefConfig.trackpadDragDropThreshold = 250;
+            prefConfig.trackpadSwapAxis = false;
+            prefConfig.backAsMeta = false;
+            prefConfig.backAsGuide = false;
+            prefConfig.disableWarnings = false;
+            prefConfig.showOverlayZoomToggleButton = false;
+            prefConfig.enableLatencyToast = false;
+            prefConfig.enablePerfOverlayLiteDialog = false;
+        }
+""")
+    source = once(source,
+        "                && onExternelDisplay\n                && prefConfig.renderMode == 0",
+        """                && onExternelDisplay
+                && (!com.nightshift.gaming.EchoLaunch.isManaged(this) || prefConfig.enableFullExDisplay)
+                && prefConfig.renderMode == 0""")
     anchor = "        int gamepadMask = ControllerHandler.getAttachedControllerMask(this);"
     source = once(source, anchor, """        if (com.nightshift.gaming.EchoLaunch.isManaged(this))
             prefConfig.onscreenController = false;

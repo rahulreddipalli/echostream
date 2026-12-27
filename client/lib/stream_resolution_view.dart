@@ -375,84 +375,91 @@ class ResolutionPresetSlider extends StatelessWidget {
     measure.dispose();
     final position = ratio.position(resolution);
 
-    return LayoutBuilder(builder: (context, limits) {
-      final cell = math.min(labelWidth.ceilToDouble() + 2, limits.maxWidth / 4);
-      final gutter = math.max(12.0, cell / 2);
-      final track = ResolutionTrackShape(gutter);
-      const height = 48.0;
-      return Directionality(
-          textDirection: TextDirection.ltr,
-          child: SizedBox(
-            height: height + labelHeight,
-            child: Stack(clipBehavior: Clip.none, children: [
-              Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  height: height,
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      trackShape: track,
-                      thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 8, disabledThumbRadius: 8),
-                    ),
-                    child: Slider(
-                      key: const ValueKey('resolution-preset-track'),
-                      padding: EdgeInsets.zero,
-                      min: 0,
-                      max: 6,
-                      value: position,
-                      semanticFormatterCallback: (value) {
-                        final (w, h) = (value - position).abs() < .001
-                            ? resolution
-                            : ratio.presets[value.round()];
-                        return '$w by $h';
-                      },
-                      onChanged: enabled
-                          ? (value) => onSelected(ratio.presets[value.round()])
-                          : null,
-                    ),
-                  )),
-              for (var stop = 0; stop < 7; stop++)
-                Positioned(
-                  left: track.stop(limits.maxWidth, stop) - 2,
-                  top: height / 2 - 2,
-                  width: 4,
-                  height: 4,
-                  child: IgnorePointer(
-                      child: DecoratedBox(
-                    key: ValueKey('resolution-dot-$stop'),
-                    decoration: BoxDecoration(
-                      color: (stop - position).abs() < .01 && enabled
-                          ? colors.onPrimary
-                          : colors.onSurfaceVariant,
-                      shape: BoxShape.circle,
-                    ),
-                  )),
-                ),
-              for (final stop in const [0, 2, 4, 6])
-                Positioned(
-                  left: track.stop(limits.maxWidth, stop) - cell / 2,
-                  top: height - 3,
-                  width: cell,
-                  height: labelHeight + 3,
-                  child: IgnorePointer(
-                      child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topCenter,
-                    child: Text('${ratio.presets[stop].$2}p',
-                        key: ValueKey('resolution-label-$stop'),
-                        maxLines: 1,
-                        style: style.copyWith(
-                            color: enabled && (position - stop).abs() < .01
-                                ? colors.primary
-                                : colors.onSurfaceVariant)),
-                  )),
-                ),
-            ]),
-          ));
-    });
+    return Center(
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: LayoutBuilder(builder: (context, limits) {
+              final cell =
+                  math.min(labelWidth.ceilToDouble() + 2, limits.maxWidth / 4);
+              final gutter = math.max(12.0, cell / 2);
+              final track = ResolutionTrackShape(gutter);
+              const height = 48.0;
+              return Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: SizedBox(
+                    height: math.max(height, 36 + labelHeight),
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: height,
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3,
+                              trackShape: track,
+                              thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 8,
+                                  disabledThumbRadius: 8),
+                            ),
+                            child: Slider(
+                              key: const ValueKey('resolution-preset-track'),
+                              padding: EdgeInsets.zero,
+                              min: 0,
+                              max: 6,
+                              value: position,
+                              semanticFormatterCallback: (value) {
+                                final (w, h) = (value - position).abs() < .001
+                                    ? resolution
+                                    : ratio.presets[value.round()];
+                                return '$w by $h';
+                              },
+                              onChanged: enabled
+                                  ? (value) =>
+                                      onSelected(ratio.presets[value.round()])
+                                  : null,
+                            ),
+                          )),
+                      for (var stop = 0; stop < 7; stop++)
+                        Positioned(
+                          left: track.stop(limits.maxWidth, stop) - 2,
+                          top: height / 2 - 2,
+                          width: 4,
+                          height: 4,
+                          child: IgnorePointer(
+                              child: DecoratedBox(
+                            key: ValueKey('resolution-dot-$stop'),
+                            decoration: BoxDecoration(
+                              color: (stop - position).abs() < .01 && enabled
+                                  ? colors.onPrimary
+                                  : colors.onSurfaceVariant,
+                              shape: BoxShape.circle,
+                            ),
+                          )),
+                        ),
+                      for (final stop in const [0, 2, 4, 6])
+                        Positioned(
+                          left: track.stop(limits.maxWidth, stop) - cell / 2,
+                          top: 36,
+                          width: cell,
+                          height: labelHeight,
+                          child: IgnorePointer(
+                              child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.topCenter,
+                            child: Text('${ratio.presets[stop].$2}p',
+                                key: ValueKey('resolution-label-$stop'),
+                                maxLines: 1,
+                                style: style.copyWith(
+                                    color:
+                                        enabled && (position - stop).abs() < .01
+                                            ? colors.primary
+                                            : colors.onSurfaceVariant)),
+                          )),
+                        ),
+                    ]),
+                  ));
+            })));
   }
 }
 
@@ -461,8 +468,8 @@ class ResolutionTrackShape extends RoundedRectSliderTrackShape {
   const ResolutionTrackShape(this.gutter);
   final double gutter;
 
-  double stop(double width, int index) =>
-      gutter + (width - gutter * 2) * index / 6;
+  double stop(double width, int index, {int intervals = 6}) =>
+      gutter + (width - gutter * 2) * index / intervals;
 
   @override
   Rect getPreferredRect({

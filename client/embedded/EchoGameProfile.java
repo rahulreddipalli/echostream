@@ -15,40 +15,60 @@ public final class EchoGameProfile {
 
     public static final String RESOLUTION = "com.nightshift.echo.STREAM_RESOLUTION";
 
-    static final String[] VIDEO = {
-        "list_resolution", "list_fps", "checkbox_enable_hdr"
-    };
-    static final String[] STREAMING = {
-        "seekbar_bitrate_kbps", "video_format", "frame_pacing"
-    };
-    static final String[] CONTROLS = {
-        "checkbox_show_onscreen_controls", "checkbox_onscreen_style_official",
-        "mouse_mode_list", "checkbox_enable_keyboard", "keyboard_axi_list",
-        "checkbox_enable_keyboard_square", "checkbox_enable_clear_default_special_button",
-        "seekbar_deadzone", "checkbox_multi_controller",
-        "seekbar_trackpad_sensitivity_x", "seekbar_trackpad_sensitivity_y"
-    };
+    static final int[] BUTTON_CODES = {96, 97, 99, 100, 102, 103, 106, 107};
+    static final String BUTTON_PREFIX = "echo_button_";
 
     private static final Set<String> OVERRIDES = overrideKeys();
 
     private static Set<String> overrideKeys() {
         Set<String> keys = new java.util.HashSet<>();
-        Collections.addAll(keys, VIDEO);
-        Collections.addAll(keys, STREAMING);
-        Collections.addAll(keys, CONTROLS);
+        for (EchoSettingsPages.Page page : EchoSettingsPages.ALL)
+            Collections.addAll(keys, page.game);
         Collections.addAll(keys, "edit_diy_w_h", "custom_refresh_rate", "edit_diy_bitrate");
         return keys;
     }
 
     static boolean allowsOverride(String key) {
-        return key != null && (OVERRIDES.contains(key) || key.startsWith("echo_button_"));
+        if (key == null) return false;
+        if (OVERRIDES.contains(key)) return true;
+        for (int code : BUTTON_CODES) if ((BUTTON_PREFIX + code).equals(key)) return true;
+        return false;
     }
 
     private static Map<String, ?> gameValues(Context context, String id) {
         Map<String, Object> values = new HashMap<>(stored(context, id).getAll());
         // Retain older saved preferences on disk while taking global values for retired overrides.
         values.keySet().removeIf(key -> !allowsOverride(key));
+        if (values.keySet().stream().anyMatch(key -> key.startsWith(BUTTON_PREFIX)))
+            effectiveButtons(context, id).forEach((source, target) -> values.put(BUTTON_PREFIX + source, target));
         return values;
+    }
+
+    /** Resolve a one-to-one layout while keeping unmodified rows inherited. */
+    static Map<Integer, Integer> effectiveButtons(Context context, String id) {
+        SharedPreferences global = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences game = id == null ? null : stored(context, id);
+        Map<Integer, Integer> result = new java.util.LinkedHashMap<>();
+        Set<Integer> free = new java.util.LinkedHashSet<>();
+        for (int code : BUTTON_CODES) free.add(code);
+        if (game != null) {
+            for (int code : BUTTON_CODES) {
+                int target = game.getInt(BUTTON_PREFIX + code, -1);
+                if (free.remove(target)) result.put(code, target);
+            }
+        }
+        for (int code : BUTTON_CODES) {
+            if (result.containsKey(code)) continue;
+            int target = global.getInt(BUTTON_PREFIX + code, code);
+            if (free.remove(target)) result.put(code, target);
+        }
+        for (int code : BUTTON_CODES) {
+            if (result.containsKey(code)) continue;
+            int target = free.iterator().next();
+            free.remove(target);
+            result.put(code, target);
+        }
+        return result;
     }
 
     public static SharedPreferences stored(Context context, String id) {
@@ -71,6 +91,7 @@ public final class EchoGameProfile {
         Map<String, Object> values = new HashMap<>(gameValues(context, id));
         String resolution = ((Activity) context).getIntent().getStringExtra(RESOLUTION);
         if (resolution != null) values.put("list_resolution", resolution);
+        values.put("checkbox_resume_without_confirm", true);
         return values;
     }
 

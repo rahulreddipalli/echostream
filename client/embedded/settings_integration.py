@@ -106,6 +106,10 @@ def patch_settings(artemis: Path) -> None:
                 echoNavigator.show(host.getEchoPage());
             }
         }""")
+    # Echo keeps requested FPS independent of the Android panel refresh.
+    # The legacy visible Android editor keeps its existing panel-based choices.
+    text = once(text, "if (!PreferenceConfiguration.readPreferences(this.getActivity()).unlockFps) {",
+        "if (requireActivity() instanceof StreamSettings && !PreferenceConfiguration.readPreferences(this.getActivity()).unlockFps) {")
     # The same fragment is a headless model under Echo's FlutterFragmentActivity.
     text = once(text, "AppCompatActivity activity = (AppCompatActivity) requireActivity();",
                 "Activity activity = requireActivity();")

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'resolution_fields.dart';
+import 'refresh_rate_control.dart';
 import 'stream_resolution.dart';
 
 typedef SettingsRows = List<Map<String, dynamic>>;
@@ -43,7 +44,7 @@ class EchoSettingsView extends StatefulWidget {
 class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBindingObserver {
   SettingsRows pages = [];
   String? category, error;
-  bool resolution = false, advanced = false, loading = true, saving = false;
+  bool advanced = false, loading = true, saving = false;
   final menuPositions = PageStorageBucket();
   bool navigatingBack = false;
   @override void initState() {
@@ -69,14 +70,13 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   void open(String? id, {bool advancedPage = false, bool backwards = false}) {
     setState(() {
       category = id;
-      resolution = false;
       advanced = advancedPage;
       navigatingBack = backwards;
       error = null;
     });
   }
 
-  void back() => open(advanced || resolution ? category : null, backwards: true);
+  void back() => open(advanced ? category : null, backwards: true);
   Future<bool> mutate(Future<SettingsRows> Function() operation) async {
     if (saving) return false;
     setState(() { saving = true; error = null; });
@@ -127,14 +127,14 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
     final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
-    final title = resolution ? 'Resolution' : hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
-    final menu = (category, advanced, resolution);
+    final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
+    final menu = (category, advanced);
     final content = ListView(key: PageStorageKey(menu), primary: false, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
         children: [
           if (!widget.useToolbar) ...[
             Row(children: [
               if (!hub) ...[
-                IconButton(tooltip: advanced || resolution ? 'Back to category' : 'Back to settings',
+                IconButton(tooltip: advanced ? 'Back to category' : 'Back to settings',
                   onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 4),
               ],
@@ -151,16 +151,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             Expanded(child: Text(error!, style: TextStyle(color: colors.error))),
             if (hub) TextButton(onPressed: saving ? null : refresh, child: const Text('Retry')),
           ])),
-          if (resolution) ...[
-            widget.resolutionPage!(
-              switch (parseCustomResolution(_str(resolutionRow?['value']))) {
-                final dimensions? when resolutionRow?['overridden'] == true || resolutionRow?['configured'] == true =>
-                  ResolutionChoice.legacy(dimensions),
-                _ => null,
-              },
-              resolutionRow?['overridden'] != true,
-            ),
-          ] else if (hub) ...[
+          if (hub) ...[
             if (widget.gameName == null) card(SwitchListTile(contentPadding: EdgeInsets.zero, value: widget.demo,
               onChanged: widget.demoEnabled && !saving ? widget.onDemo : null,
               title: const Text('Demo mode', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -185,15 +176,30 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ] else ...[
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
-                routeTile(Icons.aspect_ratio, 'Resolution', '', () => setState(() {
-                  resolution = true;
-                  navigatingBack = false;
-                }))
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('Resolution', style: Theme.of(context).textTheme.titleMedium)),
+                  widget.resolutionPage!(
+                    switch (parseCustomResolution(_str(resolutionRow?['value']))) {
+                      final dimensions? when resolutionRow?['overridden'] == true || resolutionRow?['configured'] == true =>
+                        ResolutionChoice.legacy(dimensions),
+                      _ => null,
+                    },
+                    resolutionRow?['overridden'] != true,
+                  ),
+                  const SizedBox(height: 16),
+                ])
+              else if (setting['key'] == 'list_fps')
+                card(RefreshRateControl(key: const ValueKey('list_fps'),
+                  enabled: !saving && setting['enabled'] != false,
+                  value: _str(setting['value']),
+                  onSave: (value) => write('custom_refresh_rate', value)))
               else card(SettingControl(
-              key: ValueKey(setting['key']), setting: setting,
-              enabled: !saving && setting['enabled'] != false, write: write,
-              action: (key) => mutate(() => widget.action(key)),
-            )),
+                key: ValueKey(setting['key']), setting: setting,
+                enabled: !saving && setting['enabled'] != false, write: write,
+                action: (key) => mutate(() => widget.action(key)),
+              ), padding: setting['kind'] == 'compactChoice'
+                    ? const EdgeInsets.symmetric(horizontal: 16) : const EdgeInsets.all(16)),
             if (!advanced && category == 'interface' && widget.artworkSettings != null)
               widget.artworkSettings!,
             if (!advanced && hasAdvanced)
@@ -201,7 +207,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ],
         ],
       );
-    final backLabel = hub ? 'Back' : advanced || resolution ? 'Back to category' : 'Back to settings';
+    final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
     final scaler = MediaQuery.textScalerOf(context);
     final titleHeight = scaler.scale(22) * 1.25;
@@ -290,6 +296,10 @@ class SettingControl extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final summary = _str(setting['summary']), title = _str(setting['title']);
     final colors = Theme.of(context).colorScheme;
+    if (setting['kind'] == 'compactChoice') {
+      return CompactSettingChoice(setting: setting, enabled: enabled,
+        onChanged: (value) => write(id, value));
+    }
     if (setting['kind'] == 'toggle') {
       return SwitchListTile(contentPadding: EdgeInsets.zero,
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -388,6 +398,45 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
         Text(display(max), style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
       ]),
     ]);
+  }
+}
+
+class CompactSettingChoice extends StatelessWidget {
+  const CompactSettingChoice({super.key, required this.setting,
+    required this.enabled, required this.onChanged});
+
+  final Map<String, dynamic> setting;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = _maps(setting['options']);
+    final value = _str(setting['value']);
+    final selected = choices.where((choice) => _str(choice['value']) == value).firstOrNull;
+    final colors = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      tooltip: _str(setting['title']),
+      enabled: enabled && choices.isNotEmpty,
+      initialValue: value,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final option in choices)
+          PopupMenuItem(value: _str(option['value']), child: Text(_str(option['label']))),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(children: [
+          Expanded(child: Text(_str(setting['title']),
+            style: const TextStyle(fontWeight: FontWeight.w600))),
+          const SizedBox(width: 12),
+          Flexible(child: Text(_str(selected?['label'] ?? value),
+            textAlign: TextAlign.end, style: TextStyle(color: colors.onSurfaceVariant))),
+          const SizedBox(width: 8),
+          const Icon(Icons.expand_more),
+        ]),
+      ),
+    );
   }
 }
 
