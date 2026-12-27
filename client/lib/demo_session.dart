@@ -120,7 +120,6 @@ class InlineGamePlayer extends StatelessWidget {
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
-  static const artworkRadius = 12.0;
 
   static bool usesLandscapeDetails(Size pane) =>
       pane.width >= 360 && pane.width > pane.height;
@@ -164,11 +163,8 @@ class InlineGamePlayer extends StatelessWidget {
                 child: IgnorePointer(ignoring: fullscreen, child: details),
               ),
             ),
-            ClipRRect(
+            ClipRect(
               key: const ValueKey('game-player'),
-              borderRadius: BorderRadius.circular(
-                keepArtworkSize && video == null ? artworkRadius : 0,
-              ),
               child: SizedBox.expand(
                 key: artworkBoundsKey,
                 child: Stack(fit: StackFit.expand, children: [

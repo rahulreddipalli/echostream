@@ -22,6 +22,7 @@ void main() {
   const iconFile = String.fromEnvironment('ECHO_CAPTURE_ICONS');
   const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
+  const searchCapture = bool.fromEnvironment('ECHO_CAPTURE_SEARCH');
   const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
   testWidgets('Capture phone, landscape and tablet catalog screens',
@@ -165,6 +166,41 @@ void main() {
       expect((tester.getRect(panel).center - anchor.center).distance, lessThan(2));
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
+    }
+
+    if (searchCapture) {
+      final records = <String, int>{};
+      addTearDown(tester.view.resetViewInsets);
+      for (final (name, size, keyboard) in [
+        ('folded-landscape', const Size(820, 374), 146.0),
+        ('folded-portrait', const Size(390, 844), 290.0),
+        ('unfolded-landscape', const Size(980, 800), 300.0),
+        ('unfolded-portrait', const Size(800, 849), 330.0),
+        ('phone-landscape', const Size(850, 390), 170.0),
+      ]) {
+        tester.view.resetViewInsets();
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(TextField));
+        await tester.enterText(find.byType(TextField), 'r');
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await tester.pumpAndSettle();
+        await capture('search-$name');
+        final compact = find.byKey(const ValueKey('compact-library-search'));
+        final end = size.height - keyboard;
+        final start = tester.getRect(find.byType(TextField)).bottom;
+        final cards = compact.evaluate().isEmpty ? find.byType(GameCard)
+            : find.byWidgetPredicate((widget) =>
+                widget.key.toString().contains('compact-result-'));
+        records[name] = cards.evaluate().where((element) {
+          final rect = tester.getRect(find.byWidget(element.widget));
+          return rect.top >= start && rect.bottom <= end;
+        }).length;
+        await tester.enterText(find.byType(TextField), '');
+        await tester.pumpAndSettle();
+      }
+      File('$output/search-results.json').writeAsStringSync(jsonEncode(records));
+      return;
     }
 
     await capture('echo-library-phone');

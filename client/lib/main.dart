@@ -8,6 +8,7 @@ import 'android_layout.dart';
 import 'ambient_spill.dart';
 import 'echo_material.dart';
 import 'library_refresh.dart';
+import 'library_search.dart';
 import 'demo_settings.dart';
 import 'demo_session.dart';
 import 'core.dart';
@@ -94,6 +95,10 @@ class _EchoScreenState extends State<EchoScreen>
   late final GameCatalog catalog = widget.catalog ?? GameCatalog();
   bool _catalogStarted = false;
   final search = TextEditingController();
+  final searchFocus = FocusNode(debugLabel: 'Library search');
+  final searchFieldKey = GlobalKey();
+  double? searchReturnOffset;
+  bool detailFromCompactSearch = false;
   HostSettings settings = const HostSettings();
   Library? library;
   EchoPage page = EchoPage.library;
@@ -176,10 +181,18 @@ class _EchoScreenState extends State<EchoScreen>
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
     resolutionSettings.addListener(_resolutionChanged);
+    searchFocus.addListener(() {
+      if (!mounted) return;
+      if (searchFocus.hasFocus && androidLayout && libraryScroll.hasClients) {
+        searchReturnOffset ??= libraryScroll.offset;
+      }
+      setState(() {});
+    });
     search.addListener(() {
       if (!mounted) return;
       final active = search.text.trim().isNotEmpty;
       if (androidLayout && active && !searchActive && libraryScroll.hasClients) {
+        searchReturnOffset ??= libraryScroll.offset;
         libraryScroll.jumpTo(0);
       }
       setState(() => searchActive = active);
@@ -244,6 +257,7 @@ class _EchoScreenState extends State<EchoScreen>
     resolutionSettings.dispose();
     if (widget.catalog == null) catalog.dispose();
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
+    searchFocus.dispose();
     search.dispose();
     final readiness = fullscreenVideoPaint;
     if (readiness != null && !readiness.isCompleted) readiness.complete();
@@ -850,11 +864,19 @@ class _EchoScreenState extends State<EchoScreen>
 
   List<Game> filteredGames() {
     final order = browserRecent;
-    final q = search.text.trim().toLowerCase();
-    final list = games.where((game) =>
-        catalog.titleFor(game).toLowerCase().contains(q) &&
-        (!showingFavourites || favourites.contains(game.id))).toList();
+    final query = LibrarySearch(search.text);
+    final ranks = <String, int>{};
+    final list = <Game>[];
+    for (final game in games) {
+      if (showingFavourites && !favourites.contains(game.id)) continue;
+      final rank = query.isEmpty ? 0 : query.score(catalog.titleFor(game));
+      if (rank == null) continue;
+      list.add(game);
+      ranks[game.id] = rank;
+    }
     list.sort((a, b) {
+      final byRelevance = ranks[a.id]!.compareTo(ranks[b.id]!);
+      if (byRelevance != 0) return byRelevance;
       if (sort == SortMode.recent) {
         final ai = order.indexOf(a.id), bi = order.indexOf(b.id);
         final c = (ai < 0 ? 9999 : ai).compareTo(bi < 0 ? 9999 : bi);
@@ -1022,7 +1044,7 @@ class _EchoScreenState extends State<EchoScreen>
       finish();
       return;
     }
-    final source = libraryCoverBounds(id);
+    final source = detailFromCompactSearch ? null : libraryCoverBounds(id);
     final destination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
     setState(() {
       gamePageSource = source;
@@ -1031,7 +1053,7 @@ class _EchoScreenState extends State<EchoScreen>
     gamePageAnimation.animateBack(0, duration: duration * gamePageAnimation.value).then((_) => finish());
   }
 
-  Future<void> detail(Game game, {bool resume = false}) async {
+  Future<void> detail(Game game, {bool resume = false, bool fromCompactSearch = false}) async {
     unawaited(catalog.loadGame(game));
     if (androidLayout) {
       if (busy) return;
@@ -1045,8 +1067,9 @@ class _EchoScreenState extends State<EchoScreen>
       gamePageAnimation.value = duration == Duration.zero ? 1 : 0;
       setState(() {
         detailGameId = game.id;
+        detailFromCompactSearch = fromCompactSearch;
         detailQuality = null;
-        gamePageSource = duration == Duration.zero ? null : libraryCoverBounds(game.id);
+        gamePageSource = duration == Duration.zero || fromCompactSearch ? null : libraryCoverBounds(game.id);
         gamePageDestination = null;
       });
       if (resume) {
@@ -1103,7 +1126,7 @@ class _EchoScreenState extends State<EchoScreen>
               Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
                 color: edge, borderRadius: BorderRadius.circular(3)))),
               const SizedBox(height: 12),
-              ClipRRect(borderRadius: BorderRadius.circular(14),
+              ClipRect(
                 child: AspectRatio(aspectRatio: 16 / 9, child: GameArtwork(game: game,
                   onDisplayed: (bytes) => displayedArtwork.value = (gameId: game.id, bytes: bytes)))),
               const SizedBox(height: 12),
@@ -1226,7 +1249,13 @@ class _EchoScreenState extends State<EchoScreen>
       final covered = launching != null || originExpanded || selected != null;
       final region = window.trailing;
       final showLaunchOverlay = launching != null && selected == null;
+      final keyboardOpen = media.viewInsets.bottom > 0;
+      final searchInProgress = searchFocus.hasFocus || searchReturnOffset != null || searchActive;
+      final compactHeight = 360 + (media.textScaler.scale(16) - 16).clamp(0, 40) * 2;
+      final compactSearch = loaded && !covered && !settingsOpen &&
+          searchFocus.hasFocus && keyboardOpen && window.primary.height < compactHeight;
 
+      final searchResults = compactSearch ? filteredGames() : null;
       Future<StreamFormat>? quality;
       if (selected != null) {
         final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), selected.id);
@@ -1247,11 +1276,13 @@ class _EchoScreenState extends State<EchoScreen>
           navigate(EchoPage.library);
         } else if (selected != null) {
           clearDetails();
+        } else if (searchInProgress) {
+          backFromSearch(keyboardOpen);
         }
       }
 
       return PopScope(
-        canPop: !demoFullscreen && launching == null && !originExpanded && selected == null,
+        canPop: !demoFullscreen && launching == null && !originExpanded && selected == null && !searchInProgress,
         onPopInvokedWithResult: (didPop, _) { if (!didPop) back(); },
         child: Actions(
           actions: <Type, Action<Intent>>{
@@ -1264,11 +1295,15 @@ class _EchoScreenState extends State<EchoScreen>
             child: Offstage(offstage: demoFullscreen, child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
               excluding: covered,
               child: loaded
-                  ? LibraryRefresh(
-                      onRefresh: canRefreshLibrary && !covered ? refreshLibrary : null,
-                      child: libraryBody(false, wide: window.roomy,
+                  ? Stack(fit: StackFit.expand, children: [
+                    Offstage(offstage: compactSearch, child: LibraryRefresh(
+                      onRefresh: canRefreshLibrary && !covered && !compactSearch ? refreshLibrary : null,
+                      child: libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
+                        results: searchResults,
                         floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0),
-                    )
+                    )),
+                    if (searchResults != null) compactLibrarySearch(searchResults),
+                  ])
                   : const Center(child: CircularProgressIndicator()),
             )))),
           ),
@@ -1276,9 +1311,9 @@ class _EchoScreenState extends State<EchoScreen>
             Positioned.fill(
               key: const ValueKey('origin-pane'),
               child: Offstage(
-                offstage: launching != null || selected != null,
+                offstage: launching != null || selected != null || compactSearch,
                 child: ExcludeFocus(
-                  excluding: launching != null || selected != null,
+                  excluding: launching != null || selected != null || compactSearch,
                   child: originOverlay(originExpanded, region,
                     compact: window.viewport.width >= 600),
                 ),
@@ -1657,14 +1692,101 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget searchField() => TextField(
+  void backFromSearch(bool keyboardOpen) {
+    searchFocus.unfocus();
+    if (keyboardOpen) {
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+      return;
+    }
+    final previous = searchReturnOffset;
+    setState(() => searchReturnOffset = null);
+    search.clear();
+    if (previous != null) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !libraryScroll.hasClients) return;
+      libraryScroll.jumpTo(previous.clamp(0.0, libraryScroll.position.maxScrollExtent));
+    });
+  }
+
+  Widget searchField({bool compact = false}) => TextField(
+    key: searchFieldKey,
     controller: search,
-    decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 20), hintText: 'Search games', isDense: true),
+    focusNode: searchFocus,
+    decoration: InputDecoration(
+      prefixIcon: compact ? null : const Icon(Icons.search, size: 20),
+      hintText: 'Search games',
+      isDense: true,
+      suffixIcon: search.text.isEmpty ? null : ExcludeFocus(child: IconButton(
+        tooltip: 'Clear search query',
+        onPressed: search.clear,
+        icon: const Icon(Icons.close, size: 20),
+      )),
+    ),
     textInputAction: TextInputAction.search,
+    onSubmitted: (_) => searchFocus.unfocus(),
   );
 
-  Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0}) {
-    final filtered = filteredGames();
+  Widget compactLibrarySearch(List<Game> results) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final titleHeight = scaler.scale(15) * 1.25;
+    final developerHeight = scaler.scale(12) * 1.25;
+    final rowHeight = (titleHeight * 2 + developerHeight + 12).clamp(60.0, double.infinity);
+    return ColoredBox(
+      key: const ValueKey('compact-library-search'),
+      color: ink,
+      child: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(8, 2, 12, 4), child: Row(children: [
+          IconButton(tooltip: 'Back from search', icon: const BackButtonIcon(),
+            onPressed: () => backFromSearch(true)),
+          Expanded(child: searchField(compact: true)),
+        ])),
+        Expanded(child: results.isEmpty
+          ? const Center(child: Text('No games found'))
+          : LayoutBuilder(builder: (context, limits) {
+              const gap = 8.0;
+              final minimumRowWidth = 300 + (scaler.scale(15) - 15).clamp(0, 60) * 6;
+              final columns = ((limits.maxWidth - 24 + gap) / (minimumRowWidth + gap)).floor().clamp(1, 20);
+              return GridView.builder(
+                key: const ValueKey('compact-search-results'),
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns, crossAxisSpacing: gap, mainAxisSpacing: 4,
+                  mainAxisExtent: rowHeight,
+                ),
+                itemCount: results.length,
+                itemBuilder: (context, index) {
+                  final game = results[index];
+                  final developers = catalog.metadataFor(game)?.developers.join(' · ') ?? '';
+                  return Material(color: surface, borderRadius: BorderRadius.circular(8), child: InkWell(
+                    key: ValueKey('compact-result-${game.id}'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => detail(game, fromCompactSearch: true),
+                    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [
+                      SizedBox(width: 32, height: 48, child: GameCover(game: game)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(catalog.titleFor(game), maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 15, height: 1.25, fontWeight: FontWeight.w700)),
+                          if (developers.isNotEmpty) Text(developers, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: secondaryText, fontSize: 12, height: 1.25)),
+                        ],
+                      )),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.chevron_right, size: 20),
+                    ])),
+                  ));
+                },
+              );
+            }),
+        ),
+      ]),
+    );
+  }
+
+  Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0,
+    bool showSearchField = true, List<Game>? results}) {
+    final filtered = results ?? filteredGames();
     return CustomScrollView(
       controller: androidLayout ? libraryScroll : null,
       physics: androidLayout
@@ -1683,7 +1805,7 @@ class _EchoScreenState extends State<EchoScreen>
           pinned: true,
           delegate: _LibrarySearchHeader(
             height: 62 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 60),
-            child: androidLibrarySearch(),
+            child: showSearchField ? androidLibrarySearch() : const SizedBox(),
           ),
         ),
         if (error != null) SliverToBoxAdapter(child: Padding(
@@ -2406,16 +2528,9 @@ class _EchoScreenState extends State<EchoScreen>
               return Stack(children: [
                 Positioned.fromRect(
                   rect: bounds,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(switch (phase) {
-                      _InitialLaunchPhase.fade => InlineGamePlayer.artworkRadius,
-                      _InitialLaunchPhase.expand => InlineGamePlayer.artworkRadius * (1 - t),
-                      _ => 0,
-                    }),
-                    child: ColoredBox(
-                      key: const ValueKey('initial-launch-cover'),
-                      color: Colors.black.withValues(alpha: alpha),
-                    ),
+                  child: ColoredBox(
+                    key: const ValueKey('initial-launch-cover'),
+                    color: Colors.black.withValues(alpha: alpha),
                   ),
                 ),
               ]);
