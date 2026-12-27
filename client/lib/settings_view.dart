@@ -27,10 +27,17 @@ const _icons = <String, IconData>{
   'diagnostics': Icons.analytics_outlined,
 };
 
+/// Per-library-session controller position for the settings pages of one profile.
+class SettingsNavigationMemory {
+  final _scroll = PageStorageBucket();
+  final _focus = <(String?, bool), _SettingsFocusMemory>{};
+}
+
 /// Flutter owns the visible settings, the native engine owns their values.
 class EchoSettingsView extends StatefulWidget {
   final bool demo, demoEnabled, useToolbar;
   final String? gameName;
+  final SettingsNavigationMemory? navigationMemory;
   final Widget? artworkSettings;
   final Widget Function(ResolutionChoice? legacy, bool inherit)? resolutionPage;
   final Future<SettingsRows> Function()? reset;
@@ -40,7 +47,7 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.reset, this.artworkSettings, this.resolutionPage, this.useToolbar = false});
+    this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.resolutionPage, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -48,7 +55,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   SettingsRows pages = [];
   String? category, error;
   bool advanced = false, loading = true, saving = false;
-  final menuPositions = PageStorageBucket();
+  final _localNavigation = SettingsNavigationMemory();
+  SettingsNavigationMemory get _navigation => widget.navigationMemory ?? _localNavigation;
   bool navigatingBack = false;
   @override void initState() {
     super.initState();
@@ -115,8 +123,13 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
     final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
     final menu = (category, advanced);
-    final content = ListView(key: PageStorageKey(menu), primary: false, padding: const EdgeInsets.fromLTRB(SettingsStyle.inset, 4, SettingsStyle.inset, SettingsStyle.sectionGap),
-        children: [
+    final content = _SettingsFocusPage(
+      key: PageStorageKey(menu),
+      memory: _navigation._focus.putIfAbsent(menu, _SettingsFocusMemory.new),
+      ready: !loading,
+      isCurrent: () => (category, advanced) == menu,
+      child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(SettingsStyle.inset, 4, SettingsStyle.inset, SettingsStyle.sectionGap),
+        children: [Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (!widget.useToolbar) ...[
             Row(children: [
               if (!hub) ...[
@@ -190,8 +203,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             if (!advanced && hasAdvanced)
               routeTile(Icons.tune, 'Advanced settings', '', () => open(category, advancedPage: true)),
           ]),
-        ],
-      );
+        ])],
+      ));
     final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
     void goBack() {
@@ -279,7 +292,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ],
         ),
         body: SafeArea(child: PageStorage(
-          bucket: menuPositions,
+          bucket: _navigation._scroll,
           child: ClipRect(child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
             switchInCurve: Curves.easeOutCubic,
@@ -305,6 +318,133 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       ) : content,
     ));
   }
+}
+
+class _SettingsFocusMemory {
+  int? index;
+}
+
+class _SettingsFocusPage extends StatefulWidget {
+  const _SettingsFocusPage({super.key, required this.memory, required this.ready,
+    required this.isCurrent, required this.child});
+  final _SettingsFocusMemory memory;
+  final bool ready;
+  final bool Function() isCurrent;
+  final Widget child;
+
+  @override
+  State<_SettingsFocusPage> createState() => _SettingsFocusPageState();
+}
+
+class _SettingsFocusPageState extends State<_SettingsFocusPage> {
+  final _scope = FocusScopeNode(debugLabel: 'Settings rows',
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope);
+  bool _restoreQueued = false;
+  bool _restoring = false;
+  FocusNode? _lastFocus;
+
+  List<FocusNode> get _targets => _scope.traversalDescendants
+      .where((node) => node is! FocusScopeNode && node.context?.mounted == true)
+      .toList(growable: false);
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_focusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ControllerNavigation.activeOf(context)) _restore();
+  }
+
+  @override
+  void didUpdateWidget(_SettingsFocusPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.ready && widget.ready) _restore();
+  }
+
+  void _restore() {
+    if (_restoreQueued || !widget.ready) return;
+    _restoreQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreQueued = false;
+      if (!mounted || !widget.isCurrent() || _scope.hasFocus ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          !ControllerNavigation.activeOf(context)) return;
+      final targets = _targets;
+      if (targets.isEmpty) return;
+      final index = (widget.memory.index ?? 0).clamp(0, targets.length - 1);
+      _restoring = true;
+      targets[index].requestFocus();
+    });
+  }
+
+  void _focusChanged() {
+    if (!mounted || !_scope.hasFocus || !widget.isCurrent()) return;
+    final node = FocusManager.instance.primaryFocus;
+    if (node == _lastFocus) return;
+    final index = _targets.indexOf(node!);
+    if (index < 0) return;
+    _lastFocus = node;
+    final previous = widget.memory.index;
+    widget.memory.index = index;
+    if (_restoring && previous != null) {
+      _restoring = false;
+      return;
+    }
+    _restoring = false;
+    if (!ControllerNavigation.activeOf(context)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isCurrent() || !node.hasPrimaryFocus) return;
+      final target = node.context;
+      if (target == null || !target.mounted) return;
+      Scrollable.ensureVisible(target, alignment: .5,
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : ControllerNavigation.focusMoveDuration,
+        curve: Curves.easeOutCubic);
+    });
+  }
+
+  bool _move(TraversalDirection direction) {
+    if (direction != TraversalDirection.up && direction != TraversalDirection.down) return false;
+    final current = FocusManager.instance.primaryFocus;
+    if (current == null || !_scope.hasFocus) return false;
+    final center = current.rect.center;
+    FocusNode? best;
+    var distance = double.infinity;
+    var horizontal = double.infinity;
+    for (final node in _targets) {
+      final other = node.rect.center;
+      final delta = (other.dy - center.dy) * (direction == TraversalDirection.up ? -1 : 1);
+      if (delta <= 8) continue;
+      final dx = (other.dx - center.dx).abs();
+      if (delta < distance - 8 || ((delta - distance).abs() <= 8 && dx < horizontal)) {
+        best = node;
+        distance = delta;
+        horizontal = dx;
+      }
+    }
+    best?.requestFocus();
+    // Back stays reachable above the first row through normal traversal.
+    return best != null || direction == TraversalDirection.down;
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_focusChanged);
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Actions(
+    actions: {
+      ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
+        onInvoke: (intent) => _move(intent.direction)),
+    },
+    child: FocusScope(node: _scope, child: widget.child),
+  );
 }
 
 class SettingControl extends StatelessWidget {

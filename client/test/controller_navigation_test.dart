@@ -111,13 +111,30 @@ void main() {
 
       await _button(tester, 'menu');
       expect(find.text('Video & display'), findsOneWidget);
-      await _button(tester, 'down');
-      await _button(tester, 'down');
+      final video = Focus.of(tester.element(find.text('Video & display')));
+      expect(video.hasPrimaryFocus, isTrue);
       await _button(tester, 'a');
       expect(find.text('Video & display'), findsWidgets);
       expect(find.text('Resolution'), findsOneWidget);
+      final advanced = find.text('Advanced settings');
+      await tester.ensureVisible(advanced);
+      final advancedFocus = Focus.of(tester.element(advanced));
+      advancedFocus.requestFocus();
+      await tester.pumpAndSettle();
+      final settingsScroll = Scrollable.of(tester.element(advanced)).position;
+      final offset = settingsScroll.pixels;
+      await _button(tester, 'a');
+      expect(find.text('Force full range video (Experimental)'), findsOneWidget);
+      await _button(tester, 'b');
+      expect(Focus.of(tester.element(advanced)).hasPrimaryFocus, isTrue);
+      expect(Scrollable.of(tester.element(advanced)).position.pixels,
+          closeTo(offset, 1));
       await _button(tester, 'b');
       expect(find.text('Resolution'), findsNothing);
+      expect(
+          Focus.of(tester.element(find.text('Video & display')))
+              .hasPrimaryFocus,
+          isTrue);
       await _button(tester, 'b');
       expect(find.text('Video & display'), findsNothing);
       await tester.tap(search);
@@ -183,12 +200,18 @@ void main() {
     expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 1);
     expect(tester.getRect(sort), initialBounds);
     await _button(tester, 'down');
-    expect(
-        tester
-            .widget<GameCard>(find.byType(GameCard).first)
-            .focusNode!
-            .hasPrimaryFocus,
-        isTrue);
+    final selected = FocusManager.instance.primaryFocus!;
+    expect(selected.debugLabel, startsWith('Game '));
+    await _button(tester, 'up');
+    expect(sortFocus.hasPrimaryFocus, isTrue);
+    await _button(tester, 'left');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
+    await _button(tester, 'left');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    await _button(tester, 'right');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
+    await _button(tester, 'right');
+    expect(sortFocus.hasPrimaryFocus, isTrue);
 
     final library = find.byKey(const PageStorageKey('android-library'));
     final scroll = tester.widget<CustomScrollView>(library).controller!;
@@ -196,12 +219,16 @@ void main() {
     await tester.pumpAndSettle();
     await _button(tester, 'y');
     await _button(tester, 'down');
-    expect(
-        tester
-            .widget<GameCard>(find.byType(GameCard).first)
-            .focusNode!
-            .hasPrimaryFocus,
-        isTrue);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    await _button(tester, 'y');
+    await _button(tester, 'right');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Library Settings');
+    await _button(tester, 'left');
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        'Text field navigation');
+    await _button(tester, 'right');
+    await _button(tester, 'down');
+    expect(sortFocus.hasPrimaryFocus, isTrue);
     expect(tester.testTextInput.isVisible, isFalse);
   });
 

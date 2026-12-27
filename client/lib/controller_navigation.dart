@@ -39,7 +39,7 @@ class ControllerNavigation extends StatefulWidget {
           ?.value ==
       true;
 
-  static VoidCallback? followGridScroll(BuildContext context,
+  static ValueChanged<FocusNode?>? followGridScroll(BuildContext context,
           ScrollPosition position, double destination, Offset itemDelta) =>
       context
           .getInheritedWidgetOfExactType<_ControllerState>()
@@ -65,7 +65,8 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   }) : super(notifier: active);
 
   final ValueChanged<bool> setSuspended;
-  final VoidCallback? Function(ScrollPosition, double, Offset) followGridScroll;
+  final ValueChanged<FocusNode?>? Function(ScrollPosition, double, Offset)
+      followGridScroll;
 }
 
 class _ControllerNavigationState extends State<ControllerNavigation>
@@ -430,7 +431,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     });
   }
 
-  VoidCallback? _followGridScroll(
+  ValueChanged<FocusNode?>? _followGridScroll(
       ScrollPosition position, double destination, Offset itemDelta) {
     final surface = _surface.currentContext?.findRenderObject();
     final node = FocusManager.instance.primaryFocus;
@@ -444,10 +445,10 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     _ring.gridMotion = motion;
     _syncTicker();
     _repaint.value++;
-    return () {
+    return (destinationFocus) {
       if (!mounted || _ring.gridMotion != motion) return;
-      _ring.last = motion.contour;
-      _ring.gridMotion = null;
+      motion.finished = true;
+      motion.destinationFocus = destinationFocus;
       _focusChanged();
     };
   }
@@ -469,6 +470,24 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       final next = node == null || node is FocusScopeNode || editing
           ? null
           : _FocusTarget.of(node, track: _adjusting?.track);
+      final motion = _ring.gridMotion;
+      if (motion?.finished == true &&
+          (motion!.destinationFocus == null ||
+              node == motion.destinationFocus ||
+              node != _ring.target?.node)) {
+        _ring.gridMotion = null;
+        _ring.last = motion.contour;
+        if (next != null &&
+            next.node != _ring.target?.node &&
+            next.route == _ring.target?.route) {
+          _ring.target = next;
+          _ring.from = _ring.last;
+          _ring.fade = false;
+          _ring.transitionStart =
+              (_clock.lastElapsedDuration ?? Duration.zero) -
+                  ControllerNavigation.focusMoveDuration;
+        }
+      }
       _ring.retarget(next, surface is RenderBox ? surface : null,
           reduced: MediaQuery.disableAnimationsOf(context),
           now: _clock.lastElapsedDuration ?? Duration.zero);
@@ -707,6 +726,8 @@ class _GridRingMotion {
       this.position, this.destination, this.itemDelta, this.start, this.clip)
       : scrollStart = position.pixels;
   final ScrollPosition position;
+  bool finished = false;
+  FocusNode? destinationFocus;
   final double scrollStart, destination;
   final Offset itemDelta;
   final RRect start;

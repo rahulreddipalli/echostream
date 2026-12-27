@@ -208,6 +208,9 @@ class _EchoScreenState extends State<EchoScreen>
   String? qualityGameId;
   final libraryScroll = ScrollController();
   final _sortFocus = FocusNode(debugLabel: 'Library sort');
+  final _allGamesFocus = FocusNode(debugLabel: 'All Games');
+  final _favouritesFocus = FocusNode(debugLabel: 'Favourites');
+  final _librarySettingsFocus = FocusNode(debugLabel: 'Library Settings');
   final Map<String, FocusNode> gameFocus = {};
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
@@ -370,6 +373,9 @@ class _EchoScreenState extends State<EchoScreen>
     displayedArtwork.dispose();
     libraryScroll.dispose();
     _sortFocus.dispose();
+    _allGamesFocus.dispose();
+    _favouritesFocus.dispose();
+    _librarySettingsFocus.dispose();
     for (final node in gameFocus.values) {
       node.dispose();
     }
@@ -447,6 +453,7 @@ class _EchoScreenState extends State<EchoScreen>
       final profile = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
       Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
         builder: (context) => EchoSettingsView(
+          navigationMemory: _settingsNavigation(profile),
           useToolbar: true,
           gameName: catalog.titleFor(game),
           demo: demo,
@@ -1072,9 +1079,15 @@ class _EchoScreenState extends State<EchoScreen>
     return rows;
   }
 
+  final _settingsNavigationByProfile = <String, SettingsNavigationMemory>{};
+
+  SettingsNavigationMemory _settingsNavigation(String profile) =>
+      _settingsNavigationByProfile.putIfAbsent(profile, SettingsNavigationMemory.new);
+
   Widget _demoSettingsView({Game? game, ValueChanged<bool>? onDemo, bool useToolbar = true}) {
     final inventory = DemoSettingsInventory(demoSettings, game: game?.id);
     return EchoSettingsView(
+      navigationMemory: _settingsNavigation('demo-${game?.id ?? 'global'}'),
       useToolbar: useToolbar,
       gameName: game == null ? null : catalog.titleFor(game),
       demo: demo,
@@ -1344,7 +1357,15 @@ class _EchoScreenState extends State<EchoScreen>
       TraversalDirection.right => column == columns - 1 || index + 1 == games.length
           ? index : index + 1,
     };
-    if (target == null) return false;
+    if (target == null) {
+      if (!androidLayout) return false;
+      final x = _focusCenter(gameFocus[games[index].id])?.dx;
+      unawaited(_revealLibraryTarget(() {
+        final header = _nearestLibraryControl([_allGamesFocus, _favouritesFocus, _sortFocus], x);
+        (header ?? _allGamesFocus).requestFocus();
+      }));
+      return true;
+    }
     if (target != index) {
       unawaited(_focusGridGame(games[index].id, games[target].id,
         Offset((target % columns - column) * columnStride, (target ~/ columns - row) * stride), insets));
@@ -1369,7 +1390,8 @@ class _EchoScreenState extends State<EchoScreen>
         + GameCard.footerHeight(current) / 2 - visibleCenter;
     final destination = offset.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
     _movingGridFocus = true;
-    VoidCallback? finishMotion;
+    ValueChanged<FocusNode?>? finishMotion;
+    FocusNode? destinationFocus;
     try {
       if (itemDelta.dy != 0 && (destination - position.pixels).abs() > .5) {
         if (MediaQuery.disableAnimationsOf(current)) {
@@ -1385,10 +1407,11 @@ class _EchoScreenState extends State<EchoScreen>
           page != EchoPage.origin && detailGameId == null && !settingsOpen &&
           FocusManager.instance.primaryFocus == gameFocus[source] &&
           focus.context != null && focus.canRequestFocus) {
+        destinationFocus = focus;
         focus.requestFocus();
       }
     } finally {
-      finishMotion?.call();
+      finishMotion?.call(destinationFocus);
       _movingGridFocus = false;
     }
   }
@@ -1515,6 +1538,7 @@ class _EchoScreenState extends State<EchoScreen>
         )
       : FilterChip(
           label: const Text('Favourites'),
+          focusNode: _favouritesFocus,
           avatar: const Icon(Icons.favorite_border, size: 18),
           showCheckmark: false,
           selected: favouritesOnly,
@@ -1665,9 +1689,15 @@ class _EchoScreenState extends State<EchoScreen>
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(children: [
-        Expanded(child: _libraryGridEntry(searchField())),
+        Expanded(child: _libraryGridEntry(searchField(), routes: {
+          TraversalDirection.down: _allGamesFocus,
+          TraversalDirection.right: _librarySettingsFocus,
+        })),
         const SizedBox(width: 8),
-        androidSettingsButton(),
+        _libraryGridEntry(androidSettingsButton(), routes: {
+          TraversalDirection.left: searchFocus,
+          TraversalDirection.down: _sortFocus,
+        }),
       ]),
     ),
   );
@@ -1677,6 +1707,7 @@ class _EchoScreenState extends State<EchoScreen>
     dimension: 48,
     child: IconButton(
       tooltip: 'Settings',
+      focusNode: _librarySettingsFocus,
       onPressed: loaded ? openAndroidSettings : null,
       style: IconButton.styleFrom(
         backgroundColor: Theme.of(context).colorScheme.surface,
@@ -1740,6 +1771,7 @@ class _EchoScreenState extends State<EchoScreen>
           if (game != null && profile != null) {
             if (!embeddedStreaming) return _demoSettingsView(game: game);
             return EchoSettingsView(
+              navigationMemory: _settingsNavigation(profile),
               useToolbar: true, gameName: catalog.titleFor(game), demo: demo, demoEnabled: false,
               onDemo: (_) {},
               load: () => streamSettingsSnapshot(profile: profile),
@@ -2098,14 +2130,45 @@ class _EchoScreenState extends State<EchoScreen>
     ]));
   }
 
-  Widget _libraryGridEntry(Widget child) => Actions(
+  FocusNode? _nearestLibraryControl(Iterable<FocusNode> candidates, double? x) {
+    FocusNode? best;
+    var distance = double.infinity;
+    for (final candidate in candidates) {
+      final center = _focusCenter(candidate);
+      if (center == null) continue;
+      final delta = x == null ? 0.0 : (center.dx - x).abs();
+      if (delta < distance) {
+        best = candidate;
+        distance = delta;
+      }
+    }
+    return best;
+  }
+
+  Widget _libraryGridEntry(Widget child, {Map<TraversalDirection, FocusNode> routes = const {}}) => Actions(
     actions: {
       ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
         onInvoke: (intent) {
-          if (intent.direction != TraversalDirection.down) return false;
-          final first = filteredGames().firstOrNull;
-          if (first == null || !libraryScroll.hasClients) return false;
-          if (!_movingGridFocus) unawaited(_enterLibraryGrid(first.id));
+          final destination = routes[intent.direction];
+          if (destination == searchFocus) {
+            ControllerTextField.focusForNavigation(searchFocus);
+            return true;
+          }
+          if (destination == _librarySettingsFocus) {
+            destination!.requestFocus();
+            return true;
+          }
+          if (destination != null) {
+            unawaited(_revealLibraryTarget(destination.requestFocus));
+            return true;
+          }
+          if (intent.direction != TraversalDirection.down || filteredGames().isEmpty) return false;
+          final x = _focusCenter(FocusManager.instance.primaryFocus)?.dx;
+          unawaited(_revealLibraryTarget(() {
+            final firstRow = filteredGames().take(_libraryColumns)
+                .map((game) => gameCardFocus(game.id));
+            _nearestLibraryControl(firstRow, x)?.requestFocus();
+          }));
           return true;
         },
       ),
@@ -2113,10 +2176,12 @@ class _EchoScreenState extends State<EchoScreen>
     child: child,
   );
 
-  Future<void> _enterLibraryGrid(String gameId) async {
+  int _libraryColumns = 1;
+
+  Future<void> _revealLibraryTarget(VoidCallback focus) async {
+    if (_movingGridFocus || !libraryScroll.hasClients) return;
     final source = FocusManager.instance.primaryFocus;
     final position = libraryScroll.position;
-    final target = gameCardFocus(gameId);
     _movingGridFocus = true;
     try {
       if (position.pixels != position.minScrollExtent) {
@@ -2128,10 +2193,7 @@ class _EchoScreenState extends State<EchoScreen>
         }
         await WidgetsBinding.instance.endOfFrame;
       }
-      if (mounted && FocusManager.instance.primaryFocus == source &&
-          target.context != null && target.canRequestFocus) {
-        target.requestFocus();
-      }
+      if (mounted && FocusManager.instance.primaryFocus == source) focus();
     } finally {
       _movingGridFocus = false;
     }
@@ -2149,7 +2211,7 @@ class _EchoScreenState extends State<EchoScreen>
       sort = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
       libraryRecent = List.of(recent);
     }),
-  ));
+  ), routes: androidLayout ? {TraversalDirection.left: _favouritesFocus} : const {});
 
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0,
     bool showSearchField = true, List<Game>? results}) {
@@ -2196,8 +2258,13 @@ class _EchoScreenState extends State<EchoScreen>
           children: [
             if (androidLayout) Wrap(spacing: 10, runSpacing: 4, children: [
               _libraryGridEntry(ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
-                showCheckmark: false, onSelected: (_) => setState(() => favouritesOnly = false))),
-              _libraryGridEntry(favouritesFilter()),
+                focusNode: _allGamesFocus, showCheckmark: false,
+                onSelected: (_) => setState(() => favouritesOnly = false)),
+                routes: {TraversalDirection.right: _favouritesFocus}),
+              _libraryGridEntry(favouritesFilter(), routes: {
+                TraversalDirection.left: _allGamesFocus,
+                TraversalDirection.right: _sortFocus,
+              }),
             ]) else const SizedBox.shrink(),
             _librarySortChip(),
           ],
@@ -2232,6 +2299,7 @@ class _EchoScreenState extends State<EchoScreen>
           final width = constraints.crossAxisExtent;
           final targetWidth = wide ? 166 : androidLayout ? 132 : 176;
           final columns = ((width + gap) / (targetWidth + gap)).ceil().clamp(1, 20);
+          _libraryColumns = columns;
           final coverWidth = (width - gap * (columns - 1)) / columns;
           final footerHeight = GameCard.footerHeight(context);
           final extent = coverWidth * 1.5 + footerHeight;
@@ -2349,6 +2417,7 @@ class _EchoScreenState extends State<EchoScreen>
   Widget settingsBody({ValueChanged<bool>? onDemo, bool useToolbar = false}) {
     if (embeddedStreaming) {
       return EchoSettingsView(
+        navigationMemory: _settingsNavigation('global'),
         useToolbar: useToolbar,
         demo: demo,
         demoEnabled: supportsLiveHost && !busy,
