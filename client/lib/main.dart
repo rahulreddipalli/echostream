@@ -1987,7 +1987,9 @@ class _EchoScreenState extends State<EchoScreen>
     shortcut: _hostControllerActive ? null : 'Y',
     controller: search,
     focusNode: searchFocus,
+    unfocusOnKeyboardDismiss: true,
     decoration: InputDecoration(
+      focusedBorder: Theme.of(context).inputDecorationTheme.enabledBorder,
       prefixIcon: compact ? null : const Icon(Icons.search, size: 20),
       hint: const Text('Search games'),
       isDense: true,

@@ -145,10 +145,16 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final view = View.maybeOf(context);
     if (view == null) return;
     final visible = view.viewInsets.bottom > 0;
-    if (_keyboardVisible && !visible && active.value) {
+    if (_keyboardVisible && !visible) {
       final field =
           _ControllerFieldScope.of(FocusManager.instance.primaryFocus?.context);
-      if (field?.editing.hasPrimaryFocus == true) field!.finishEditing();
+      if (field?.editing.hasPrimaryFocus == true) {
+        if (active.value) {
+          field!.finishEditing();
+        } else if (field!.widget.unfocusOnKeyboardDismiss) {
+          field.editing.unfocus();
+        }
+      }
     }
     _keyboardVisible = visible;
   }
@@ -887,6 +893,7 @@ class ControllerTextField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.onControllerDismiss,
+    this.unfocusOnKeyboardDismiss = false,
     this.decoration = const InputDecoration(),
     this.scrollPadding = const EdgeInsets.all(20),
     this.shortcut,
@@ -896,6 +903,7 @@ class ControllerTextField extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode? focusNode;
   final bool enabled, autofocus, obscureText, autocorrect, enableSuggestions;
+  final bool unfocusOnKeyboardDismiss;
   final TextStyle? style;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;

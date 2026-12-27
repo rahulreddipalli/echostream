@@ -33,6 +33,36 @@ void main() {
     expect(LibrarySearch('zzzzzz').score('Red Dead Redemption 2'), isNull);
   });
 
+  testWidgets(
+      'touch search drops focus when the keyboard closes and keeps its query',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final search = find.byType(TextField);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.enterText(search, 'bg3');
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(search);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(field.decoration!.focusedBorder,
+        Theme.of(tester.element(search)).inputDecorationTheme.enabledBorder);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(field.focusNode!.hasFocus, isFalse);
+    expect(field.controller!.text, 'bg3');
+    expect(find.byKey(const ValueKey('steam-1086940')), findsOneWidget);
+  });
+
   testWidgets('compact search keeps focus and shares results, clear and Back',
       (tester) async {
     tester.view.devicePixelRatio = 1;
