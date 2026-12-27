@@ -75,13 +75,7 @@ public class EchoActivity extends FlutterFragmentActivity {
         foldTracker = new androidx.window.java.layout.WindowInfoTrackerCallbackAdapter(
             androidx.window.layout.WindowInfoTracker.getOrCreate(this));
         foldListener = layout -> {
-            boolean foldingFeature = false;
-            for (androidx.window.layout.DisplayFeature feature : layout.getDisplayFeatures()) {
-                if (feature instanceof androidx.window.layout.FoldingFeature) {
-                    foldingFeature = true;
-                    break;
-                }
-            }
+            boolean foldingFeature = EchoDisplay.isUnfolded(layout);
             if (foldingFeature && !getPreferences(0).getBoolean("echo_detected_fold", false))
                 getPreferences(0).edit().putBoolean("echo_detected_fold", true).apply();
             foldLayoutReady = true;
@@ -213,6 +207,12 @@ public class EchoActivity extends FlutterFragmentActivity {
                             Intent intent = new Intent(this, ShortcutTrampoline.class);
                             intent.putExtra(EchoDisplay.USE_CUTOUT,
                                 Boolean.TRUE.equals(call.argument("useCameraCutout")));
+                            Boolean foldedCutout = call.argument("useCameraCutoutFolded");
+                            Boolean unfoldedCutout = call.argument("useCameraCutoutUnfolded");
+                            if (foldedCutout != null && unfoldedCutout != null) {
+                                intent.putExtra(EchoDisplay.FOLDED_CUTOUT, foldedCutout.booleanValue());
+                                intent.putExtra(EchoDisplay.UNFOLDED_CUTOUT, unfoldedCutout.booleanValue());
+                            }
                             intent.putExtra("Name", host);
                             intent.putExtra("AppName", game);
                             EchoLaunch.attachArtwork(this, intent, call.argument("artworkPath"),

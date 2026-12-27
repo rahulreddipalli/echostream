@@ -13,7 +13,14 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
+import androidx.core.util.Consumer;
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter;
+import androidx.window.layout.DisplayFeature;
+import androidx.window.layout.FoldingFeature;
+import androidx.window.layout.WindowInfoTracker;
+import androidx.window.layout.WindowLayoutInfo;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import java.util.ArrayList;
@@ -26,7 +33,17 @@ import java.util.Map;
 final class EchoDisplay {
     static final String USE_CUTOUT = "nightshift.useCameraCutout";
 
+    static final String FOLDED_CUTOUT = USE_CUTOUT + ".folded";
+    static final String UNFOLDED_CUTOUT = USE_CUTOUT + ".unfolded";
+
     private EchoDisplay() {}
+
+    static boolean isUnfolded(WindowLayoutInfo layout) {
+        for (DisplayFeature feature : layout.getDisplayFeatures()) {
+            if (feature instanceof FoldingFeature) return true;
+        }
+        return false;
+    }
 
     static Map<String, Object> measure(Activity activity) {
         Map<String, Object> info = new HashMap<>();
@@ -114,7 +131,9 @@ final class EchoDisplay {
         private final View video;
         private final View root;
         private final DisplayManager displays;
-        private final boolean includeCutout;
+        private boolean includeCutout;
+        private final WindowInfoTrackerCallbackAdapter foldTracker;
+        private final Consumer<WindowLayoutInfo> foldListener;
         private final FrameLayout.LayoutParams original;
         private final Runnable place = this::apply;
         private double aspect;
@@ -127,6 +146,17 @@ final class EchoDisplay {
             this.includeCutout = includeCutout;
             this.original = new FrameLayout.LayoutParams((FrameLayout.LayoutParams) video.getLayoutParams());
             this.displays = activity.getSystemService(DisplayManager.class);
+            boolean folded = activity.getIntent().getBooleanExtra(FOLDED_CUTOUT, includeCutout);
+            boolean unfolded = activity.getIntent().getBooleanExtra(UNFOLDED_CUTOUT, includeCutout);
+            foldTracker = folded == unfolded ? null : new WindowInfoTrackerCallbackAdapter(
+                WindowInfoTracker.getOrCreate(activity));
+            foldListener = layout -> {
+                if (activity.isInMultiWindowMode()) return;
+                boolean next = isUnfolded(layout) ? unfolded : folded;
+                if (this.includeCutout == next) return;
+                this.includeCutout = next;
+                refresh();
+            };
             root.addOnAttachStateChangeListener(this);
             if (root.isAttachedToWindow()) onViewAttachedToWindow(root);
         }
@@ -150,6 +180,8 @@ final class EchoDisplay {
         @Override public void onViewAttachedToWindow(View view) {
             root.addOnLayoutChangeListener(this);
             if (displays != null) displays.registerDisplayListener(this, new Handler(activity.getMainLooper()));
+            if (foldTracker != null) foldTracker.addWindowLayoutInfoListener(
+                activity, ContextCompat.getMainExecutor(activity), foldListener);
             refresh();
         }
 
@@ -157,6 +189,7 @@ final class EchoDisplay {
             root.removeOnLayoutChangeListener(this);
             root.removeCallbacks(place);
             if (displays != null) displays.unregisterDisplayListener(this);
+            if (foldTracker != null) foldTracker.removeWindowLayoutInfoListener(foldListener);
         }
 
         @Override public void onLayoutChange(View view, int l, int t, int r, int b,

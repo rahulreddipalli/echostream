@@ -8,6 +8,7 @@ import 'package:nightshift/main.dart' show echoTheme;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/stream_resolution.dart';
 import 'package:nightshift/settings_components.dart';
+import 'package:nightshift/refresh_rate_control.dart';
 import 'package:nightshift/stream_resolution_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -106,9 +107,9 @@ void main() {
     for (final ratio in StreamRatio.values) {
       final choice = ResolutionChoice(ratio: ratio);
       for (final posture in DisplayPosture.values) {
-        await settings.setUseCameraCutout(false);
+        await settings.setUseCameraCutout(false, posture: posture);
         final safe = settings.effectiveChoice(choice, posture)!;
-        await settings.setUseCameraCutout(true);
+        await settings.setUseCameraCutout(true, posture: posture);
         final full = settings.effectiveChoice(choice, posture)!;
         expect(full.$1, greaterThanOrEqualTo(safe.$1));
         expect(full.$2, greaterThanOrEqualTo(safe.$2));
@@ -125,9 +126,58 @@ void main() {
 
     final reopened = StreamResolutionSettings();
     await reopened.ready;
-    expect(reopened.useCameraCutout, isTrue);
+    expect(reopened.cameraCutoutFor(DisplayPosture.unfolded), isTrue);
     expect(reopened.sizeFor(DisplayPosture.unfolded), unfolded.full);
     reopened.dispose();
+  });
+
+  test('legacy cutout preference seeds both folds and each persists separately',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'echo.streamResolution': '{"useCameraCutout":true}',
+    });
+    final settings = StreamResolutionSettings();
+    await settings.ready;
+    const size = Size(2480, 2248);
+    await settings.recordDisplay(size, DisplayPosture.folded);
+    expect(settings.useCameraCutout, isTrue);
+    expect(settings.cameraCutoutFor(DisplayPosture.unfolded), isTrue);
+    await settings.setUseCameraCutout(false, posture: DisplayPosture.unfolded);
+    expect(settings.useCameraCutout, isTrue);
+    await settings.recordDisplay(size, DisplayPosture.unfolded);
+    expect(settings.useCameraCutout, isFalse);
+    settings.dispose();
+
+    final reopened = StreamResolutionSettings();
+    await reopened.ready;
+    expect(reopened.useCameraCutout, isTrue);
+    expect(reopened.cameraCutoutFor(DisplayPosture.folded), isTrue);
+    expect(reopened.cameraCutoutFor(DisplayPosture.unfolded), isFalse);
+    reopened.dispose();
+  });
+
+  testWidgets('refresh and resolution use the same visible track endpoints',
+      (tester) async {
+    for (final width in [320.0, 390.0, 690.0]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Center(child: SizedBox(
+          width: width,
+          child: Column(children: [
+            ResolutionPresetSlider(
+              ratio: StreamRatio.wide, resolution: (1920, 1080),
+              enabled: true, onSelected: (_) {},
+            ),
+            RefreshRateControl(value: '60', enabled: true, onSave: (_) async => true),
+          ]),
+        ))),
+      ));
+      for (final (res, hz) in [(0, 0), (6, 3)]) {
+        expect(
+          tester.getCenter(find.byKey(ValueKey('refresh-rate-dot-$hz'))).dx,
+          tester.getCenter(find.byKey(ValueKey('resolution-dot-$res'))).dx,
+        );
+      }
+    }
   });
 
   testWidgets('track, painted thumb, dots and labels share coordinates',

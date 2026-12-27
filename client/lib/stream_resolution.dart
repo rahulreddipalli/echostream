@@ -326,7 +326,13 @@ class StreamResolutionSettings extends ChangeNotifier {
   final _geometries = <DisplayPosture?, Map<int, DisplayGeometry>>{};
   Size? _display;
   DisplayGeometry? activeGeometry;
-  bool useCameraCutout = false;
+  bool _defaultCameraCutout = false;
+  final _cameraCutoutByPosture = <DisplayPosture, bool>{};
+
+  bool get useCameraCutout => cameraCutoutFor(activePosture);
+
+  bool cameraCutoutFor(DisplayPosture? posture) =>
+      _cameraCutoutByPosture[posture] ?? _defaultCameraCutout;
   Size? get display => activeGeometry?.landscape.full ?? _display;
   bool get hasCameraCutout =>
       activeGeometry?.hasCutout == true ||
@@ -349,7 +355,13 @@ class StreamResolutionSettings extends ChangeNotifier {
     try {
       final saved = jsonDecode(_prefs.getString(_key) ?? '{}') as Map;
       separate = saved['separate'] == true;
-      useCameraCutout = saved['useCameraCutout'] == true;
+      _defaultCameraCutout = saved['useCameraCutout'] == true;
+      final cutouts = saved['cameraCutoutByPosture'];
+      for (final posture in DisplayPosture.values) {
+        final value = cutouts is Map ? cutouts[posture.name] : null;
+        _cameraCutoutByPosture[posture] =
+            value is bool ? value : _defaultCameraCutout;
+      }
       for (final entry in (saved['choices'] as Map? ?? {}).entries) {
         _choices[entry.key as String] = ResolutionChoice.fromJson(
             Map<String, dynamic>.from(entry.value as Map));
@@ -484,16 +496,21 @@ class StreamResolutionSettings extends ChangeNotifier {
   Rect? fittedVideo(DisplayPosture? posture, double aspect, {bool? includeCutout}) {
     final geometry = geometryFor(posture);
     final full = sizeFor(posture);
-    return geometry?.fit(aspect, includeCutout: includeCutout ?? useCameraCutout) ??
+    return geometry?.fit(aspect, includeCutout: includeCutout ?? cameraCutoutFor(posture ?? activePosture)) ??
         (full == null ? null : fitCenteredVideo(Offset.zero & full, aspect));
   }
 
   Dimensions? effectiveChoice(ResolutionChoice choice, [DisplayPosture? posture]) =>
       choice.effective(fittedVideo(posture, choice.ratio.aspect)?.size);
 
-  Future<void> setUseCameraCutout(bool value) async {
-    if (useCameraCutout == value) return;
-    useCameraCutout = value;
+  Future<void> setUseCameraCutout(bool value, {DisplayPosture? posture}) async {
+    final target = posture ?? activePosture;
+    if (cameraCutoutFor(target) == value) return;
+    if (target == null) {
+      _defaultCameraCutout = value;
+    } else {
+      _cameraCutoutByPosture[target] = value;
+    }
     notifyListeners();
     await _save();
   }
@@ -535,7 +552,10 @@ class StreamResolutionSettings extends ChangeNotifier {
         _key,
         jsonEncode({
           'separate': separate,
-          'useCameraCutout': useCameraCutout,
+          'useCameraCutout': _defaultCameraCutout,
+          'cameraCutoutByPosture': _cameraCutoutByPosture.map(
+            (posture, value) => MapEntry(posture.name, value),
+          ),
           'geometry': _geometries.map((posture, configurations) => MapEntry(
                 posture?.name ?? 'default',
                 configurations.values

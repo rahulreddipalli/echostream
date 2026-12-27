@@ -45,6 +45,8 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
 
   StreamResolutionSettings get settings => widget.settings;
   late bool _lastCutout;
+  DisplayPosture? get _cutoutPosture => posture ?? settings.activePosture;
+  bool get _useCameraCutout => settings.cameraCutoutFor(_cutoutPosture);
   DisplayPosture? get posture =>
       settings.separate && settings.activePosture != null
           ? _editing ?? settings.activePosture
@@ -56,7 +58,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   void initState() {
     super.initState();
     _lastActive = settings.activePosture;
-    _lastCutout = settings.useCameraCutout;
+    _lastCutout = _useCameraCutout;
     settings.addListener(_update);
     _widthFocus.addListener(_widthChanged);
     _heightFocus.addListener(_heightChanged);
@@ -76,14 +78,15 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   }
 
   void _update() {
-    final cutoutChanged = _lastCutout != settings.useCameraCutout;
-    _lastCutout = settings.useCameraCutout;
-    if (_lastActive != settings.activePosture) {
+    final postureChanged = _lastActive != settings.activePosture;
+    if (postureChanged) {
       _lastActive = settings.activePosture;
       _editing = null;
     }
+    final cutoutChanged = _lastCutout != _useCameraCutout;
+    _lastCutout = _useCameraCutout;
     setState(() {
-      if (!cutoutChanged || choice.native) {
+      if (postureChanged || !cutoutChanged || choice.native) {
         _syncText();
       }
     });
@@ -208,6 +211,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
                 FocusScope.of(context).unfocus();
                 setState(() {
                   _editing = values.single;
+                  _lastCutout = _useCameraCutout;
                   _syncText();
                 });
               },
@@ -327,9 +331,9 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
               key: const ValueKey('use-camera-cutout'),
               title: 'Use camera cutout',
               description: 'Extend fullscreen video into the camera cutout area.',
-              value: settings.useCameraCutout,
+              value: _useCameraCutout,
               onChanged: (value) =>
-                  _save(() => settings.setUseCameraCutout(value)),
+                  _save(() => settings.setUseCameraCutout(value, posture: _cutoutPosture)),
             ),
           if (_decoderUnsupported)
             const Text(
@@ -396,40 +400,20 @@ class ResolutionPresetSlider extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final style = SettingsStyle.supporting(context, size: 12);
-    // Every ratio uses four labels of the same measured maximum width.
-    final scaler = MediaQuery.textScalerOf(context);
-    final measure = TextPainter(
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-      maxLines: 1,
-    );
-    var labelWidth = 0.0;
-    var labelHeight = 0.0;
-    for (final aspect in StreamRatio.values) {
-      for (final stop in const [0, 2, 4, 6]) {
-        measure.text =
-            TextSpan(text: '${aspect.presets[stop].$2}p', style: style);
-        measure.layout();
-        labelWidth = math.max(labelWidth, measure.width);
-        labelHeight = math.max(labelHeight, measure.height);
-      }
-    }
-    measure.dispose();
+    final labels = resolutionPresetLabelSize(context);
     final position = ratio.position(resolution);
 
     return Center(
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: LayoutBuilder(builder: (context, limits) {
-              final cell =
-                  math.min(labelWidth.ceilToDouble() + 2, limits.maxWidth / 4);
-              final gutter = math.max(12.0, cell / 2);
-              final track = ResolutionTrackShape(gutter);
+              final cell = resolutionPresetLabelCell(labels, limits.maxWidth);
+              final track = ResolutionTrackShape.preset(cell);
               const height = 48.0;
               return Directionality(
                   textDirection: TextDirection.ltr,
                   child: SizedBox(
-                    height: math.max(height, 36 + labelHeight),
+                    height: math.max(height, 36 + labels.height),
                     child: Stack(clipBehavior: Clip.none, children: [
                       Positioned(
                           left: 0,
@@ -484,7 +468,7 @@ class ResolutionPresetSlider extends StatelessWidget {
                           left: track.stop(limits.maxWidth, stop) - cell / 2,
                           top: 36,
                           width: cell,
-                          height: labelHeight,
+                          height: labels.height,
                           child: IgnorePointer(
                               child: FittedBox(
                             fit: BoxFit.scaleDown,
@@ -505,9 +489,40 @@ class ResolutionPresetSlider extends StatelessWidget {
   }
 }
 
+// Both sliders reserve space for the largest resolution preset label.
+Size resolutionPresetLabelSize(BuildContext context) {
+  final style = SettingsStyle.supporting(context, size: 12);
+  // Every ratio uses four labels of the same measured maximum width.
+  final scaler = MediaQuery.textScalerOf(context);
+  final measure = TextPainter(
+    textDirection: TextDirection.ltr,
+    textScaler: scaler,
+    maxLines: 1,
+  );
+  var labelWidth = 0.0;
+  var labelHeight = 0.0;
+  for (final aspect in StreamRatio.values) {
+    for (final stop in const [0, 2, 4, 6]) {
+      measure.text =
+          TextSpan(text: '${aspect.presets[stop].$2}p', style: style);
+      measure.layout();
+      labelWidth = math.max(labelWidth, measure.width);
+      labelHeight = math.max(labelHeight, measure.height);
+    }
+  }
+  measure.dispose();
+  return Size(labelWidth, labelHeight);
+}
+
+double resolutionPresetLabelCell(Size labels, double width) =>
+    math.min(labels.width.ceilToDouble() + 2, width / 4);
+
 /// One set of endpoints drives both the Material slider and its stop labels.
 class ResolutionTrackShape extends RoundedRectSliderTrackShape {
   const ResolutionTrackShape(this.gutter);
+  ResolutionTrackShape.preset(double labelCell)
+      : gutter = math.max(12.0, labelCell / 2);
+
   final double gutter;
 
   double stop(double width, int index, {int intervals = 6}) =>

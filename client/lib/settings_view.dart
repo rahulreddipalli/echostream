@@ -337,17 +337,49 @@ class InlineSettingSlider extends StatefulWidget {
   @override State<InlineSettingSlider> createState() => _InlineSettingSliderState();
 }
 class _InlineSettingSliderState extends State<InlineSettingSlider> {
-  final controller = TextEditingController();
+  late final controller = TextEditingController(text: display(saved));
+  final focus = FocusNode();
   double? drag;
-  bool editing = false;
+  bool saving = false;
   String? error;
-  @override void dispose() { controller.dispose(); super.dispose(); }
+
+  int get saved => _int(widget.setting['value']);
+
+  @override void initState() {
+    super.initState();
+    focus.addListener(_focusChanged);
+  }
+
+  @override void didUpdateWidget(InlineSettingSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_int(oldWidget.setting['value']) != saved &&
+        !focus.hasFocus && !saving && drag == null) {
+      controller.text = display(saved);
+      error = null;
+    }
+  }
+
+  void _focusChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!focus.hasFocus && drag == null) apply();
+  }
+
+  @override void dispose() {
+    focus.removeListener(_focusChanged);
+    focus.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
   int get divisor => _int(widget.setting['divisor'], 1).clamp(1, 100000).toInt();
   String display(num raw) {
     final n = raw / divisor;
     return n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
   }
   Future<void> apply() async {
+    if (saving || !widget.enabled) return;
+    if (controller.text == display(saved) && error == null) return;
     final number = double.tryParse(controller.text.trim().replaceAll(',', '.'));
     final min = _int(widget.setting['min']);
     final max = _int(widget.setting['manualMax'], _int(widget.setting['max']));
@@ -355,8 +387,22 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
       setState(() => error = 'Enter ' + display(min) + '–' + display(max) + '.');
       return;
     }
-    final ok = await widget.write(_str(widget.setting['key']), (number * divisor).round());
-    if (mounted && ok) setState(() { editing = false; error = null; drag = null; });
+    final value = (number * divisor).round();
+    if (value == saved) {
+      setState(() { controller.text = display(saved); error = null; });
+      return;
+    }
+    setState(() { saving = true; error = null; });
+    final ok = await widget.write(_str(widget.setting['key']), value);
+    if (!mounted) return;
+    setState(() {
+      saving = false;
+      if (ok) {
+        controller.text = display(value);
+      } else {
+        error = 'This value could not be saved.';
+      }
+    });
   }
   @override Widget build(BuildContext context) {
     final s = widget.setting;
@@ -367,39 +413,17 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
     final divisions = ((max - min) / step).round().clamp(1, 10000).toInt();
     final title = _str(s['title']);
     final summary = _str(s['summary']);
-    final value = TextButton.icon(
-      onPressed: widget.enabled ? () => setState(() {
-        controller.text = display(raw); editing = true; error = null;
-      }) : null,
-      icon: const Icon(Icons.edit_outlined, size: 16),
-      label: Text(display(raw) + (suffix.isEmpty ? '' : ' ' + suffix),
-        style: SettingsStyle.number(context).copyWith(
-          color: widget.enabled ? null : Theme.of(context).disabledColor)),
-      style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero),
-    );
+    final sliderEnabled = widget.enabled && !saving && !focus.hasFocus;
     return Padding(
-      padding: const EdgeInsets.only(bottom: SettingsStyle.headingGap),
+      padding: const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (editing)
-        Padding(padding: const EdgeInsets.symmetric(vertical: SettingsStyle.rowPadding),
-          child: Text(title, style: SettingsStyle.title))
-      else
-        LayoutBuilder(builder: (context, bounds) => Row(children: [
-          Expanded(child: Text(title, style: SettingsStyle.title)),
-          const SizedBox(width: SettingsStyle.trailingGap),
-          ConstrainedBox(constraints: BoxConstraints(maxWidth: bounds.maxWidth * .48), child: value),
-        ])),
-      if (summary.isNotEmpty) Text(summary, style: SettingsStyle.supporting(context)),
-      if (editing) ...[
-        TextField(controller: controller, autofocus: true, enabled: widget.enabled,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-          textInputAction: TextInputAction.done, onSubmitted: (_) => apply(),
-          decoration: InputDecoration(labelText: 'Custom value', suffixText: suffix, errorText: error)),
-        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          TextButton(onPressed: () => setState(() { editing = false; error = null; }), child: const Text('Cancel')),
-          FilledButton(onPressed: widget.enabled ? apply : null, child: const Text('Apply')),
-        ]),
-      ],
+      SettingsSliderEntry(
+        title: title, unit: suffix, description: summary, error: error,
+        fieldKey: ValueKey('slider-entry-${s['key']}'),
+        controller: controller, focus: focus, enabled: widget.enabled && !saving,
+        signed: min < 0, onSubmitted: apply,
+      ),
+      const SizedBox(height: SettingsStyle.descriptionGap),
       // Keep visible endpoint labels centred on the exact track endpoints.
       LayoutBuilder(builder: (context, constraints) {
         final labels = [display(min), display(max)];
@@ -421,11 +445,18 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
               child: Slider(padding: EdgeInsets.zero,
                 value: raw.clamp(min, max).toDouble(), min: min, max: max > min ? max : min + 1,
                 divisions: divisions,
-                onChanged: widget.enabled && !editing ? (v) => setState(() => drag = v) : null,
-                onChangeEnd: widget.enabled && !editing ? (v) async {
+                onChanged: sliderEnabled ? (v) => setState(() {
+                  drag = v;
+                  controller.text = display(v);
+                  error = null;
+                }) : null,
+                onChangeEnd: sliderEnabled ? (v) async {
                   final value = (min + ((v-min)/step).round()*step).clamp(min,max).round();
-                  await widget.write(_str(s['key']), value);
-                  if (mounted) setState(() => drag = null);
+                  final ok = await widget.write(_str(s['key']), value);
+                  if (mounted) setState(() {
+                    drag = null;
+                    controller.text = display(ok ? value : saved);
+                  });
                 } : null,
               ),
             ),

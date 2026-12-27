@@ -218,7 +218,10 @@ void main() {
       Future<void> tapText(String text) async {
         final finder = find.text(text);
         if (finder.evaluate().isEmpty) {
-          await tester.scrollUntilVisible(finder, 220, scrollable: find.byType(Scrollable).last);
+          final list = find.descendant(of: panel, matching: find.byType(ListView));
+          await tester.scrollUntilVisible(finder, 220,
+            scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first,
+          );
           await tester.pumpAndSettle();
         }
         await tap(finder);

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 abstract final class SettingsStyle {
@@ -163,4 +164,75 @@ class EchoLightModeSetting extends StatelessWidget {
     return SettingsSwitch(title: 'Light mode',
       value: preference?.light ?? false, onChanged: preference?.onChanged);
   }
+}
+
+/// Inline number entry used by slider rows, with room for the unit and draft.
+class SettingsSliderEntry extends StatelessWidget {
+  const SettingsSliderEntry({
+    super.key,
+    required this.title,
+    required this.unit,
+    required this.controller,
+    required this.focus,
+    required this.enabled,
+    required this.onSubmitted,
+    this.description,
+    this.error,
+    this.signed = false,
+    this.inputFormatters,
+    this.fieldKey,
+  });
+
+  final String title, unit;
+  final String? description, error;
+  final TextEditingController controller;
+  final FocusNode focus;
+  final bool enabled, signed;
+  final VoidCallback onSubmitted;
+  final List<TextInputFormatter>? inputFormatters;
+  final Key? fieldKey;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      LayoutBuilder(builder: (context, bounds) => Row(children: [
+        Expanded(child: Text(title, style: SettingsStyle.title)),
+        const SizedBox(width: SettingsStyle.trailingGap),
+        SizedBox(
+          width: (bounds.maxWidth * .45).clamp(0.0, 118.0).toDouble(),
+          child: TextField(
+            key: fieldKey,
+            controller: controller,
+            focusNode: focus,
+            enabled: enabled,
+            style: SettingsStyle.number(context),
+            keyboardType: TextInputType.numberWithOptions(decimal: true, signed: signed),
+            inputFormatters: inputFormatters,
+            textInputAction: TextInputAction.done,
+            scrollPadding: const EdgeInsets.all(24),
+            decoration: InputDecoration(
+              constraints: const BoxConstraints(minHeight: SettingsStyle.touch),
+              labelText: unit.isEmpty ? 'Value' : unit,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            ),
+            onSubmitted: (_) => onSubmitted(),
+          ),
+        ),
+      ])),
+      if (description?.isNotEmpty == true) ...[
+        const SizedBox(height: SettingsStyle.descriptionGap),
+        Text(description!, style: SettingsStyle.supporting(context)),
+      ],
+      if (error != null) ...[
+        const SizedBox(height: SettingsStyle.descriptionGap),
+        Semantics(
+          liveRegion: true,
+          child: Text(error!, style: SettingsStyle.supporting(context).copyWith(
+            color: Theme.of(context).colorScheme.error,
+          )),
+        ),
+      ],
+    ],
+  );
 }

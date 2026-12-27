@@ -317,12 +317,15 @@ class _EchoScreenState extends State<EchoScreen>
   bool _lastCutoutPreference = false;
   StreamRatio? _displayedResolutionRatio;
   DisplayGeometry? _lastResolutionGeometry;
+  DisplayPosture? _lastResolutionPosture;
 
   void _resolutionChanged() {
     if (!mounted) return;
     final previous = _lastCutoutPreference;
-    final sameDisplay = _lastResolutionGeometry == resolutionSettings.activeGeometry;
+    final sameDisplay = _lastResolutionGeometry == resolutionSettings.activeGeometry &&
+        _lastResolutionPosture == resolutionSettings.activePosture;
     _lastResolutionGeometry = resolutionSettings.activeGeometry;
+    _lastResolutionPosture = resolutionSettings.activePosture;
     _lastCutoutPreference = resolutionSettings.useCameraCutout;
     final aspect = _displayedResolutionRatio?.aspect;
     if (sameDisplay && previous != _lastCutoutPreference && aspect != null &&
@@ -867,6 +870,10 @@ class _EchoScreenState extends State<EchoScreen>
         final connected = await launchStream(s, original, game,
           resolution: (quality.width, quality.height),
           useCameraCutout: resolutionSettings.useCameraCutout,
+          cameraCutoutProfiles: resolutionSettings.activePosture == null ? null : (
+            resolutionSettings.cameraCutoutFor(DisplayPosture.folded),
+            resolutionSettings.cameraCutoutFor(DisplayPosture.unfolded),
+          ),
           artworkPath: artwork, reduceMotion: reduceMotion,
           cinematicLaunch: handedOffUnderCover);
         if (mounted) setState(() {

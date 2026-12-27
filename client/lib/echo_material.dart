@@ -26,7 +26,7 @@ class EchoColors {
     launchTrack: Color(0xff242935),
   );
   static const light = EchoColors(
-    ink: Color(0xffeeeff4), surface: Color(0xabf7f8fc),
+    ink: Color(0xffe9eaef), surface: Color(0xabf7f8fc),
     raised: Color(0xccdce1ed), edge: Color(0x486b7486),
     accent: Color(0xff394e8c), secondaryText: Color(0xff4d5668),
     green: Color(0xff23694f), panelMaterial: Color(0xf2f5f6fa),

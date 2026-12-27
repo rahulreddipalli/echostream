@@ -213,6 +213,10 @@ public final class EchoLaunch {
         if (id == null) return;
         to.putExtra(EXTRA, id);
         to.putExtra(EchoDisplay.USE_CUTOUT, usesCameraCutout(from));
+        for (String key : new String[] { EchoDisplay.FOLDED_CUTOUT, EchoDisplay.UNFOLDED_CUTOUT }) {
+            if (from.getIntent().hasExtra(key))
+                to.putExtra(key, from.getIntent().getBooleanExtra(key, false));
+        }
         to.putExtra(CINEMATIC, isCinematic(from.getIntent()));
         to.putExtra(ARTWORK, from.getIntent().getStringExtra(ARTWORK));
         to.putExtra(REDUCED_MOTION, from.getIntent().getBooleanExtra(REDUCED_MOTION, false));

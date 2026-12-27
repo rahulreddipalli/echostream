@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'stream_resolution_view.dart' show ResolutionTrackShape;
+import 'stream_resolution_view.dart' show ResolutionTrackShape, resolutionPresetLabelCell, resolutionPresetLabelSize;
 
 const refreshRatePresets = [30, 60, 90, 120];
 
@@ -113,60 +113,36 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
     final rate = preview ?? double.tryParse(widget.value) ?? 60;
     final position = ((rate - 30) / 30).clamp(0.0, 3.0);
     final style = SettingsStyle.supporting(context, size: 12);
-    final label = TextPainter(
-      text: TextSpan(text: '120', style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final labelWidth = label.width + 4, labelHeight = label.height;
-    label.dispose();
+    final labels = resolutionPresetLabelSize(context);
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(
-            child: Text('Refresh rate', style: SettingsStyle.title)),
-        const SizedBox(width: 12),
-        SizedBox(
-            width: 118,
-            child: TextField(
-              key: const ValueKey('refresh-rate-entry'),
-              controller: field,
-              focusNode: focus,
-              enabled: enabled,
-              style: SettingsStyle.number(context),
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                LengthLimitingTextInputFormatter(12),
-              ],
-              textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(
-                  isDense: true,
-                  labelText: 'Hz',
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
-              onSubmitted: (_) => save(),
-            )),
-      ]),
-      if (error != null)
-        Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Semantics(
-                liveRegion: true,
-                child: Text(error!,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: colors.error)))),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SettingsSliderEntry(
+        title: 'Refresh rate',
+        unit: 'Hz',
+        fieldKey: const ValueKey('refresh-rate-entry'),
+        controller: field,
+        focus: focus,
+        enabled: enabled,
+        error: error,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+          LengthLimitingTextInputFormatter(12),
+        ],
+        onSubmitted: save,
+      ),
+      const SizedBox(height: SettingsStyle.descriptionGap),
       Center(
           child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: LayoutBuilder(builder: (context, limits) {
-          final cell = math.min(labelWidth, limits.maxWidth / 4);
-          final track = ResolutionTrackShape(math.max(12, cell / 2));
+          final cell = resolutionPresetLabelCell(labels, limits.maxWidth);
+          final track = ResolutionTrackShape.preset(cell);
           return Directionality(
               textDirection: TextDirection.ltr,
               child: SizedBox(
-                height: math.max(48, 36 + labelHeight),
+                height: math.max(48, 36 + labels.height),
                 child: Stack(children: [
                   Positioned(
                       left: 0,
@@ -207,6 +183,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                         height: 4,
                         child: IgnorePointer(
                             child: DecoratedBox(
+                          key: ValueKey('refresh-rate-dot-$i'),
                           decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: position == i && enabled
@@ -218,7 +195,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                             cell / 2,
                         top: 36,
                         width: cell,
-                        height: labelHeight,
+                        height: labels.height,
                         child: IgnorePointer(
                             child: FittedBox(
                           fit: BoxFit.scaleDown,
@@ -234,6 +211,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
               ));
         }),
       )),
-    ]);
+      ]),
+    );
   }
 }
