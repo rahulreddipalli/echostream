@@ -39,7 +39,7 @@ def generate_routes(xml: Path, java: Path) -> None:
              "        }", "    }", "    static final Page[] ALL = {"]
     for p in pages:
         lines.append("        new Page(" + ", ".join([quoted(p[k]) for k in ("id", "title", "summary")]
-                                                      + [array(p[k]) for k in ("basic", "advanced")]) + "),")
+                                                      + [array(p[k]) for k in ("basic", "advanced", "game")]) + "),")
     lines += ["""    };
     static final String HUB = "hub";
     static Page find(String route) {
