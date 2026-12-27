@@ -217,7 +217,7 @@ final class EchoHostBridge {
         Map<String,Object> result = new HashMap<>();
         result.put("version", 1);
         result.put("host_uuid", pc.uuid);
-        result.put("host_name", pc.name == null ? "Origin" : pc.name);
+        result.put("host_name", pc.name == null ? "Host" : pc.name);
         result.put("host_address", pc.activeAddress.address);
         result.put("games", games);
         return result;

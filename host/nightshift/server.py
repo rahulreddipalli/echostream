@@ -154,7 +154,7 @@ def main():
             time.sleep(1)
     threading.Thread(target=hooks.serve_forever, daemon=True).start()
     threading.Thread(target=monitor, daemon=True).start()
-    LOG.info("Nightshift ready; auto sleep: %s", config["auto_sleep"])
+    LOG.info("Echostream Host ready; auto sleep: %s", config["auto_sleep"])
     try:
         public.serve_forever()
     finally:

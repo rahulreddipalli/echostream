@@ -53,7 +53,7 @@ def main():
     path.write_text(json.dumps(config, indent=2), encoding="utf-8")
     for p in (path, key_path):
         p.chmod(0o600)
-    print("Enter these connection details privately into Nightshift:")
+    print("Enter these connection details privately into Echostream:")
     print(json.dumps({"url": f"https://{args.address}:8765", "token": token,
         "fingerprint": hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest(),
         "mac": args.mac, "host_name": args.name}, indent=2))

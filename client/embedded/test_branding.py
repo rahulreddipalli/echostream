@@ -30,11 +30,11 @@ class BrandingTest(unittest.TestCase):
             self.assertIn("Upstream Artemis copyright", base.read_text())
             values = {el.attrib["name"]: el.text or "" for el in ET.parse(base).getroot()}
             self.assertFalse(any(BRAND.search(v) for v in values.values()))
-            self.assertIn("Nightshift Echo", values["summary_software_update"])
+            self.assertIn("Echostream", values["summary_software_update"])
             self.assertEqual(values["email_recipient"], "")
             self.assertIn("host support", values["summary_custom_refresh_rate"])
             translated = {el.attrib["name"]: el.text for el in ET.parse(local).getroot()}
-            self.assertEqual(translated["summary_language_list"], "Langue pour Echo")
+            self.assertEqual(translated["summary_language_list"], "Langue pour Echostream")
             self.assertNotIn("summary_software_update", translated)
             self.assertNotIn("summary_custom_refresh_rate", translated)
             self.assertEqual(translated["unrelated"], "Inchangé")

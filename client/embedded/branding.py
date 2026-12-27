@@ -19,7 +19,7 @@ STRING = re.compile(
 EXTERNAL = set()  # reserved for future explicitly attributed external resource strings
 
 OVERRIDES = {
-    "nettest_text_waiting": "Echo is testing your network connection for blocked streaming ports.\\n\\nThis may take a few seconds…",
+    "nettest_text_waiting": "Echostream is testing your network connection for blocked streaming ports.\\n\\nThis may take a few seconds…",
     "nettest_text_success": r"Your network does not appear to be blocking streaming. If you still have trouble connecting, check your PC\'s firewall and host network settings.",
     "nettest_text_inconclusive": "The network test could not reach the connection testing servers. Check your Internet connection or try again later.",
     "nettest_text_failure": "Your device’s network appears to be blocking streaming. Internet streaming may not work on this network.\\n\\nThe following network ports were blocked:\\n",
@@ -36,17 +36,17 @@ OVERRIDES = {
     "clipboard_sync_unsupported": "This host does not support clipboard sync. Check its streaming server version and permissions.",
     "message_export_sunshine_launcher_file": "The Sunshine launcher export format is experimental. Export again if you change the app name or image.",
     "summary_privacy_policy": "View the upstream engine’s privacy information.",
-    "summary_performance_link": "View performance reports from the upstream streaming community. These are not managed by Nightshift.",
+    "summary_performance_link": "View performance reports from the upstream streaming community. These are not managed by Echostream.",
     "summary_special_key_help": "Read the upstream guide to configuring custom special keys.",
     "summary_share_performance_logs": "Share a local performance report with a recipient or app of your choice.",
-    "email_prefix_message": "Nightshift Echo performance report. Review the attached log before sharing.",
+    "email_prefix_message": "Echostream performance report. Review the attached log before sharing.",
     "email_recipient": "",
-    "email_subject": "Nightshift Echo - Performance Log",
+    "email_subject": "Echostream - Performance Log",
     "email_chooser_title": "Share performance report…",
     "toast_no_email_clients": "No compatible sharing apps installed.",
-    "summary_software_update": "Check GitHub Releases for the latest standalone Nightshift Echo APK.",
-    "title_follow_update": "Follow Nightshift",
-    "summary_follow_update": "Watch the Nightshift GitHub repository for release notifications.",
+    "summary_software_update": "Check GitHub Releases for the latest standalone Echostream APK.",
+    "title_follow_update": "Follow Echostream",
+    "summary_follow_update": "Watch the Echostream GitHub repository for release notifications.",
     "accessibility_description_text": "Use this service to forward physical-keyboard shortcuts that Android otherwise intercepts to your streaming host. Enable it only if you need this functionality.",
 }
 
@@ -57,7 +57,7 @@ NAME_ONLY = {
 
 
 def name_only(text: str) -> str:
-    return re.sub(r"\bArtemis\b", "Echo", text, flags=re.IGNORECASE)
+    return re.sub(r"\bArtemis\b", "Echostream", text, flags=re.IGNORECASE)
 
 
 def patch_branding(artemis: Path) -> None:
