@@ -159,6 +159,52 @@ void main() {
         tester.getBottomLeft(bottom).dy, lessThan(tester.getTopLeft(host).dy));
   });
 
+  testWidgets('Sort keeps focus and Down from Sort or Search enters the grid',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 620);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final sort = find.byType(ActionChip);
+    final initialBounds = tester.getRect(sort);
+    final sortFocus = tester.widget<ActionChip>(sort).focusNode!;
+    sortFocus.requestFocus();
+    await tester.pumpAndSettle();
+    await _button(tester, 'a');
+    expect(sortFocus.hasPrimaryFocus, isTrue);
+    expect(find.byType(PopupMenuItem), findsNothing);
+    expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 1);
+    expect(tester.getRect(sort), initialBounds);
+    await _button(tester, 'down');
+    expect(
+        tester
+            .widget<GameCard>(find.byType(GameCard).first)
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue);
+
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final scroll = tester.widget<CustomScrollView>(library).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await _button(tester, 'y');
+    await _button(tester, 'down');
+    expect(
+        tester
+            .widget<GameCard>(find.byType(GameCard).first)
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   test('focus contour keeps stadium, circle and asymmetric rounded geometry',
       () {
     const rect = Rect.fromLTWH(0, 0, 120, 40);

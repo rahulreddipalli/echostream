@@ -158,8 +158,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(sort);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('A–Z').last);
-    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'A–Z'), findsOneWidget);
     for (final (query, game) in [('rdr2', reverse), ('cs2', counter)]) {
       await tester.enterText(search, query);
       await tester.pumpAndSettle();

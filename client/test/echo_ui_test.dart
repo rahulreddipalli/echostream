@@ -1045,7 +1045,7 @@ void main() {
     await tester.tap(find.byTooltip('Sort games'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Recently played'));
+    await tester.tap(find.byTooltip('Sort games'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.widget<GameCard>(cards.first).game.id, original[1]);

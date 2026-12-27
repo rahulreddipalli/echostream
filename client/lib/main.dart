@@ -207,6 +207,7 @@ class _EchoScreenState extends State<EchoScreen>
   Future<StreamFormat>? detailQuality;
   String? qualityGameId;
   final libraryScroll = ScrollController();
+  final _sortFocus = FocusNode(debugLabel: 'Library sort');
   final Map<String, FocusNode> gameFocus = {};
   bool busy = false, loaded = false, demo = true, cancelled = false;
   int generation = 0, launchStep = 0;
@@ -368,6 +369,7 @@ class _EchoScreenState extends State<EchoScreen>
     demoMotion.dispose();
     displayedArtwork.dispose();
     libraryScroll.dispose();
+    _sortFocus.dispose();
     for (final node in gameFocus.values) {
       node.dispose();
     }
@@ -1514,6 +1516,7 @@ class _EchoScreenState extends State<EchoScreen>
       : FilterChip(
           label: const Text('Favourites'),
           avatar: const Icon(Icons.favorite_border, size: 18),
+          showCheckmark: false,
           selected: favouritesOnly,
           onSelected: (value) => setState(() => favouritesOnly = value),
         );
@@ -1662,7 +1665,7 @@ class _EchoScreenState extends State<EchoScreen>
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(children: [
-        Expanded(child: searchField()),
+        Expanded(child: _libraryGridEntry(searchField())),
         const SizedBox(width: 8),
         androidSettingsButton(),
       ]),
@@ -2093,11 +2096,64 @@ class _EchoScreenState extends State<EchoScreen>
     ]));
   }
 
+  Widget _libraryGridEntry(Widget child) => Actions(
+    actions: {
+      ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
+        onInvoke: (intent) {
+          if (intent.direction != TraversalDirection.down) return false;
+          final first = filteredGames().firstOrNull;
+          if (first == null || !libraryScroll.hasClients) return false;
+          if (!_movingGridFocus) unawaited(_enterLibraryGrid(first.id));
+          return true;
+        },
+      ),
+    },
+    child: child,
+  );
+
+  Future<void> _enterLibraryGrid(String gameId) async {
+    final source = FocusManager.instance.primaryFocus;
+    final position = libraryScroll.position;
+    final target = gameCardFocus(gameId);
+    _movingGridFocus = true;
+    try {
+      if (position.pixels != position.minScrollExtent) {
+        if (MediaQuery.disableAnimationsOf(context)) {
+          position.jumpTo(position.minScrollExtent);
+        } else {
+          await position.animateTo(position.minScrollExtent,
+            duration: ControllerNavigation.focusMoveDuration, curve: Curves.easeOutCubic);
+        }
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (mounted && FocusManager.instance.primaryFocus == source &&
+          target.context != null && target.canRequestFocus) {
+        target.requestFocus();
+      }
+    } finally {
+      _movingGridFocus = false;
+    }
+  }
+
+  Widget _librarySortChip() => _libraryGridEntry(ActionChip(
+    tooltip: 'Sort games',
+    focusNode: _sortFocus,
+    avatar: const Icon(Icons.sort_rounded, size: 18),
+    label: IndexedStack(
+      index: sort == SortMode.recent ? 0 : 1,
+      children: const [Text('Recent'), Text('A–Z')],
+    ),
+    onPressed: () => setState(() {
+      sort = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
+      libraryRecent = List.of(recent);
+    }),
+  ));
+
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0,
     bool showSearchField = true, List<Game>? results}) {
     final filtered = results ?? filteredGames();
     return CustomScrollView(
-      controller: androidLayout ? libraryScroll : null,
+      controller: libraryScroll,
       physics: androidLayout
           ? const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
           : null,
@@ -2129,41 +2185,29 @@ class _EchoScreenState extends State<EchoScreen>
       )),
       if (!androidLayout && demoSession != null && (!demoFullscreen || cinematicFromPreview))
         SliverToBoxAdapter(child: demoPreview(height: 146)),
-      if (androidLayout) SliverToBoxAdapter(child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-        child: Wrap(
+      SliverToBoxAdapter(child: Padding(
+        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 6),
+        child: OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          overflowAlignment: OverflowBarAlignment.end,
           spacing: 10,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
-              onSelected: (_) => setState(() => favouritesOnly = false)),
-            favouritesFilter(),
-            if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
+            if (androidLayout) Wrap(spacing: 10, runSpacing: 4, children: [
+              _libraryGridEntry(ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
+                showCheckmark: false, onSelected: (_) => setState(() => favouritesOnly = false))),
+              _libraryGridEntry(favouritesFilter()),
+            ]) else const SizedBox.shrink(),
+            _librarySortChip(),
           ],
         ),
       )),
-      SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
+      SliverToBoxAdapter(child: Padding(
+        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
         child: Row(children: [
           Expanded(child: libraryHostMetadata(filtered.length)),
-          const SizedBox(width: 8),
-          PopupMenuButton<SortMode>(
-            tooltip: 'Sort games', initialValue: sort,
-            onSelected: (v) => setState(() {
-              sort = v;
-              libraryRecent = List.of(recent);
-            }),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: SortMode.recent, child: Text('Recently played')),
-              PopupMenuItem(value: SortMode.alphabetical, child: Text('A–Z')),
-            ],
-            child: SizedBox(height: 36, child: Row(children: [
-              Text(sort == SortMode.recent ? 'Recent' : 'A–Z',
-                style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12)),
-              const SizedBox(width: 6), const Icon(Icons.sort_rounded, size: 18),
-            ])),
-          ),
-        ]))),
+          if (androidLayout && demo) const _Tag('DEMO', icon: Icons.science_outlined),
+        ]),
+      )),
       if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
