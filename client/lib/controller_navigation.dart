@@ -19,6 +19,11 @@ class ControllerCommandIntent extends Intent {
   final ControllerCommand command;
 }
 
+class ControllerGridMoveIntent extends Intent {
+  const ControllerGridMoveIntent(this.direction);
+  final TraversalDirection direction;
+}
+
 /// Reuses the focused control's own actions. Only native gamepad signals and
 /// Flutter logical game buttons enter this path, leaving keyboard arrows alone.
 class ControllerNavigation extends StatefulWidget {
@@ -34,6 +39,14 @@ class ControllerNavigation extends StatefulWidget {
           ?.value ==
       true;
 
+  static VoidCallback? followGridScroll(BuildContext context,
+          ScrollPosition position, double destination, Offset itemDelta) =>
+      context
+          .getInheritedWidgetOfExactType<_ControllerState>()
+          ?.followGridScroll(position, destination, itemDelta);
+
+  static const focusMoveDuration = Duration(milliseconds: 115);
+
   static void suspend(BuildContext context, bool value) {
     final scope = context.getInheritedWidgetOfExactType<_ControllerState>();
     scope?.setSuspended(value);
@@ -47,10 +60,12 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   const _ControllerState({
     required ValueNotifier<bool> active,
     required this.setSuspended,
+    required this.followGridScroll,
     required super.child,
   }) : super(notifier: active);
 
   final ValueChanged<bool> setSuspended;
+  final VoidCallback? Function(ScrollPosition, double, Offset) followGridScroll;
 }
 
 class _ControllerNavigationState extends State<ControllerNavigation>
@@ -346,6 +361,11 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       if (button == 'x' && slider.focusManualField()) return;
     }
     if (_directions[button] case final direction?) {
+      final move = ControllerGridMoveIntent(direction);
+      if (focus != null &&
+          Actions.maybeFind<ControllerGridMoveIntent>(focus, intent: move) !=
+              null &&
+          Actions.invoke(focus, move) == true) return;
       if (node == null) return;
       if (node is FocusScopeNode) {
         final first = node.traversalDescendants.firstOrNull;
@@ -404,6 +424,28 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     });
   }
 
+  VoidCallback? _followGridScroll(
+      ScrollPosition position, double destination, Offset itemDelta) {
+    final surface = _surface.currentContext?.findRenderObject();
+    final node = FocusManager.instance.primaryFocus;
+    if (surface is! RenderBox || node == null) return null;
+    final target = _FocusTarget.of(node);
+    final start = target?.bounds(surface);
+    if (start == null || target == null) return null;
+    final motion = _GridRingMotion(
+        position, destination, itemDelta, start.contour, start.clip);
+    _ring.target = target;
+    _ring.gridMotion = motion;
+    _syncTicker();
+    _repaint.value++;
+    return () {
+      if (!mounted || _ring.gridMotion != motion) return;
+      _ring.last = motion.contour;
+      _ring.gridMotion = null;
+      _focusChanged();
+    };
+  }
+
   void _focusChanged() {
     if (!active.value || _retargetPending) return;
     _retargetPending = true;
@@ -434,6 +476,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   Widget build(BuildContext context) => _ControllerState(
         active: active,
         setSuspended: _setSuspended,
+        followGridScroll: _followGridScroll,
         child: Listener(
           onPointerDown: (_) => _setInput(_InputKind.pointer),
           onPointerHover: (_) => _setInput(_InputKind.pointer),
@@ -466,9 +509,11 @@ class ControllerFocusTarget extends StatefulWidget {
       this.inset = 0,
       this.shape,
       this.encloseRow = false,
-      this.anchor});
+      this.anchor,
+      this.viewportInsets = EdgeInsets.zero});
   final Widget child;
   final GlobalKey? anchor;
+  final EdgeInsets viewportInsets;
   final double radius;
   final double inset;
   final OutlinedBorder? shape;
@@ -483,6 +528,7 @@ class _ControllerFocusTargetState extends State<ControllerFocusTarget> {
   @override
   Widget build(BuildContext context) => _FocusGeometry(
         bounds: widget.anchor ?? bounds,
+        viewportInsets: widget.viewportInsets,
         radius: widget.radius,
         inset: widget.inset,
         shape: widget.shape,
@@ -494,18 +540,21 @@ class _ControllerFocusTargetState extends State<ControllerFocusTarget> {
 class _FocusGeometry extends InheritedWidget {
   const _FocusGeometry(
       {required this.bounds,
+      required this.viewportInsets,
       required this.radius,
       required this.inset,
       required this.shape,
       required this.encloseRow,
       required super.child});
   final GlobalKey bounds;
+  final EdgeInsets viewportInsets;
   final double radius, inset;
   final OutlinedBorder? shape;
   final bool encloseRow;
 
   @override
   bool updateShouldNotify(_FocusGeometry oldWidget) =>
+      viewportInsets != oldWidget.viewportInsets ||
       radius != oldWidget.radius ||
       inset != oldWidget.inset ||
       shape != oldWidget.shape ||
@@ -606,9 +655,10 @@ class _FocusTarget {
     var clip = Offset.zero & overlay.size;
     final scroll = viewport;
     if (scroll != null && scroll.attached && scroll.hasSize) {
-      clip = clip.intersect(
-          overlay.globalToLocal(scroll.localToGlobal(Offset.zero)) &
-              scroll.size);
+      clip = clip.intersect((geometry?.viewportInsets ?? EdgeInsets.zero)
+          .deflateRect(
+              overlay.globalToLocal(scroll.localToGlobal(Offset.zero)) &
+                  scroll.size));
     }
     if (!clip.overlaps(rect)) return null;
     final inset = geometry?.inset ?? 0;
@@ -646,13 +696,33 @@ class _FocusTarget {
   }
 }
 
+class _GridRingMotion {
+  _GridRingMotion(
+      this.position, this.destination, this.itemDelta, this.start, this.clip)
+      : scrollStart = position.pixels;
+  final ScrollPosition position;
+  final double scrollStart, destination;
+  final Offset itemDelta;
+  final RRect start;
+  final Rect clip;
+
+  RRect get contour {
+    final scrollDelta = position.pixels - scrollStart;
+    final progress =
+        (scrollDelta / (destination - scrollStart)).clamp(0.0, 1.0);
+    return start.shift(itemDelta * progress - Offset(0, scrollDelta));
+  }
+}
+
 class _FocusRing {
   _FocusTarget? target;
   RRect? last, from;
+  _GridRingMotion? gridMotion;
   bool fade = false, reduced = false;
   Duration transitionStart = Duration.zero;
 
   void clear() {
+    gridMotion = null;
     target = null;
     last = null;
     from = null;
@@ -689,13 +759,17 @@ class _FocusPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final overlay = surface();
     if (overlay == null || !overlay.attached) return;
-    final target = ring.target?.bounds(overlay);
+    final motion = ring.gridMotion;
+    final target = motion != null
+        ? (contour: motion.contour, clip: motion.clip)
+        : ring.target?.bounds(overlay);
     if (target == null) return;
     var contour = target.contour;
     var alpha = 1.0;
-    if (!ring.reduced) {
+    if (!ring.reduced && motion == null) {
       final now = clock.lastElapsedDuration ?? ring.transitionStart;
-      final t = ((now - ring.transitionStart).inMicroseconds / 115000)
+      final t = ((now - ring.transitionStart).inMicroseconds /
+              ControllerNavigation.focusMoveDuration.inMicroseconds)
           .clamp(0.0, 1.0)
           .toDouble();
       if (ring.fade) {

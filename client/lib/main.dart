@@ -525,7 +525,7 @@ class _EchoScreenState extends State<EchoScreen>
       FocusManager.instance.primaryFocus?.unfocus();
     }
     setState(() {
-      if (androidLayout && next == EchoPage.library && page != EchoPage.library) {
+      if (androidLayout && next == EchoPage.library && page != EchoPage.library && !_hostControllerActive) {
         libraryRecent = List.of(recent);
       }
       page = next;
@@ -1327,6 +1327,70 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  bool _movingGridFocus = false;
+
+  bool _moveGridFocus(TraversalDirection direction, List<Game> games, int index,
+      int columns, double stride, double columnStride, EdgeInsets insets) {
+    if (_movingGridFocus) return true;
+    final column = index % columns;
+    final row = index ~/ columns;
+    final target = switch (direction) {
+      TraversalDirection.up => row == 0 ? null : index - columns,
+      TraversalDirection.down => (row + 1) * columns >= games.length
+          ? index : (index + columns).clamp(0, games.length - 1),
+      TraversalDirection.left => column == 0 ? index : index - 1,
+      TraversalDirection.right => column == columns - 1 || index + 1 == games.length
+          ? index : index + 1,
+    };
+    if (target == null) return false;
+    if (target != index) {
+      unawaited(_focusGridGame(games[index].id, games[target].id,
+        Offset((target % columns - column) * columnStride, (target ~/ columns - row) * stride), insets));
+    }
+    return true;
+  }
+
+  Future<void> _focusGridGame(String source, String target, Offset itemDelta, EdgeInsets insets) async {
+    final current = gameFocus[source]?.context;
+    if (current == null) return;
+    final position = Scrollable.maybeOf(current, axis: Axis.vertical)?.position;
+    final cover = libraryCoverKeys[source]?.currentContext?.findRenderObject();
+    final focus = gameCardFocus(target);
+    if (position == null || !position.hasContentDimensions ||
+        cover is! RenderBox || !cover.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(cover);
+    if (viewport is! RenderBox) return;
+    final viewportBox = viewport as RenderBox;
+    final coverCenter = viewportBox.globalToLocal(cover.localToGlobal(cover.size.center(Offset.zero))).dy;
+    final visibleCenter = (viewportBox.size.height + insets.top - insets.bottom) / 2;
+    final offset = position.pixels + coverCenter + itemDelta.dy
+        + GameCard.footerHeight(current) / 2 - visibleCenter;
+    final destination = offset.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+    _movingGridFocus = true;
+    VoidCallback? finishMotion;
+    try {
+      if (itemDelta.dy != 0 && (destination - position.pixels).abs() > .5) {
+        if (MediaQuery.disableAnimationsOf(current)) {
+          position.jumpTo(destination);
+        } else {
+          finishMotion = ControllerNavigation.followGridScroll(current, position, destination, itemDelta);
+          await position.animateTo(destination, duration: ControllerNavigation.focusMoveDuration,
+            curve: Curves.easeOutCubic);
+        }
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (mounted && current.mounted && ControllerNavigation.activeOf(current) &&
+          page != EchoPage.origin && detailGameId == null && !settingsOpen &&
+          FocusManager.instance.primaryFocus == gameFocus[source] &&
+          focus.context != null && focus.canRequestFocus) {
+        focus.requestFocus();
+      }
+    } finally {
+      finishMotion?.call();
+      _movingGridFocus = false;
+    }
+  }
+
   void _controllerCommand(ControllerCommand command) {
     if (!loaded || settingsOpen || launching != null || demoFullscreen) return;
     final inLibrary = detailGameId == null &&
@@ -1351,14 +1415,16 @@ class _EchoScreenState extends State<EchoScreen>
           navigate(saved ? EchoPage.favorites : EchoPage.library);
         }
       case ControllerCommand.hostPanel:
-        if (inLibrary && androidLayout && _hostCardFocus.context != null) {
+        if (androidLayout && page == EchoPage.origin) {
+          navigate(EchoPage.library);
+        } else if (inLibrary && androidLayout && _hostCardFocus.context != null) {
           if (_hostControllerActive) {
             _leaveFloatingHost();
           } else {
             _libraryFocusBeforeHost = FocusManager.instance.primaryFocus;
             _libraryFocusPointBeforeHost = _focusCenter(_libraryFocusBeforeHost);
             setState(() => _hostControllerActive = true);
-            _hostCardFocus.requestFocus();
+            navigate(EchoPage.origin);
           }
         }
     }
@@ -1726,10 +1792,13 @@ class _EchoScreenState extends State<EchoScreen>
       duration: androidExpandDuration(context),
       curve: androidExpandCurve,
       onEnd: () {
-        if (!expanded && _restoreHostCardFocus && _hostCardFocus.context != null) {
+        if (!expanded && (_hostControllerActive || _restoreHostCardFocus) && _hostCardFocus.context != null) {
           _restoreHostCardFocus = false;
-          if (_hostControllerActive) _leaveFloatingHost();
-          else _hostCardFocus.requestFocus();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || page != EchoPage.library) return;
+            if (_hostControllerActive) _leaveFloatingHost();
+            else _hostCardFocus.requestFocus();
+          });
         }
       },
       builder: (context, progress, _) {
@@ -1777,6 +1846,7 @@ class _EchoScreenState extends State<EchoScreen>
                         title: const Text('Hosts'),
                         leading: IconButton(
                           tooltip: 'Back to library',
+                          autofocus: expanded && _hostControllerActive,
                           icon: const BackButtonIcon(),
                           onPressed: () => navigate(EchoPage.library),
                         ),
@@ -2118,6 +2188,11 @@ class _EchoScreenState extends State<EchoScreen>
           final columns = ((width + gap) / (targetWidth + gap)).ceil().clamp(1, 20);
           final coverWidth = (width - gap * (columns - 1)) / columns;
           final footerHeight = GameCard.footerHeight(context);
+          final extent = coverWidth * 1.5 + footerHeight;
+          final insets = EdgeInsets.only(
+            top: androidLayout ? 62 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 60) : 0,
+            bottom: floatingOriginPadding,
+          );
           return SliverGrid(
             delegate: SliverChildBuilderDelegate((context, i) {
               final game = filtered[i];
@@ -2126,6 +2201,8 @@ class _EchoScreenState extends State<EchoScreen>
                 coverKey: libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new),
                 focusNode: gameCardFocus(game.id),
                 onDetails: () => detail(game),
+                viewportInsets: insets,
+                onMove: (direction) => _moveGridFocus(direction, filtered, i, columns, extent + 16, coverWidth + gap, insets),
               );
             }, childCount: filtered.length, findChildIndexCallback: (key) {
               final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
@@ -2133,7 +2210,7 @@ class _EchoScreenState extends State<EchoScreen>
             }),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns, crossAxisSpacing: gap, mainAxisSpacing: 16,
-              mainAxisExtent: coverWidth * 1.5 + footerHeight,
+              mainAxisExtent: extent,
             ),
           );
         }),
@@ -3062,35 +3139,57 @@ class _GamePageReveal extends CustomClipper<Rect> {
   bool shouldReclip(_GamePageReveal oldClipper) => bounds != oldClipper.bounds;
 }
 
-class GameCard extends StatelessWidget {
+class GameCard extends StatefulWidget {
   const GameCard({super.key, required this.game, required this.onDetails,
-    this.focusNode, this.coverKey});
+    this.focusNode, this.coverKey, this.onMove, this.viewportInsets = EdgeInsets.zero});
 
   final Game game;
   final VoidCallback onDetails;
   final FocusNode? focusNode;
   final GlobalKey? coverKey;
+  final bool Function(TraversalDirection)? onMove;
+  final EdgeInsets viewportInsets;
 
   static const _titleStyle = TextStyle(fontSize: 14, height: 1.2, fontWeight: FontWeight.w700);
   static double footerHeight(BuildContext context) =>
       (MediaQuery.textScalerOf(context).scale(14) * 2.4).ceilToDouble() + 12;
 
   @override
-  Widget build(BuildContext context) => Material(
+  State<GameCard> createState() => _GameCardState();
+}
+
+class _GameCardState extends State<GameCard> with AutomaticKeepAliveClientMixin<GameCard> {
+  bool _focused = false;
+  @override
+  bool get wantKeepAlive => _focused;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Material(
     color: Colors.transparent,
     borderRadius: BorderRadius.circular(8),
     clipBehavior: Clip.antiAlias,
-    child: ControllerFocusTarget(anchor: coverKey, child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(
+    child: Actions(actions: {
+      if (widget.onMove != null)
+        ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
+          onInvoke: (intent) => widget.onMove!(intent.direction)),
+    }, child: ControllerFocusTarget(anchor: widget.coverKey, viewportInsets: widget.viewportInsets, child: InkWell(onTap: widget.onDetails, focusNode: widget.focusNode,
+      onFocusChange: (focused) {
+        _focused = focused;
+        updateKeepAlive();
+      }, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: GameCover(key: coverKey, game: game)),
-        SizedBox(height: footerHeight(context), child: Padding(
+        Expanded(child: GameCover(key: widget.coverKey, game: widget.game)),
+        SizedBox(height: GameCard.footerHeight(context), child: Padding(
           padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
-          child: Text(CatalogScope.watch(context)?.titleFor(game) ?? game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: _titleStyle),
+          child: Text(CatalogScope.watch(context)?.titleFor(widget.game) ?? widget.game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: GameCard._titleStyle),
         )),
       ],
-    ))),
-  );
+    )))),
+    );
+  }
 }
 
 class _FloatingHostName extends StatelessWidget {

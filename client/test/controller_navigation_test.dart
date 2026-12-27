@@ -80,12 +80,11 @@ void main() {
               .any((node) => node.debugLabel == 'Floating host'),
           isFalse);
       await _button(tester, 'x');
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
-      expect(find.text('Hosts'), findsNothing);
+      expect(find.text('Hosts'), findsOneWidget);
       await _button(tester, 'b');
       expect(second.hasFocus, isTrue);
       await _button(tester, 'x');
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
+      expect(find.text('Hosts'), findsOneWidget);
       await _button(tester, 'x');
       expect(second.hasFocus, isTrue);
       await _button(tester, 'a');
@@ -127,6 +126,39 @@ void main() {
       expect(tester.testTextInput.isVisible, isTrue);
     });
   }
+  testWidgets('library Up selects the previous grid row above the fold',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 420);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final scroll = tester.widget<CustomScrollView>(library).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final bottom = find.widgetWithText(
+        GameCard, 'Atelier Ryza 3: Alchemist of the End & the Secret Key');
+    final card = tester.widget<GameCard>(bottom);
+    card.focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    final before = scroll.offset;
+    await _button(tester, 'up');
+    expect(
+        FocusManager.instance.primaryFocus?.debugLabel, 'Game steam-1551360');
+    expect(scroll.offset, lessThan(before));
+    await _button(tester, 'down');
+    expect(card.focusNode!.hasPrimaryFocus, isTrue);
+    final host = find.byKey(const ValueKey('origin-bubble'));
+    expect(
+        tester.getBottomLeft(bottom).dy, lessThan(tester.getTopLeft(host).dy));
+  });
+
   test('focus contour keeps stadium, circle and asymmetric rounded geometry',
       () {
     const rect = Rect.fromLTWH(0, 0, 120, 40);
