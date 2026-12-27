@@ -361,6 +361,7 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
   final focus = FocusNode();
   double? drag;
   bool saving = false;
+  bool restoreRejectedOnBlur = false;
   String? error;
 
   int get saved => _int(widget.setting['value']);
@@ -382,7 +383,11 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
   void _focusChanged() {
     if (!mounted) return;
     setState(() {});
-    if (!focus.hasFocus && drag == null) apply();
+    if (!focus.hasFocus && drag == null) {
+      final restoreRejected = restoreRejectedOnBlur;
+      restoreRejectedOnBlur = false;
+      apply(restoreRejected: restoreRejected);
+    }
   }
 
   @override void dispose() {
@@ -397,14 +402,17 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
     final n = raw / divisor;
     return n == n.roundToDouble() ? n.toInt().toString() : n.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
   }
-  Future<void> apply() async {
+  Future<void> apply({bool restoreRejected = false}) async {
     if (saving || !widget.enabled) return;
     if (controller.text == display(saved) && error == null) return;
     final number = double.tryParse(controller.text.trim().replaceAll(',', '.'));
     final min = _int(widget.setting['min']);
     final max = _int(widget.setting['manualMax'], _int(widget.setting['max']));
     if (number == null || !number.isFinite || number * divisor < min || number * divisor > max) {
-      setState(() => error = 'Enter ' + display(min) + '–' + display(max) + '.');
+      setState(() {
+        if (restoreRejected) controller.text = display(saved);
+        error = 'Enter ' + display(min) + '–' + display(max) + '.';
+      });
       return;
     }
     final value = (number * divisor).round();
@@ -420,6 +428,7 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
       if (ok) {
         controller.text = display(value);
       } else {
+        if (restoreRejected) controller.text = display(saved);
         error = 'This value could not be saved.';
       }
     });
@@ -463,6 +472,7 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
         fieldKey: ValueKey('slider-entry-${s['key']}'),
         controller: controller, focus: focus, enabled: widget.enabled && !saving,
         signed: min < 0, onSubmitted: apply,
+        onControllerDismiss: () => restoreRejectedOnBlur = true,
       ),
       const SizedBox(height: SettingsStyle.descriptionGap),
       // Keep visible endpoint labels centred on the exact track endpoints.

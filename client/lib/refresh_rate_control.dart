@@ -40,6 +40,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
       TextEditingController(text: widget.value);
   final focus = FocusNode();
   bool saving = false;
+  bool restoreRejectedOnBlur = false;
   String? error;
   double? preview;
 
@@ -66,10 +67,14 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
   }
 
   void commitOnBlur() {
-    if (!focus.hasFocus && preview == null) save();
+    if (!focus.hasFocus && preview == null) {
+      final restoreRejected = restoreRejectedOnBlur;
+      restoreRejectedOnBlur = false;
+      save(restoreRejected: restoreRejected);
+    }
   }
 
-  Future<void> save() async {
+  Future<void> save({bool restoreRejected = false}) async {
     if (saving || !widget.enabled) return;
     if (field.text == widget.value && error == null) {
       if (preview != null) setState(() => preview = null);
@@ -77,8 +82,10 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
     }
     final next = validRefreshRate(field.text);
     if (next == null) {
-      setState(
-          () => error = 'Enter 30–120 Hz with up to three decimal places.');
+      setState(() {
+        if (restoreRejected) field.text = widget.value;
+        error = 'Enter 30–120 Hz with up to three decimal places.';
+      });
       return;
     }
     setState(() {
@@ -93,6 +100,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
       if (ok) {
         field.text = next;
       } else {
+        if (restoreRejected) field.text = widget.value;
         error = 'This refresh rate could not be saved.';
       }
     });
@@ -143,6 +151,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
           LengthLimitingTextInputFormatter(12),
         ],
         onSubmitted: save,
+        onControllerDismiss: () => restoreRejectedOnBlur = true,
       ),
       const SizedBox(height: SettingsStyle.descriptionGap),
       Center(

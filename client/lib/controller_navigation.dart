@@ -812,6 +812,7 @@ class ControllerTextField extends StatefulWidget {
     this.textInputAction,
     this.onChanged,
     this.onSubmitted,
+    this.onControllerDismiss,
     this.decoration = const InputDecoration(),
     this.scrollPadding = const EdgeInsets.all(20),
     this.shortcut,
@@ -826,6 +827,7 @@ class ControllerTextField extends StatefulWidget {
   final List<TextInputFormatter>? inputFormatters;
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onChanged, onSubmitted;
+  final VoidCallback? onControllerDismiss;
   final InputDecoration decoration;
   final EdgeInsets scrollPadding;
   final String? shortcut;
@@ -927,6 +929,7 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
   }
 
   void finishEditing() {
+    widget.onControllerDismiss?.call();
     editing.unfocus();
     if (navigation.canRequestFocus) navigation.requestFocus();
     unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));

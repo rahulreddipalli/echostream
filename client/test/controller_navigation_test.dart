@@ -266,6 +266,7 @@ void main() {
     await _button(tester, 'b');
     expect(rate, '72');
     expect(find.textContaining('Enter 30'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(entry)).controller!.text, '72');
     await _button(tester, 'b');
 
     final bitrateRow = row(find.byKey(bitrateEntry));

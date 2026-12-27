@@ -177,6 +177,7 @@ class SettingsSliderEntry extends StatelessWidget {
     required this.focus,
     required this.enabled,
     required this.onSubmitted,
+    this.onControllerDismiss,
     this.description,
     this.error,
     this.signed = false,
@@ -190,6 +191,7 @@ class SettingsSliderEntry extends StatelessWidget {
   final FocusNode focus;
   final bool enabled, signed;
   final VoidCallback onSubmitted;
+  final VoidCallback? onControllerDismiss;
   final List<TextInputFormatter>? inputFormatters;
   final Key? fieldKey;
 
@@ -219,6 +221,7 @@ class SettingsSliderEntry extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             ),
             onSubmitted: (_) => onSubmitted(),
+            onControllerDismiss: onControllerDismiss,
           ),
         ),
       ])),
