@@ -175,6 +175,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               else if (setting['key'] == 'list_fps')
                 RefreshRateControl(key: const ValueKey('list_fps'),
                   enabled: !saving && setting['enabled'] != false,
+                  available: setting['enabled'] != false,
                   value: _str(setting['value']),
                   onSave: (value) => write('custom_refresh_rate', value))
               else SettingControl(
@@ -435,13 +436,26 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
     final sliderEnabled = widget.enabled && !saving && !focus.hasFocus;
     Future<void> select(num value) async {
       final next = (min + ((value - min) / step).round() * step).clamp(min, max).round();
+      if (next == saved && drag == null) return;
+      setState(() {
+        drag = next.toDouble();
+        controller.text = display(next);
+        error = null;
+        saving = true;
+      });
       final ok = await widget.write(_str(s['key']), next);
       if (mounted) setState(() {
         drag = null;
+        saving = false;
         controller.text = display(ok ? next : saved);
       });
     }
-    return ControllerFocusTarget(inset: 4, child: Padding(
+    return ControllerSlider(
+      enabled: s['enabled'] != false, manualField: focus,
+      onAdjust: (delta) {
+        if (sliderEnabled) unawaited(select(raw + delta * step));
+      },
+      builder: (context, track) => Padding(
       padding: const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SettingsSliderEntry(
@@ -469,14 +483,9 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(trackShape: ResolutionTrackShape(gutter)),
             child: SizedBox(height: SettingsStyle.touch,
-              child: Actions(
-                actions: {
-                  ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(onInvoke: (intent) {
-                    if (sliderEnabled) unawaited(select(raw + intent.delta * step));
-                    return null;
-                  }),
-                },
-                child: Slider(padding: EdgeInsets.zero,
+              child: FocusTraversalGroup(
+                descendantsAreTraversable: !ControllerNavigation.activeOf(context),
+                child: Slider(key: track, padding: EdgeInsets.zero,
                 value: raw.clamp(min, max).toDouble(), min: min, max: max > min ? max : min + 1,
                 divisions: divisions,
                 onChanged: sliderEnabled ? (v) => setState(() {
@@ -611,7 +620,7 @@ class _InlineSettingChoiceState extends State<InlineSettingChoice> {
           ),
         if (editing && !resolution) Padding(padding: const EdgeInsets.fromLTRB(10, 4, 6, 8),
           child: Column(children: [
-            TextField(controller: controller, autofocus: true, enabled: widget.enabled,
+            ControllerTextField(controller: controller, autofocus: true, enabled: widget.enabled,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               textInputAction: TextInputAction.done, onSubmitted: (_) => apply(),
               decoration: const InputDecoration(labelText: 'Refresh rate (Hz)', hintText: '120')),
@@ -641,7 +650,7 @@ class _InlineSettingTextState extends State<InlineSettingText> {
   @override void initState() { super.initState(); controller = TextEditingController(text: _str(widget.setting['value'])); }
   @override void dispose() { controller.dispose(); super.dispose(); }
   @override Widget build(BuildContext context) => Row(children: [
-    Expanded(child: TextField(controller: controller, enabled: widget.enabled)),
+    Expanded(child: ControllerTextField(controller: controller, enabled: widget.enabled)),
     const SizedBox(width: 8),
     FilledButton(onPressed: widget.enabled ? () => widget.write(_str(widget.setting['key']), controller.text) : null,
       child: const Text('Apply')),

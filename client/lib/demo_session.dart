@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -516,7 +517,8 @@ class GameLaunchButton extends StatelessWidget {
         : closingAction
             ? colorScheme.onErrorContainer
             : colorScheme.onPrimary;
-    return SizedBox(
+    final artwork = GlobalObjectKey(context);
+    final button = SizedBox(
       width: double.infinity,
       height: height,
       child: FilledButton(
@@ -540,6 +542,7 @@ class GameLaunchButton extends StatelessWidget {
               height: visibleHeight ?? double.infinity,
               width: double.infinity,
               child: ClipRRect(
+                  key: artwork,
                   borderRadius: BorderRadius.circular(12),
                   child: ColoredBox(
                       color: visibleHeight == null
@@ -586,6 +589,7 @@ class GameLaunchButton extends StatelessWidget {
         ),
       ),
     );
+    return visibleHeight == null ? button : ControllerFocusTarget(anchor: artwork, radius: 12, child: button);
   }
 }
 

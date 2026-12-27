@@ -4,6 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/controller_navigation.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/refresh_rate_control.dart';
+import 'package:nightshift/settings_view.dart';
+import 'package:nightshift/stream_resolution.dart';
+import 'package:nightshift/stream_resolution_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -48,17 +52,21 @@ void main() {
       await tester.pumpAndSettle();
 
       final search = find.byType(TextField).first;
-      final hint = find.byType(ControllerHint);
-      expect(
-          tester
-              .widget<AnimatedOpacity>(find
-                  .ancestor(of: hint, matching: find.byType(AnimatedOpacity))
-                  .first)
-              .opacity,
-          0);
+      expect(find.byType(ControllerHint), findsNothing);
       await _button(tester, 'y');
-      expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<TextField>(search).focusNode!.hasFocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(FocusManager.instance.primaryFocus?.debugLabel,
+          'Text field navigation');
       expect(ControllerNavigation.activeOf(tester.element(search)), isTrue);
+      expect(find.widgetWithText(ControllerHint, 'Y'), findsNothing);
+      await _button(tester, 'a');
+      expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      await _button(tester, 'b');
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(FocusManager.instance.primaryFocus?.debugLabel,
+          'Text field navigation');
 
       final cards = find.byType(GameCard);
       final first = tester.widget<GameCard>(cards.first).focusNode!;
@@ -67,7 +75,19 @@ void main() {
       await tester.pumpAndSettle();
       await _button(tester, 'right');
       expect(second.hasFocus, isTrue);
+      expect(
+          second.enclosingScope!.traversalDescendants
+              .any((node) => node.debugLabel == 'Floating host'),
+          isFalse);
       await _button(tester, 'x');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
+      expect(find.text('Hosts'), findsNothing);
+      await _button(tester, 'b');
+      expect(second.hasFocus, isTrue);
+      await _button(tester, 'x');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
+      await _button(tester, 'x');
+      expect(second.hasFocus, isTrue);
       await _button(tester, 'a');
 
       final portrait = find.byKey(const ValueKey('game-detail-favourite'));
@@ -77,13 +97,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.descendant(
-              of: portrait, matching: find.byIcon(Icons.favorite_rounded)),
+              of: portrait,
+              matching: find.byIcon(Icons.favorite_border_rounded)),
           findsOneWidget);
       await _button(tester, 'a');
       expect(
           find.descendant(
-              of: portrait,
-              matching: find.byIcon(Icons.favorite_border_rounded)),
+              of: portrait, matching: find.byIcon(Icons.favorite_rounded)),
           findsOneWidget);
       expect(focus.hasFocus, isTrue);
       await _button(tester, 'b');
@@ -104,6 +124,167 @@ void main() {
       await tester.tap(search);
       await tester.pumpAndSettle();
       expect(ControllerNavigation.activeOf(tester.element(search)), isFalse);
+      expect(tester.testTextInput.isVisible, isTrue);
     });
   }
+  test('focus contour keeps stadium, circle and asymmetric rounded geometry',
+      () {
+    const rect = Rect.fromLTWH(0, 0, 120, 40);
+    final stadium = controllerComponentContour(
+            rect, const StadiumBorder(), TextDirection.ltr)
+        .inflate(2);
+    expect(stadium.outerRect, rect.inflate(2));
+    expect(stadium.tlRadiusX, 22);
+    expect(stadium.brRadiusY, 22);
+    final circle = controllerComponentContour(
+            rect, const CircleBorder(), TextDirection.ltr)
+        .inflate(2);
+    expect(circle.outerRect, const Rect.fromLTWH(38, -2, 44, 44));
+    final rounded = controllerComponentContour(
+            rect,
+            const RoundedRectangleBorder(
+              borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(8),
+                  bottomRight: Radius.circular(12)),
+            ),
+            TextDirection.ltr)
+        .inflate(2);
+    expect(rounded.tlRadiusX, 10);
+    expect(rounded.brRadiusY, 14);
+  });
+
+  testWidgets(
+      'slider row, adjustment and numeric editing consume one Back each',
+      (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final navigator = GlobalKey<NavigatorState>();
+    var rate = '60';
+    var bitrate = 10;
+    var resolution = (1280, 720);
+    const entry = ValueKey('refresh-rate-entry');
+    const rateSlider = ValueKey('refresh-rate-slider');
+    const resolutionSlider = ValueKey('resolution-preset-track');
+    const bitrateEntry = ValueKey('slider-entry-bitrate');
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      builder: (_, child) =>
+          ControllerNavigation(navigator: navigator, child: child!),
+      home: Scaffold(
+          body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: StatefulBuilder(
+            builder: (context, update) => ListView(children: [
+                  RefreshRateControl(
+                      value: rate,
+                      enabled: true,
+                      onSave: (value) async {
+                        update(() => rate = value);
+                        return true;
+                      }),
+                  InlineSettingSlider(
+                    setting: {
+                      'key': 'bitrate',
+                      'title': 'Bitrate',
+                      'min': 5,
+                      'max': 15,
+                      'step': 1,
+                      'value': bitrate
+                    },
+                    enabled: true,
+                    write: (key, value) async {
+                      update(() => bitrate = value as int);
+                      return true;
+                    },
+                  ),
+                  ResolutionPresetSlider(
+                      ratio: StreamRatio.wide,
+                      resolution: resolution,
+                      enabled: true,
+                      onSelected: (value) => update(() => resolution = value)),
+                ])),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    FocusNode row(Finder descendant) => tester
+        .widget<Focus>(find
+            .ancestor(
+              of: descendant,
+              matching: find.byWidgetPredicate((widget) =>
+                  widget is Focus &&
+                  widget.focusNode?.debugLabel == 'Slider navigation'),
+            )
+            .first)
+        .focusNode!;
+    final refresh = row(find.byKey(rateSlider));
+    refresh.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a');
+    expect(rate, '60');
+    await _button(tester, 'right');
+    expect(rate, '90');
+    await _button(tester, 'b');
+    expect(refresh.hasPrimaryFocus, isTrue);
+    await _button(tester, 'right');
+    expect(rate, '90');
+
+    refresh.requestFocus();
+    await tester.pump();
+    await _button(tester, 'x');
+    expect(tester.widget<TextField>(find.byKey(entry)).focusNode!.hasFocus,
+        isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await _button(tester, 'a');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.enterText(find.byKey(entry), '72');
+    await _button(tester, 'b');
+    expect(rate, '72');
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(FocusManager.instance.primaryFocus!.debugLabel,
+        'Text field navigation');
+    await _button(tester, 'b');
+    expect(refresh.hasPrimaryFocus, isTrue);
+
+    await _button(tester, 'x');
+    await _button(tester, 'a');
+    expect(tester.testTextInput.isVisible, isTrue);
+    final dialog = showDialog<void>(
+        context: tester.element(find.byKey(entry)),
+        builder: (context) =>
+            const AlertDialog(title: Text('Controller modal')));
+    await tester.pumpAndSettle();
+    await _button(tester, 'b');
+    await dialog;
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('Controller modal'), findsNothing);
+    await _button(tester, 'b');
+
+    await _button(tester, 'x');
+    await _button(tester, 'a');
+    await tester.enterText(find.byKey(entry), '200');
+    await _button(tester, 'b');
+    expect(rate, '72');
+    expect(find.textContaining('Enter 30'), findsOneWidget);
+    await _button(tester, 'b');
+
+    final bitrateRow = row(find.byKey(bitrateEntry));
+    bitrateRow.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a');
+    await _button(tester, 'right');
+    expect(bitrate, 11);
+    expect(bitrateRow.hasPrimaryFocus, isTrue);
+    await _button(tester, 'up');
+    final before = bitrate;
+    await _button(tester, 'right');
+    expect(bitrate, before);
+
+    final presets = row(find.byKey(resolutionSlider));
+    presets.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a');
+    await _button(tester, 'right');
+    expect(resolution, (1600, 900));
+  });
 }

@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -74,8 +75,8 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                     'Could not reach SteamGridDB',
                 }, style: SettingsStyle.supporting(context))),
             const SizedBox(height: 8),
-            TextField(
-              key: const PageStorageKey('steamgriddb-key-field'),
+            ControllerTextField(
+              fieldKey: const PageStorageKey('steamgriddb-key-field'),
               controller: _key,
               enabled: !_busy,
               obscureText: true,

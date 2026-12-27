@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -80,8 +81,8 @@ class _ResolutionFieldsState extends State<ResolutionFields> {
   Widget _field(String label, TextEditingController controller,
           TextInputAction action) =>
       Expanded(
-          child: TextField(
-        key: ValueKey('resolution-$label'),
+          child: ControllerTextField(
+        fieldKey: ValueKey('resolution-$label'),
         controller: controller,
         enabled: widget.enabled || _saving,
         keyboardType: TextInputType.number,

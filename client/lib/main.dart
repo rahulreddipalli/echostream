@@ -197,6 +197,11 @@ class _EchoScreenState extends State<EchoScreen>
   bool settingsOpen = false;
   FocusNode? returnFocus;
   final _hostCardFocus = FocusNode(debugLabel: 'Floating host');
+  final _hostScope = FocusScopeNode(debugLabel: 'Floating host actions',
+    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop);
+  FocusNode? _libraryFocusBeforeHost;
+  Offset? _libraryFocusPointBeforeHost;
+  bool _hostControllerActive = false;
   final _portraitFocus = FocusNode(debugLabel: 'Game portrait');
   bool _restoreHostCardFocus = false;
   Future<StreamFormat>? detailQuality;
@@ -352,6 +357,7 @@ class _EchoScreenState extends State<EchoScreen>
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     searchFocus.dispose();
     _hostCardFocus.dispose();
+    _hostScope.dispose();
     _portraitFocus.dispose();
     search.dispose();
     final readiness = fullscreenVideoPaint;
@@ -1280,13 +1286,54 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
+  Offset? _focusCenter(FocusNode? node) {
+    final context = node?.context;
+    if (context?.mounted != true || node?.canRequestFocus != true) return null;
+    final render = context!.findRenderObject();
+    if (render is! RenderBox || !render.attached || !render.hasSize) return null;
+    return render.localToGlobal(render.size.center(Offset.zero));
+  }
+
+  void _leaveFloatingHost() {
+    if (!_hostControllerActive) return;
+    final previous = _libraryFocusBeforeHost;
+    final point = _libraryFocusPointBeforeHost;
+    _libraryFocusBeforeHost = null;
+    _libraryFocusPointBeforeHost = null;
+    setState(() => _hostControllerActive = false);
+    if (previous is! FocusScopeNode && _focusCenter(previous) != null) {
+      previous!.requestFocus();
+      return;
+    }
+    FocusNode? nearest;
+    var distance = double.infinity;
+    if (point != null) {
+      for (final game in filteredGames()) {
+        final candidate = gameFocus[game.id];
+        final center = _focusCenter(candidate);
+        if (center == null) continue;
+        final delta = (center - point).distanceSquared;
+        if (delta < distance) {
+          nearest = candidate;
+          distance = delta;
+        }
+      }
+    }
+    if (nearest != null) {
+      nearest.requestFocus();
+      Scrollable.ensureVisible(nearest.context!);
+    } else if (!ControllerTextField.focusForNavigation(searchFocus)) {
+      restoreGameFocus();
+    }
+  }
+
   void _controllerCommand(ControllerCommand command) {
     if (!loaded || settingsOpen || launching != null || demoFullscreen) return;
     final inLibrary = detailGameId == null &&
         (page == EchoPage.library || page == EchoPage.favorites);
     switch (command) {
       case ControllerCommand.search:
-        if (inLibrary) searchFocus.requestFocus();
+        if (inLibrary && !_hostControllerActive) ControllerTextField.focusForNavigation(searchFocus);
       case ControllerCommand.settings:
         if (androidLayout && page != EchoPage.origin) {
           final game = games.where((item) => item.id == detailGameId).firstOrNull;
@@ -1303,8 +1350,17 @@ class _EchoScreenState extends State<EchoScreen>
         } else {
           navigate(saved ? EchoPage.favorites : EchoPage.library);
         }
-      case ControllerCommand.favourite:
-        break;
+      case ControllerCommand.hostPanel:
+        if (inLibrary && androidLayout && _hostCardFocus.context != null) {
+          if (_hostControllerActive) {
+            _leaveFloatingHost();
+          } else {
+            _libraryFocusBeforeHost = FocusManager.instance.primaryFocus;
+            _libraryFocusPointBeforeHost = _focusCenter(_libraryFocusBeforeHost);
+            setState(() => _hostControllerActive = true);
+            _hostCardFocus.requestFocus();
+          }
+        }
     }
   }
 
@@ -1672,7 +1728,8 @@ class _EchoScreenState extends State<EchoScreen>
       onEnd: () {
         if (!expanded && _restoreHostCardFocus && _hostCardFocus.context != null) {
           _restoreHostCardFocus = false;
-          _hostCardFocus.requestFocus();
+          if (_hostControllerActive) _leaveFloatingHost();
+          else _hostCardFocus.requestFocus();
         }
       },
       builder: (context, progress, _) {
@@ -1749,7 +1806,25 @@ class _EchoScreenState extends State<EchoScreen>
         ? 'Demo Host'
         : library?.hostName ?? hostName ?? (hasOrigin ? 'Host' : 'No Host selected');
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius));
-    return ControllerFocusTarget(radius: androidBubbleRadius, child: Material(
+    return FocusTraversalGroup(
+      descendantsAreTraversable: _hostControllerActive,
+      child: Actions(
+        actions: {
+          if (_hostControllerActive) DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) {
+            _leaveFloatingHost();
+            return null;
+          }),
+        },
+        child: FocusScope(
+          node: _hostScope,
+          onFocusChange: (focused) {
+            if (!focused && _hostControllerActive && page == EchoPage.library && _hostCardFocus.context != null) {
+              setState(() => _hostControllerActive = false);
+              _libraryFocusBeforeHost = null;
+              _libraryFocusPointBeforeHost = null;
+            }
+          },
+          child: ControllerFocusTarget(radius: androidBubbleRadius, child: Material(
       type: MaterialType.transparency,
       shape: shape,
       clipBehavior: Clip.antiAlias,
@@ -1760,7 +1835,8 @@ class _EchoScreenState extends State<EchoScreen>
         minTileHeight: active == null ? null : originCardHeight,
         titleAlignment: active == null ? null : ListTileTitleAlignment.center,
         leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: _FloatingHostName(name,
+          showShortcut: ControllerNavigation.activeOf(context) && page == EchoPage.library && !settingsOpen),
         subtitle: Text(active == null
             ? (hasOrigin ? status : 'Find or pair a PC')
             : 'Running ${catalog.titleFor(active)}',
@@ -1815,7 +1891,7 @@ class _EchoScreenState extends State<EchoScreen>
         ),
         onTap: () => navigate(EchoPage.origin),
       ),
-    ));
+    )))));
   }
 
   void backFromSearch(bool keyboardOpen) {
@@ -1833,29 +1909,14 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
-  Widget searchField({bool compact = false}) => TextField(
+  Widget searchField({bool compact = false}) => ControllerTextField(
     key: searchFieldKey,
+    shortcut: _hostControllerActive ? null : 'Y',
     controller: search,
     focusNode: searchFocus,
     decoration: InputDecoration(
       prefixIcon: compact ? null : const Icon(Icons.search, size: 20),
-      hint: LayoutBuilder(builder: (context, bounds) {
-        final label = TextPainter(
-          text: TextSpan(text: 'Search games', style: DefaultTextStyle.of(context).style),
-          textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        final fits = label.width + 22 <= bounds.maxWidth;
-        label.dispose();
-        if (!fits) return const Text('Search games', maxLines: 1, overflow: TextOverflow.ellipsis);
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Search games'), const SizedBox(width: 5),
-          ExcludeSemantics(child: AnimatedOpacity(
-            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 120),
-            opacity: ControllerNavigation.activeOf(context) ? 1 : 0,
-            child: const ControllerHint('Y'),
-          )),
-        ]);
-      }),
+      hint: const Text('Search games'),
       isDense: true,
       suffixIcon: search.text.isEmpty ? null : IconButton(
         tooltip: 'Clear search query',
@@ -2064,7 +2125,6 @@ class _EchoScreenState extends State<EchoScreen>
                 key: ValueKey(game.id), game: game,
                 coverKey: libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new),
                 focusNode: gameCardFocus(game.id),
-                onFavourite: () => toggleFavorite(game),
                 onDetails: () => detail(game),
               );
             }, childCount: filtered.length, findChildIndexCallback: (key) {
@@ -3004,11 +3064,10 @@ class _GamePageReveal extends CustomClipper<Rect> {
 
 class GameCard extends StatelessWidget {
   const GameCard({super.key, required this.game, required this.onDetails,
-    this.focusNode, this.coverKey, this.onFavourite});
+    this.focusNode, this.coverKey});
 
   final Game game;
   final VoidCallback onDetails;
-  final VoidCallback? onFavourite;
   final FocusNode? focusNode;
   final GlobalKey? coverKey;
 
@@ -3017,21 +3076,7 @@ class GameCard extends StatelessWidget {
       (MediaQuery.textScalerOf(context).scale(14) * 2.4).ceilToDouble() + 12;
 
   @override
-  Widget build(BuildContext context) => Actions(
-    actions: {ControllerCommandIntent: CallbackAction<ControllerCommandIntent>(
-      onInvoke: (intent) {
-        if (intent.command == ControllerCommand.favourite) {
-          onFavourite?.call();
-        } else {
-          final parent = Actions.maybeFind<ControllerCommandIntent>(context, intent: intent);
-          if (parent != null && parent.isEnabled(intent)) {
-            Actions.of(context).invokeAction(parent, intent, context);
-          }
-        }
-        return null;
-      },
-    )},
-    child: Material(
+  Widget build(BuildContext context) => Material(
     color: Colors.transparent,
     borderRadius: BorderRadius.circular(8),
     clipBehavior: Clip.antiAlias,
@@ -3045,7 +3090,31 @@ class GameCard extends StatelessWidget {
         )),
       ],
     ))),
-  ));
+  );
+}
+
+class _FloatingHostName extends StatelessWidget {
+  const _FloatingHostName(this.name, {required this.showShortcut});
+  final String name;
+  final bool showShortcut;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, bounds) {
+    if (showShortcut) {
+      final label = TextPainter(
+        text: TextSpan(text: name, style: DefaultTextStyle.of(context).style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final fits = label.width + 22 <= bounds.maxWidth;
+      label.dispose();
+      if (fits) return Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(name), const SizedBox(width: 6),
+        const ExcludeSemantics(child: ControllerHint('X')),
+      ]);
+    }
+    return Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
+  });
 }
 
 class _HostStatusDot extends StatefulWidget {
@@ -3159,7 +3228,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         Text('Copy your private connection details from Echostream Host setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
         const SizedBox(height: 16),
         for (int i = 0; i < (isDesktopClient ? 6 : 5); i++)
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(
+          Padding(padding: const EdgeInsets.only(bottom: 12), child: ControllerTextField(
             controller: fields[i], obscureText: i == 1, autocorrect: false, enableSuggestions: false,
             decoration: InputDecoration(labelText: labels[i]),
           )),
@@ -3277,7 +3346,7 @@ class _ManualOriginDialogState extends State<ManualOriginDialog> {
   }
   @override Widget build(BuildContext context) => AlertDialog(
     title: const Text('Add Host'),
-    content: TextField(controller: input, autofocus: true, autocorrect: false,
+    content: ControllerTextField(controller: input, autofocus: true, autocorrect: false,
       decoration: InputDecoration(labelText: 'IP address or host name', hintText: '192.168.1.50', errorText: error),
       onSubmitted: (_) => submit()),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

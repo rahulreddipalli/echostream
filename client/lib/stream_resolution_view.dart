@@ -159,8 +159,9 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   Widget _field(String label, TextEditingController controller, FocusNode focus,
           bool enabled, bool width) =>
       Expanded(
-          child: TextField(
-        key: ValueKey('stream-resolution-$label'),
+          child: ControllerTextField(
+        fieldKey: ValueKey('stream-resolution-$label'),
+        shortcut: width ? 'X' : null,
         controller: controller,
         focusNode: focus,
         enabled: enabled,
@@ -323,6 +324,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             ratio: selected.ratio,
             resolution: effective ?? selected.manual,
             enabled: !selected.native,
+            manualField: _widthFocus,
             onSelected: (preset) {
               if (choice.manual != preset) _select(choice.withManual(preset));
             },
@@ -389,11 +391,13 @@ class ResolutionPresetSlider extends StatelessWidget {
     required this.resolution,
     required this.enabled,
     required this.onSelected,
+    this.manualField,
   });
 
   final StreamRatio ratio;
   final Dimensions resolution;
   final bool enabled;
+  final FocusNode? manualField;
   final ValueChanged<Dimensions> onSelected;
 
   @override
@@ -404,7 +408,10 @@ class ResolutionPresetSlider extends StatelessWidget {
     final labels = resolutionPresetLabelSize(context);
     final position = ratio.position(resolution);
 
-    return Center(
+    return ControllerSlider(
+      enabled: enabled, discrete: true, manualField: manualField,
+      onAdjust: (delta) => onSelected(ratio.presets[(position.round() + delta).clamp(0, 6)]),
+      builder: (context, trackKey) => Center(
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: LayoutBuilder(builder: (context, limits) {
@@ -429,16 +436,8 @@ class ResolutionPresetSlider extends StatelessWidget {
                                   enabledThumbRadius: 8,
                                   disabledThumbRadius: 8),
                             ),
-                            child: ControllerFocusTarget(inset: 4, child: Actions(
-                              actions: {
-                                ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(
-                                  onInvoke: (intent) {
-                                    if (enabled) onSelected(ratio.presets[
-                                      (position.round() + intent.delta).clamp(0, 6)]);
-                                    return null;
-                                  },
-                                ),
-                              },
+                            child: KeyedSubtree(key: trackKey, child: FocusTraversalGroup(
+                              descendantsAreTraversable: !ControllerNavigation.activeOf(context),
                               child: Slider(
                               key: const ValueKey('resolution-preset-track'),
                               padding: EdgeInsets.zero,
@@ -496,7 +495,7 @@ class ResolutionPresetSlider extends StatelessWidget {
                         ),
                     ]),
                   ));
-            })));
+            }))));
   }
 }
 

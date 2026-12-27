@@ -22,11 +22,13 @@ class RefreshRateControl extends StatefulWidget {
     super.key,
     required this.value,
     required this.enabled,
+    this.available,
     required this.onSave,
   });
 
   final String value;
   final bool enabled;
+  final bool? available;
   final Future<bool> Function(String) onSave;
 
   @override
@@ -116,7 +118,16 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
     final style = SettingsStyle.supporting(context, size: 12);
     final labels = resolutionPresetLabelSize(context);
 
-    return Padding(
+    return ControllerSlider(
+      enabled: widget.available ?? widget.enabled, manualField: focus, discrete: true,
+      onAdjust: (delta) {
+        if (!enabled) return;
+        final next = (position.round() + delta).clamp(0, 3);
+        if (next == position) return;
+        selectPreset(next.toDouble());
+        save();
+      },
+      builder: (context, trackKey) => Padding(
       padding: const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SettingsSliderEntry(
@@ -157,18 +168,8 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                           thumbShape: const RoundSliderThumbShape(
                               enabledThumbRadius: 8),
                         ),
-                        child: ControllerFocusTarget(inset: 4, child: Actions(
-                          actions: {
-                            ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(
-                              onInvoke: (intent) {
-                                if (enabled) {
-                                  selectPreset((position.round() + intent.delta).clamp(0, 3).toDouble());
-                                  save();
-                                }
-                                return null;
-                              },
-                            ),
-                          },
+                        child: KeyedSubtree(key: trackKey, child: FocusTraversalGroup(
+                          descendantsAreTraversable: !ControllerNavigation.activeOf(context),
                           child: Slider(
                           key: const ValueKey('refresh-rate-slider'),
                           padding: EdgeInsets.zero,
@@ -225,6 +226,6 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
         }),
       )),
       ]),
-    );
+    ));
   }
 }

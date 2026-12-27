@@ -48,7 +48,7 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ControllerFocusTarget(inset: 4, child: Material(
+    return ControllerFocusTarget(inset: 4, encloseRow: true, child: Material(
       type: MaterialType.transparency,
       child: InkWell(
         onTap: enabled ? onTap : null,
@@ -202,8 +202,9 @@ class SettingsSliderEntry extends StatelessWidget {
         const SizedBox(width: SettingsStyle.trailingGap),
         SizedBox(
           width: (bounds.maxWidth * .45).clamp(0.0, 118.0).toDouble(),
-          child: ControllerFocusTarget(radius: 12, child: TextField(
-            key: fieldKey,
+          child: ControllerTextField(
+            shortcut: 'X',
+            fieldKey: fieldKey,
             controller: controller,
             focusNode: focus,
             enabled: enabled,
@@ -218,7 +219,7 @@ class SettingsSliderEntry extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             ),
             onSubmitted: (_) => onSubmitted(),
-          )),
+          ),
         ),
       ])),
       if (description?.isNotEmpty == true) ...[
