@@ -12,6 +12,7 @@ class PreviewControls extends StatefulWidget {
     required this.fullscreen,
     required this.onToggle,
     this.physicalController = false,
+    this.safeInsets = EdgeInsets.zero,
   });
 
   static const cell = 72.0;
@@ -20,6 +21,7 @@ class PreviewControls extends StatefulWidget {
   final bool fullscreen;
   final VoidCallback onToggle;
   final bool physicalController;
+  final EdgeInsets safeInsets;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -89,6 +91,7 @@ class _PreviewControlsState extends State<PreviewControls> {
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
           final viewport = Offset.zero & constraints.biggest;
+          final safeViewport = widget.safeInsets.deflateRect(viewport);
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
           final count = widget.physicalController ? 3 : 4;
@@ -116,7 +119,8 @@ class _PreviewControlsState extends State<PreviewControls> {
           (Offset, Size)? placement;
           var vertical = false;
           double distance = double.infinity;
-          for (final (region, axis) in bands) {
+          for (final (band, axis) in bands) {
+            final region = band.intersect(safeViewport);
             final size = axis ? Size(extent, length) : Size(length, extent);
             if (region.width < size.width + 2 * edge ||
                 region.height < size.height + 2 * edge) continue;
@@ -130,7 +134,7 @@ class _PreviewControlsState extends State<PreviewControls> {
           }
           double cell = extent;
           if (placement == null) {
-            final safe = viewport.deflate(edge);
+            final safe = safeViewport.deflate(edge);
             if (safe.isEmpty) return const SizedBox.shrink();
             vertical = safe.width < length &&
                 safe.height >= length &&

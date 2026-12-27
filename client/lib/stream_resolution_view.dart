@@ -42,6 +42,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
       _decoderSize ?? choice.effective(settings.sizeFor(posture));
 
   StreamResolutionSettings get settings => widget.settings;
+  late bool _lastCutout;
   DisplayPosture? get posture =>
       settings.separate && settings.activePosture != null
           ? _editing ?? settings.activePosture
@@ -53,6 +54,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   void initState() {
     super.initState();
     _lastActive = settings.activePosture;
+    _lastCutout = settings.useCameraCutout;
     settings.addListener(_update);
     _widthFocus.addListener(_widthChanged);
     _heightFocus.addListener(_heightChanged);
@@ -72,11 +74,17 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   }
 
   void _update() {
+    final cutoutChanged = _lastCutout != settings.useCameraCutout;
+    _lastCutout = settings.useCameraCutout;
     if (_lastActive != settings.activePosture) {
       _lastActive = settings.activePosture;
       _editing = null;
     }
-    setState(_syncText);
+    setState(() {
+      if (!cutoutChanged || choice.native) {
+        _syncText();
+      }
+    });
   }
 
   void _syncText() {
@@ -177,138 +185,151 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
         : (100 * fit.width * fit.height / (display.width * display.height))
             .round();
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Material(
-        color: colors.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: colors.outline.withValues(alpha: .75)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (foldable && settings.separate) ...[
-              Center(
-                  child: SegmentedButton<DisplayPosture>(
-                segments: const [
-                  ButtonSegment(
-                      value: DisplayPosture.folded, label: Text('Folded')),
-                  ButtonSegment(
-                      value: DisplayPosture.unfolded, label: Text('Unfolded')),
-                ],
-                selected: {posture!},
-                onSelectionChanged: (values) {
-                  FocusScope.of(context).unfocus();
-                  setState(() {
-                    _editing = values.single;
-                    _syncText();
-                  });
-                },
-              )),
-              const SizedBox(height: 12),
-            ],
-            if (display != null)
-              Center(
-                  child: ConstrainedBox(
-                constraints:
-                    const BoxConstraints(maxWidth: 340, maxHeight: 230),
-                child: Semantics(
-                  label:
-                      '${selected.ratio.label} stream on the selected display',
-                  child: AspectRatio(
-                    aspectRatio: display.aspectRatio,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: ColoredBox(
-                          color: Colors.black,
-                          child: Center(
-                            child: AspectRatio(
-                              key: const ValueKey('resolution-preview-image'),
-                              aspectRatio: selected.ratio.aspect,
-                              child: widget.artwork,
-                            ),
-                          )),
-                    ),
+    return Material(
+      key: const ValueKey('resolution-card'),
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.outline.withValues(alpha: .75)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('Resolution', style: theme.textTheme.titleMedium),
+          ),
+          if (foldable && settings.separate) ...[
+            Center(
+                child: SegmentedButton<DisplayPosture>(
+              segments: const [
+                ButtonSegment(
+                    value: DisplayPosture.folded, label: Text('Folded')),
+                ButtonSegment(
+                    value: DisplayPosture.unfolded, label: Text('Unfolded')),
+              ],
+              selected: {posture!},
+              onSelectionChanged: (values) {
+                FocusScope.of(context).unfocus();
+                setState(() {
+                  _editing = values.single;
+                  _syncText();
+                });
+              },
+            )),
+            const SizedBox(height: 12),
+          ],
+          if (display != null)
+            Center(
+                child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340, maxHeight: 230),
+              child: Semantics(
+                label: '${selected.ratio.label} stream on the selected display',
+                child: AspectRatio(
+                  aspectRatio: display.aspectRatio,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: ColoredBox(
+                        color: Colors.black,
+                        child: Center(
+                          child: AspectRatio(
+                            key: const ValueKey('resolution-preview-image'),
+                            aspectRatio: selected.ratio.aspect,
+                            child: widget.artwork,
+                          ),
+                        )),
                   ),
                 ),
-              ))
-            else
-              Text(
-                  posture == null
-                      ? 'Detecting display dimensions…'
-                      : 'Physically ${posture == DisplayPosture.folded ? 'fold' : 'unfold'} this device to measure its display.',
-                  textAlign: TextAlign.center),
-            const SizedBox(height: 10),
-            if (effective != null)
-              Text('${effective.$1} × ${effective.$2}',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium),
-            Text(
-                [
-                  selected.ratio.label,
-                  if (occupancy != null) '$occupancy% of display'
-                ].join(' · '),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall),
-            if (foldable && !settings.separate)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Configure foldable display resolutions'),
-                subtitle: const Text(
-                    'Separate settings for folded and unfolded use.'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _save(settings.enableProfiles),
               ),
+            ))
+          else
+            Text(
+                posture == null
+                    ? 'Detecting display dimensions…'
+                    : 'Physically ${posture == DisplayPosture.folded ? 'fold' : 'unfold'} this device to measure its display.',
+                textAlign: TextAlign.center),
+          const SizedBox(height: 10),
+          if (effective != null)
+            Text('${effective.$1} × ${effective.$2}',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium),
+          Text(
+              [
+                selected.ratio.label,
+                if (occupancy != null) '$occupancy% of display'
+              ].join(' · '),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall),
+          if (foldable && !settings.separate)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Configure foldable display resolutions'),
+              subtitle:
+                  const Text('Separate settings for folded and unfolded use.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _save(settings.enableProfiles),
+            ),
+          const SizedBox(height: 16),
+          Text('Aspect ratio', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          RadioGroup<StreamRatio>(
+            groupValue: selected.ratio,
+            onChanged: (value) {
+              if (value != null) _select(choice.select(value));
+            },
+            child: Column(children: [
+              for (final ratio in StreamRatio.values) _RatioRow(ratio: ratio),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          Row(children: [
+            _field('Width', _width, _widthFocus, !selected.native, true),
+            const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Text('×', semanticsLabel: 'by')),
+            _field('Height', _height, _heightFocus, !selected.native, false),
           ]),
-        ),
-      ),
-      const SizedBox(height: 16),
-      Text('Aspect ratio', style: theme.textTheme.titleMedium),
-      const SizedBox(height: 4),
-      RadioGroup<StreamRatio>(
-        groupValue: selected.ratio,
-        onChanged: (value) {
-          if (value != null) _select(choice.select(value));
-        },
-        child: Column(children: [
-          for (final ratio in StreamRatio.values) _RatioRow(ratio: ratio),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Native resolution'),
+            value: selected.native,
+            onChanged: (value) {
+              FocusScope.of(context).unfocus();
+              _select(choice.withNative(value));
+            },
+          ),
+          ResolutionPresetSlider(
+            ratio: selected.ratio,
+            resolution: effective ?? selected.manual,
+            enabled: !selected.native,
+            onSelected: (preset) {
+              if (choice.manual != preset) _select(choice.withManual(preset));
+            },
+          ),
+          if (settings.hasCameraCutout)
+            SwitchListTile(
+              key: const ValueKey('use-camera-cutout'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Use camera cutout'),
+              subtitle: const Text(
+                  'Extend fullscreen video into the camera cutout area.'),
+              value: settings.useCameraCutout,
+              onChanged: (value) =>
+                  _save(() => settings.setUseCameraCutout(value)),
+            ),
+          if (_decoderUnsupported)
+            const Text(
+                'The selected codec cannot use this native resolution. Choose another codec or turn off Native resolution.'),
+          if (_error != null)
+            Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_error!, style: TextStyle(color: colors.error))),
         ]),
       ),
-      const SizedBox(height: 12),
-      Row(children: [
-        _field('Width', _width, _widthFocus, !selected.native, true),
-        const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 8),
-            child: Text('×', semanticsLabel: 'by')),
-        _field('Height', _height, _heightFocus, !selected.native, false),
-      ]),
-      const SizedBox(height: 8),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Native resolution'),
-        value: selected.native,
-        onChanged: (value) {
-          FocusScope.of(context).unfocus();
-          _select(choice.withNative(value));
-        },
-      ),
-      ResolutionPresetSlider(
-        ratio: selected.ratio,
-        resolution: effective ?? selected.manual,
-        enabled: !selected.native,
-        onSelected: (preset) {
-          if (choice.manual != preset) _select(choice.withManual(preset));
-        },
-      ),
-      if (_decoderUnsupported)
-        const Text(
-            'The selected codec cannot use this native resolution. Choose another codec or turn off Native resolution.'),
-      if (_error != null)
-        Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(_error!, style: TextStyle(color: colors.error))),
-    ]);
+    );
   }
 }
 

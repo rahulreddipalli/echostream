@@ -148,10 +148,28 @@ public final class EchoLaunch {
         bars.hide(WindowInsetsCompat.Type.systemBars());
     }
 
+    public static boolean usesCameraCutout(Activity activity) {
+        return isManaged(activity) && activity.getIntent().getBooleanExtra(EchoDisplay.USE_CUTOUT, false);
+    }
+
+    public static void applyPlaybackCutout(Activity activity, boolean fullscreen) {
+        if (!isManaged(activity)) return;
+        EchoDisplay.apply(activity.getWindow(), fullscreen, usesCameraCutout(activity),
+            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT);
+        if (fullscreen && usesCameraCutout(activity))
+            WindowCompat.setDecorFitsSystemWindows(activity.getWindow(), false);
+    }
+
+    public static android.widget.FrameLayout virtualControlParent(Activity activity,
+            android.widget.FrameLayout root) {
+        return usesCameraCutout(activity) ? EchoDisplay.safeControls(root) : root;
+    }
+
     public static void inherit(Activity from, Intent to) {
         String id = from.getIntent().getStringExtra(EXTRA);
         if (id == null) return;
         to.putExtra(EXTRA, id);
+        to.putExtra(EchoDisplay.USE_CUTOUT, usesCameraCutout(from));
         to.putExtra(CINEMATIC, isCinematic(from.getIntent()));
         to.putExtra(ARTWORK, from.getIntent().getStringExtra(ARTWORK));
         to.putExtra(REDUCED_MOTION, from.getIntent().getBooleanExtra(REDUCED_MOTION, false));

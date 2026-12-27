@@ -24,6 +24,7 @@ void main() {
   const boldFile = String.fromEnvironment('ECHO_CAPTURE_BOLD');
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
   const settingsCleanupCapture = bool.fromEnvironment('ECHO_CAPTURE_SETTINGS_CLEANUP');
+  const cutoutCapture = bool.fromEnvironment('ECHO_CAPTURE_CUTOUT');
   const searchCapture = bool.fromEnvironment('ECHO_CAPTURE_SEARCH');
   const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
@@ -45,8 +46,27 @@ void main() {
           Uint8List.fromList(utf8.encode(jsonEncode(data))), DateTime.now());
     }
     const stream = MethodChannel('nightshift/stream');
+    var unfoldedDisplay = false;
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(stream, (call) async => null);
+    messenger.setMockMethodCallHandler(stream, (call) async {
+      if (cutoutCapture && call.method == 'resolutionDisplay') {
+        if (unfoldedDisplay) {
+          return {
+            'posture': 'unfolded', 'display': 'test-inner', 'rotation': 0,
+            'width': 2248, 'height': 2480,
+            'physicalWidth': 2248, 'physicalHeight': 2480,
+            'safeInsets': [0, 96, 0, 0], 'cutouts': [[2112, 0, 2248, 96]],
+          };
+        }
+        return {
+          'posture': 'folded', 'display': 'test-cover', 'rotation': 0,
+          'width': 1550, 'height': 2480,
+          'physicalWidth': 1550, 'physicalHeight': 2480,
+          'safeInsets': [0, 128, 0, 0], 'cutouts': [[700, 0, 850, 128]],
+        };
+      }
+      return null;
+    });
     addTearDown(() => messenger.setMockMethodCallHandler(stream, null));
     SharedPreferences.setMockInitialValues({
       if (materialCapture)
@@ -169,6 +189,60 @@ void main() {
       expect((tester.getRect(panel).center - anchor.center).distance, lessThan(2));
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
+    }
+
+    if (cutoutCapture) {
+      tester.view.physicalSize = const Size(412, 1280);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Video & display'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('16:10')));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('resolution-card'));
+      final toggle = find.byKey(const ValueKey('use-camera-cutout'));
+      final width = find.byKey(const ValueKey('stream-resolution-Width'));
+      String savedWidth() => tester.widget<TextField>(width).controller!.text;
+      for (final child in [width, toggle, find.text('Native resolution'),
+          find.byKey(const ValueKey('resolution-dot-6'))]) {
+        expect(find.descendant(of: card, matching: child), findsOneWidget);
+      }
+      expect(find.descendant(of: card, matching: find.text('Refresh rate')), findsNothing);
+      expect(savedWidth(), '2352');
+      await capture('resolution-cutout-off');
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(savedWidth(), '2480');
+      await capture('resolution-cutout-on');
+      await tester.tap(find.text('Native resolution'));
+      await tester.pumpAndSettle();
+      final manualWidth = savedWidth();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(savedWidth(), manualWidth);
+      await tester.tap(find.text('Configure foldable display resolutions'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      unfoldedDisplay = true;
+      tester.view.physicalSize = const Size(800, 1280);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('steam-1091500')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit game settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Video & display'));
+      await tester.pumpAndSettle();
+      expect(find.text('Folded'), findsOneWidget);
+      expect(find.text('Unfolded'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await capture('resolution-unfolded-per-game');
+      return;
     }
 
     if (settingsCleanupCapture) {

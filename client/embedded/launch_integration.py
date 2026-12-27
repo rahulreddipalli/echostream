@@ -9,6 +9,7 @@ DIR = Path(__file__).resolve().parent
 def patch_launch(artemis: Path) -> None:
     java = artemis / "app/src/main/java/com/limelight"
     shutil.copyfile(DIR / "EchoLaunch.java", java.parent / "nightshift/gaming/EchoLaunch.java")
+    shutil.copyfile(DIR / "EchoDisplay.java", java.parent / "nightshift/gaming/EchoDisplay.java")
     shutil.copyfile(DIR / "EchoGameplayPill.java", java.parent / "nightshift/gaming/EchoGameplayPill.java")
 
     server = java / "utils/ServerHelper.java"
@@ -155,6 +156,17 @@ def patch_launch(artemis: Path) -> None:
         """                && onExternelDisplay
                 && (!com.nightshift.gaming.EchoLaunch.isManaged(this) || prefConfig.enableFullExDisplay)
                 && prefConfig.renderMode == 0""")
+    source = once(source,
+        "        if (\n                prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH ||\n",
+        """        if (com.nightshift.gaming.EchoLaunch.isManaged(this)) {
+            com.nightshift.gaming.EchoLaunch.applyPlaybackCutout(this, prefConfig.fullScreen);
+        } else if (
+                prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH ||
+""")
+    source = once(source,
+        "        virtualController = new VirtualController(controllerHandler, (FrameLayout)rootView, this);",
+        """        virtualController = new VirtualController(controllerHandler,
+            com.nightshift.gaming.EchoLaunch.virtualControlParent(this, (FrameLayout)rootView), this);""")
     anchor = "        int gamepadMask = ControllerHandler.getAttachedControllerMask(this);"
     source = once(source, anchor, """        if (com.nightshift.gaming.EchoLaunch.isManaged(this))
             prefConfig.onscreenController = false;

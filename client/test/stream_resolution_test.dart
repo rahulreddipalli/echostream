@@ -65,6 +65,70 @@ void main() {
     reopened.dispose();
   });
 
+  test('cutout geometry survives restart and updates both measured profiles',
+      () async {
+    const folded = DisplayGeometry(
+      identity: 'cover',
+      rotation: 1,
+      physical: Size(1080, 2480),
+      full: Size(2480, 1080),
+      safeInsets: Rect.fromLTRB(96, 0, 0, 0),
+      cutouts: [Rect.fromLTWH(0, 470, 96, 140)],
+    );
+    const unfolded = DisplayGeometry(
+      identity: 'inner',
+      rotation: 3,
+      physical: Size(1550, 2480),
+      full: Size(2480, 1550),
+      safeInsets: Rect.fromLTRB(0, 0, 128, 0),
+      cutouts: [Rect.fromLTWH(2352, 1400, 128, 100)],
+    );
+    const manual = ResolutionChoice(
+        ratio: StreamRatio.extended, native: false, manual: (2016, 1260));
+    final initial = StreamResolutionSettings();
+    await initial.ready;
+    expect(initial.useCameraCutout, isFalse);
+    await initial.recordDisplay(folded.full, DisplayPosture.folded,
+        geometry: folded);
+    expect(initial.sizeFor(DisplayPosture.unfolded), isNull);
+    await initial.recordDisplay(unfolded.full, DisplayPosture.unfolded,
+        geometry: unfolded);
+    await initial.setChoice('game', DisplayPosture.unfolded, manual);
+    initial.dispose();
+
+    final settings = StreamResolutionSettings();
+    await settings.ready;
+    await settings.recordDisplay(folded.full, DisplayPosture.folded,
+        geometry: folded);
+    expect(settings.sizeFor(DisplayPosture.folded), const Size(2384, 1080));
+    expect(settings.sizeFor(DisplayPosture.unfolded), const Size(2352, 1550));
+    for (final ratio in StreamRatio.values) {
+      final choice = ResolutionChoice(ratio: ratio);
+      for (final posture in DisplayPosture.values) {
+        await settings.setUseCameraCutout(false);
+        final safe = choice.effective(settings.sizeFor(posture))!;
+        await settings.setUseCameraCutout(true);
+        final full = choice.effective(settings.sizeFor(posture))!;
+        expect(full.$1, greaterThanOrEqualTo(safe.$1));
+        expect(full.$2, greaterThanOrEqualTo(safe.$2));
+      }
+    }
+    expect(settings.sizeFor(DisplayPosture.folded), folded.full);
+    expect(settings.sizeFor(DisplayPosture.unfolded), unfolded.full);
+    expect(
+        settings
+            .choice('game', DisplayPosture.unfolded)
+            .effective(settings.sizeFor(DisplayPosture.unfolded)),
+        manual.manual);
+    settings.dispose();
+
+    final reopened = StreamResolutionSettings();
+    await reopened.ready;
+    expect(reopened.useCameraCutout, isTrue);
+    expect(reopened.sizeFor(DisplayPosture.unfolded), unfolded.full);
+    reopened.dispose();
+  });
+
   testWidgets('track, painted thumb, dots and labels share coordinates',
       (tester) async {
     final boundary = GlobalKey();

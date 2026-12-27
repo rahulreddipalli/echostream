@@ -20,6 +20,21 @@ public class EchoActivity extends FlutterFragmentActivity {
     private EchoHostBridge origins;
     private EventChannel.EventSink playbackEvents;
     private boolean playerFullscreen;
+    private boolean playerCutout;
+    private int navigationCutoutMode;
+    private final android.hardware.display.DisplayManager.DisplayListener displayListener =
+        new android.hardware.display.DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) { }
+            @Override public void onDisplayRemoved(int id) { }
+            @Override public void onDisplayChanged(int id) {
+                android.view.Display current = getWindow().getDecorView().getDisplay();
+                if (current != null && current.getDisplayId() == id) notifyDisplayGeometry();
+            }
+        };
+
+    private void notifyDisplayGeometry() {
+        if (resolutionEvents != null) resolutionEvents.success(null);
+    }
     private EchoSettingsBridge settingsModel;
     private androidx.window.java.layout.WindowInfoTrackerCallbackAdapter foldTracker;
     private androidx.core.util.Consumer<androidx.window.layout.WindowLayoutInfo> foldListener;
@@ -28,13 +43,7 @@ public class EchoActivity extends FlutterFragmentActivity {
     private boolean foldLayoutReady;
 
     private java.util.Map<String, Object> resolutionDisplay() {
-        android.view.Display display = getWindow().getDecorView().getDisplay();
-        java.util.Map<String, Object> info = new java.util.HashMap<>();
-        if (display != null) {
-            android.view.Display.Mode mode = display.getMode();
-            info.put("width", mode.getPhysicalWidth());
-            info.put("height", mode.getPhysicalHeight());
-        }
+        java.util.Map<String, Object> info = EchoDisplay.measure(this);
         boolean foldable = getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle")
             || getPreferences(0).getBoolean("echo_detected_fold", false);
         if (foldable && foldLayoutReady && unfolded != null)
@@ -47,6 +56,10 @@ public class EchoActivity extends FlutterFragmentActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (android.os.Build.VERSION.SDK_INT >= 28)
+            navigationCutoutMode = getWindow().getAttributes().layoutInDisplayCutoutMode;
+        getSystemService(android.hardware.display.DisplayManager.class)
+            .registerDisplayListener(displayListener, new android.os.Handler(getMainLooper()));
         getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
         getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -71,7 +84,7 @@ public class EchoActivity extends FlutterFragmentActivity {
                 getPreferences(0).edit().putBoolean("echo_detected_fold", true).apply();
             foldLayoutReady = true;
             unfolded = foldingFeature;
-            if (resolutionEvents != null) resolutionEvents.success(null);
+            notifyDisplayGeometry();
         };
         foldTracker.addWindowLayoutInfoListener(this,
             androidx.core.content.ContextCompat.getMainExecutor(this), foldListener);
@@ -80,9 +93,11 @@ public class EchoActivity extends FlutterFragmentActivity {
     @Override public void onConfigurationChanged(@NonNull android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         invalidateSettingsModel();
+        getWindow().getDecorView().post(this::notifyDisplayGeometry);
     }
 
     private void applyPlayerFullscreen() {
+        EchoDisplay.apply(getWindow(), playerFullscreen, playerCutout, navigationCutoutMode);
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (playerFullscreen) {
@@ -113,6 +128,8 @@ public class EchoActivity extends FlutterFragmentActivity {
         if (foldTracker != null && foldListener != null)
             foldTracker.removeWindowLayoutInfoListener(foldListener);
         resolutionEvents = null;
+        getSystemService(android.hardware.display.DisplayManager.class)
+            .unregisterDisplayListener(displayListener);
         EchoLaunch.dispose(this);
         if (origins != null) origins.close();
         super.onDestroy();
@@ -156,6 +173,7 @@ public class EchoActivity extends FlutterFragmentActivity {
                             return;
                         case "setPlayerFullscreen":
                             playerFullscreen = Boolean.TRUE.equals(call.argument("fullscreen"));
+                            playerCutout = Boolean.TRUE.equals(call.argument("useCameraCutout"));
                             applyPlayerFullscreen();
                             result.success(null);
                             return;
@@ -179,6 +197,8 @@ public class EchoActivity extends FlutterFragmentActivity {
                                 return;
                             }
                             Intent intent = new Intent(this, ShortcutTrampoline.class);
+                            intent.putExtra(EchoDisplay.USE_CUTOUT,
+                                Boolean.TRUE.equals(call.argument("useCameraCutout")));
                             intent.putExtra("Name", host);
                             intent.putExtra("AppName", game);
                             EchoLaunch.attachArtwork(this, intent, call.argument("artworkPath"),

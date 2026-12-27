@@ -176,10 +176,9 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ] else ...[
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
-                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Padding(padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Resolution', style: Theme.of(context).textTheme.titleMedium)),
-                  widget.resolutionPage!(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: widget.resolutionPage!(
                     switch (parseCustomResolution(_str(resolutionRow?['value']))) {
                       final dimensions? when resolutionRow?['overridden'] == true || resolutionRow?['configured'] == true =>
                         ResolutionChoice.legacy(dimensions),
@@ -187,8 +186,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                     },
                     resolutionRow?['overridden'] != true,
                   ),
-                  const SizedBox(height: 16),
-                ])
+                )
               else if (setting['key'] == 'list_fps')
                 card(RefreshRateControl(key: const ValueKey('list_fps'),
                   enabled: !saving && setting['enabled'] != false,

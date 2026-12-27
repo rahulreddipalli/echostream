@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -150,6 +149,119 @@ class ResolutionChoice {
 
 enum DisplayPosture { folded, unfolded }
 
+/// Native pixel measurements for one display configuration. Insets and cutout
+/// bounds are in the reported rotation, independently of visible system bars.
+class DisplayGeometry {
+  const DisplayGeometry({
+    required this.identity,
+    required this.rotation,
+    required this.physical,
+    required this.full,
+    required this.safeInsets,
+    this.cutouts = const [],
+    this.cutoutUnsupported = false,
+  });
+
+  final String identity;
+  final int rotation;
+  final Size physical, full;
+  // A Rect stores left, top, right and bottom distances from the display edges.
+  final Rect safeInsets;
+  final List<Rect> cutouts;
+  final bool cutoutUnsupported;
+
+  bool get hasCutout =>
+      !cutoutUnsupported &&
+      cutouts.isNotEmpty &&
+      (safeInsets.left + safeInsets.top + safeInsets.right + safeInsets.bottom >
+          0);
+
+  Size get safe => Size(full.width - safeInsets.left - safeInsets.right,
+      full.height - safeInsets.top - safeInsets.bottom);
+
+  Size effective(bool includeCutout) {
+    final size = includeCutout && hasCutout ? full : safe;
+    return Size(size.longestSide, size.shortestSide);
+  }
+
+  static List<double> _coords(Rect rect) =>
+      [rect.left, rect.top, rect.right, rect.bottom];
+
+  Map<String, Object> toJson() => {
+        'display': identity,
+        'rotation': rotation,
+        'physicalWidth': physical.width,
+        'physicalHeight': physical.height,
+        'width': full.width,
+        'height': full.height,
+        'safeInsets': _coords(safeInsets),
+        'cutouts': cutouts.map(_coords).toList(),
+        'cutoutUnsupported': cutoutUnsupported,
+      };
+
+  static DisplayGeometry? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final identity = raw['display'];
+    final rotation = raw['rotation'];
+    final width = raw['width'], height = raw['height'];
+    final physicalWidth = raw['physicalWidth'],
+        physicalHeight = raw['physicalHeight'];
+    Rect? rect(Object? value) {
+      if (value is! List ||
+          value.length != 4 ||
+          value.any((item) => item is! num || !item.isFinite || item < 0))
+        return null;
+      final v = value.cast<num>().map((number) => number.toDouble()).toList();
+      return Rect.fromLTRB(v[0], v[1], v[2], v[3]);
+    }
+
+    final insets = rect(raw['safeInsets']);
+    final cutouts = raw['cutouts'];
+    if (identity is! String ||
+        rotation is! int ||
+        width is! num ||
+        height is! num ||
+        physicalWidth is! num ||
+        physicalHeight is! num ||
+        !width.isFinite ||
+        !height.isFinite ||
+        !physicalWidth.isFinite ||
+        !physicalHeight.isFinite ||
+        physicalWidth <= 0 ||
+        physicalHeight <= 0 ||
+        insets == null ||
+        width <= insets.left + insets.right ||
+        height <= insets.top + insets.bottom ||
+        cutouts is! List) return null;
+    final bounds = cutouts.map(rect).toList();
+    if (bounds.any((value) => value == null || value.isEmpty)) return null;
+    return DisplayGeometry(
+      identity: identity,
+      rotation: rotation,
+      physical: Size(physicalWidth.toDouble(), physicalHeight.toDouble()),
+      full: Size(width.toDouble(), height.toDouble()),
+      safeInsets: insets,
+      cutouts: bounds.cast<Rect>(),
+      cutoutUnsupported: raw['cutoutUnsupported'] == true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DisplayGeometry &&
+      identity == other.identity &&
+      rotation == other.rotation &&
+      physical == other.physical &&
+      full == other.full &&
+      safeInsets == other.safeInsets &&
+      listEquals(cutouts, other.cutouts) &&
+      cutoutUnsupported == other.cutoutUnsupported;
+
+  @override
+  int get hashCode => Object.hash(identity, rotation, physical, full,
+      safeInsets, Object.hashAll(cutouts), cutoutUnsupported);
+}
+
 /// Stores Echo-only preferences alongside existing global and per-game settings.
 /// The native engine receives a resolved size for each new stream.
 class StreamResolutionSettings extends ChangeNotifier {
@@ -163,7 +275,17 @@ class StreamResolutionSettings extends ChangeNotifier {
   late SharedPreferences _prefs;
   final _choices = <String, ResolutionChoice>{};
   final _sizes = <DisplayPosture, Size>{};
-  Size? display;
+  final _geometries = <DisplayPosture?, Map<int, DisplayGeometry>>{};
+  Size? _display;
+  DisplayGeometry? activeGeometry;
+  bool useCameraCutout = false;
+  Size? get display => activeGeometry?.effective(useCameraCutout) ?? _display;
+  bool get hasCameraCutout =>
+      activeGeometry?.hasCutout == true ||
+      (activePosture != null &&
+          _geometries.entries.any((profile) =>
+              profile.key != null &&
+              profile.value.values.any((geometry) => geometry.hasCutout)));
   DisplayPosture? activePosture;
   bool separate = false;
   int _measurement = 0;
@@ -179,15 +301,29 @@ class StreamResolutionSettings extends ChangeNotifier {
     try {
       final saved = jsonDecode(_prefs.getString(_key) ?? '{}') as Map;
       separate = saved['separate'] == true;
+      useCameraCutout = saved['useCameraCutout'] == true;
       for (final entry in (saved['choices'] as Map? ?? {}).entries) {
         _choices[entry.key as String] = ResolutionChoice.fromJson(
             Map<String, dynamic>.from(entry.value as Map));
       }
       for (final posture in DisplayPosture.values) {
         final size = (saved['sizes'] as Map?)?[posture.name] as List?;
-        if (size != null) {
+        if (size != null && size.length == 2) {
           _sizes[posture] =
               Size((size[0] as num).toDouble(), (size[1] as num).toDouble());
+        }
+      }
+      final geometries = saved['geometry'];
+      if (geometries is Map) {
+        for (final posture in [null, ...DisplayPosture.values]) {
+          final reports = geometries[posture?.name ?? 'default'];
+          if (reports is! List) continue;
+          for (final report in reports) {
+            final geometry = DisplayGeometry.fromJson(report);
+            if (geometry != null) {
+              (_geometries[posture] ??= {})[geometry.rotation] = geometry;
+            }
+          }
         }
       }
     } on FormatException {
@@ -224,7 +360,8 @@ class StreamResolutionSettings extends ChangeNotifier {
       'unfolded' => DisplayPosture.unfolded,
       _ => null,
     };
-    await recordDisplay(reported, posture);
+    await recordDisplay(reported, posture,
+        geometry: DisplayGeometry.fromJson(info));
   }
 
   Future<Dimensions> fitDecoder(
@@ -240,20 +377,59 @@ class StreamResolutionSettings extends ChangeNotifier {
     return result == null || result.length != 2 ? size : (result[0], result[1]);
   }
 
-  Future<void> recordDisplay(Size physical, DisplayPosture? posture) async {
+  Future<void> recordDisplay(Size physical, DisplayPosture? posture,
+      {DisplayGeometry? geometry}) async {
     if (physical.isEmpty) return;
     final size = Size(physical.longestSide, physical.shortestSide);
-    final changed = display != size || activePosture != posture;
-    display = size;
+    final before = (display, activePosture, activeGeometry);
+    _display = size;
     activePosture = posture;
+
+    final configurations = _geometries[posture] ??= {};
+    var geometryChanged = false;
+    if (geometry != null) {
+      final previous = configurations[geometry.rotation];
+      final changedDisplay = configurations.values.any((cached) =>
+          cached.identity != geometry.identity ||
+          cached.physical != geometry.physical ||
+          cached.full.longestSide != geometry.full.longestSide ||
+          cached.full.shortestSide != geometry.full.shortestSide);
+      if (changedDisplay) configurations.clear();
+      geometryChanged = changedDisplay || previous != geometry;
+      if (geometryChanged) configurations[geometry.rotation] = geometry;
+    }
+    // A partial report can arrive before Android has delivered fullscreen
+    // insets. Keep a matching measurement without stamping in temporary insets.
+    final available = configurations.values.where((cached) =>
+        cached.full.longestSide == size.width &&
+        cached.full.shortestSide == size.height);
+    activeGeometry = geometry ?? (available.isEmpty ? null : available.last);
     final newSize = posture != null && _sizes[posture] != size;
     if (newSize) _sizes[posture] = size;
-    if (changed) notifyListeners();
-    if (newSize) await _save();
+    if (before != (display, activePosture, activeGeometry) || geometryChanged)
+      notifyListeners();
+    if (newSize || geometryChanged) await _save();
   }
 
-  Size? sizeFor(DisplayPosture? posture) =>
-      posture == null ? display : _sizes[posture];
+  Size? sizeFor(DisplayPosture? posture) {
+    if (posture == null || posture == activePosture) return display;
+    final configurations = _geometries[posture];
+    if (configurations != null && configurations.isNotEmpty) {
+      final geometry = configurations[activeGeometry?.rotation] ??
+          configurations.values.last;
+      return geometry.effective(useCameraCutout);
+    }
+    // Old caches recorded dimensions only. Do not claim they describe the
+    // cutout-safe area of a different foldable screen.
+    return hasCameraCutout ? null : _sizes[posture];
+  }
+
+  Future<void> setUseCameraCutout(bool value) async {
+    if (useCameraCutout == value) return;
+    useCameraCutout = value;
+    notifyListeners();
+    await _save();
+  }
 
   String _scope(String? game, DisplayPosture? posture) =>
       '${game ?? 'global'}:${posture?.name ?? 'all'}';
@@ -292,6 +468,13 @@ class StreamResolutionSettings extends ChangeNotifier {
         _key,
         jsonEncode({
           'separate': separate,
+          'useCameraCutout': useCameraCutout,
+          'geometry': _geometries.map((posture, configurations) => MapEntry(
+                posture?.name ?? 'default',
+                configurations.values
+                    .map((geometry) => geometry.toJson())
+                    .toList(),
+              )),
           'choices':
               _choices.map((key, value) => MapEntry(key, value.toJson())),
           'sizes': _sizes.map(

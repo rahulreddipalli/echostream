@@ -156,7 +156,8 @@ class _EchoScreenState extends State<EchoScreen>
   final demoSettings = DemoSettings();
   final resolutionSettings = StreamResolutionSettings();
   StreamSubscription<Object?>? resolutionDisplaySubscription;
-  bool measuredResolutionDisplay = false;
+  (int, Size, Size)? measuredResolutionDisplay;
+  Timer? resolutionDisplayDebounce;
   bool _explicitDemoResolution = false;
   final demoDefaults = {for (final setting in DemoSetting.values) setting: setting.defaultValue};
   final demoProfiles = <String, Map<DemoSetting, String>>{};
@@ -211,10 +212,7 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!measuredResolutionDisplay) {
-      measuredResolutionDisplay = true;
-      _measureResolutionDisplay();
-    }
+    _measureResolutionDisplay(onlyIfChanged: true);
     final locale = View.of(context).platformDispatcher.locale.languageCode;
     catalog.language = switch (locale) {
       'de' => 'german', 'fr' => 'french', 'es' => 'spanish', 'it' => 'italian',
@@ -231,14 +229,26 @@ class _EchoScreenState extends State<EchoScreen>
   void didChangeMetrics() {
     if (!androidLayout) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _measureResolutionDisplay();
+      if (mounted) _measureResolutionDisplay(onlyIfChanged: true);
     });
   }
 
-  void _measureResolutionDisplay() {
+  void _measureResolutionDisplay({bool onlyIfChanged = false}) {
     if (!mounted || !androidLayout) return;
-    unawaited(resolutionSettings.measure(View.of(context).display.size)
-      .catchError((Object _) {}));
+    final view = View.of(context);
+    final configuration = (view.display.id, view.display.size, view.physicalSize);
+    if (onlyIfChanged && measuredResolutionDisplay == configuration) return;
+    measuredResolutionDisplay = configuration;
+    void measure() {
+      unawaited(resolutionSettings.measure(view.display.size).catchError((Object _) {}));
+    }
+    if (embeddedStreaming) {
+      // A fold can change both the screen and the posture callback.
+      resolutionDisplayDebounce?.cancel();
+      resolutionDisplayDebounce = Timer(const Duration(milliseconds: 120), measure);
+    } else {
+      measure();
+    }
   }
 
   void _resolutionChanged() {
@@ -254,6 +264,7 @@ class _EchoScreenState extends State<EchoScreen>
     WidgetsBinding.instance.removeObserver(this);
     catalog.removeListener(_catalogChanged);
     unawaited(resolutionDisplaySubscription?.cancel());
+    resolutionDisplayDebounce?.cancel();
     resolutionSettings.removeListener(_resolutionChanged);
     resolutionSettings.dispose();
     if (widget.catalog == null) catalog.dispose();
@@ -777,6 +788,7 @@ class _EchoScreenState extends State<EchoScreen>
         if (!mounted || cancelled) return;
         final connected = await launchStream(s, original, game,
           resolution: (quality.width, quality.height),
+          useCameraCutout: resolutionSettings.useCameraCutout,
           artworkPath: artwork, reduceMotion: reduceMotion,
           cinematicLaunch: handedOffUnderCover);
         if (mounted) setState(() {
@@ -1248,9 +1260,13 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget buildAndroid(BuildContext context) {
     final media = MediaQuery.of(context);
+    final extendDemo = demoFullscreen && resolutionSettings.useCameraCutout &&
+        resolutionSettings.activeGeometry?.hasCutout == true;
     return Scaffold(body: Stack(key: launchViewportKey, fit: StackFit.expand, children: [
       ExcludeFocus(excluding: initialLaunchPhase != null,
-        child: SafeArea(child: LayoutBuilder(builder: (context, limits) {
+        child: SafeArea(
+          left: !extendDemo, top: !extendDemo, right: !extendDemo, bottom: !extendDemo,
+          child: LayoutBuilder(builder: (context, limits) {
       final window = AndroidWindow(limits.biggest, media);
       final originExpanded = page == EchoPage.origin;
       final selected = games.where((game) => game.id == detailGameId).firstOrNull;
@@ -2051,6 +2067,9 @@ class _EchoScreenState extends State<EchoScreen>
               controls: live && !demoDisconnected ? PreviewControls(
                 aspectRatio: format?.aspectRatio ?? 16 / 9,
                 fullscreen: fullscreen,
+                safeInsets: fullscreen && resolutionSettings.useCameraCutout &&
+                        resolutionSettings.activeGeometry?.hasCutout == true
+                    ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
                 onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
               ) : null,
               detailLayout: geometry,
@@ -2501,7 +2520,10 @@ class _EchoScreenState extends State<EchoScreen>
     if (!androidLayout) return;
     try {
       await const MethodChannel('nightshift/stream').invokeMethod<void>(
-        'setPlayerFullscreen', {'fullscreen': fullscreen},
+        'setPlayerFullscreen', {
+          'fullscreen': fullscreen,
+          if (fullscreen && resolutionSettings.useCameraCutout) 'useCameraCutout': true,
+        },
       );
     } on MissingPluginException {
       // The offline widget tests and development launcher have no native window.

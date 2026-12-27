@@ -172,7 +172,7 @@ class HostApi {
   }
 }
 
-Future<bool> launchStream(HostSettings s, Library lib, Game game, {String? artworkPath, bool reduceMotion = false, bool cinematicLaunch = false, (int, int)? resolution}) async {
+Future<bool> launchStream(HostSettings s, Library lib, Game game, {String? artworkPath, bool reduceMotion = false, bool cinematicLaunch = false, (int, int)? resolution, bool useCameraCutout = false}) async {
   if (Platform.isAndroid) {
     final outcome = await const MethodChannel('nightshift/stream').invokeMethod<String>('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
@@ -181,6 +181,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {String? artwo
       if (artworkPath != null) 'artworkPath': artworkPath,
       'reduceMotion': reduceMotion,
       'cinematicLaunch': cinematicLaunch,
+      if (useCameraCutout) 'useCameraCutout': true,
       if (resolution != null) 'streamWidth': resolution.$1,
       if (resolution != null) 'streamHeight': resolution.$2,
     });
