@@ -36,6 +36,17 @@ public class EchoActivity extends FlutterFragmentActivity {
     private void notifyDisplayGeometry() {
         if (resolutionEvents != null) resolutionEvents.success(null);
     }
+    private EchoControllerNavigation controllerNavigation;
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return (controllerNavigation != null && controllerNavigation.key(event)) || super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        return (controllerNavigation != null && controllerNavigation.motion(event)) ||
+            super.dispatchGenericMotionEvent(event);
+    }
+
     private EchoSettingsBridge settingsModel;
     private androidx.window.java.layout.WindowInfoTrackerCallbackAdapter foldTracker;
     private androidx.core.util.Consumer<androidx.window.layout.WindowLayoutInfo> foldListener;
@@ -121,10 +132,12 @@ public class EchoActivity extends FlutterFragmentActivity {
         if (origins != null) origins.resume();
     }
     @Override protected void onPause() {
+        if (controllerNavigation != null) controllerNavigation.reset();
         if (origins != null) origins.pause();
         super.onPause();
     }
     @Override protected void onDestroy() {
+        if (controllerNavigation != null) controllerNavigation.close();
         EchoLaunch.removePlaybackListener(playbackEvents);
         if (foldTracker != null && foldListener != null)
             foldTracker.removeWindowLayoutInfoListener(foldListener);
@@ -139,6 +152,7 @@ public class EchoActivity extends FlutterFragmentActivity {
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        controllerNavigation = new EchoControllerNavigation(this, engine.getDartExecutor().getBinaryMessenger());
         origins = new EchoHostBridge(this);
         settingsModel = new EchoSettingsBridge(this);
         new EventChannel(engine.getDartExecutor().getBinaryMessenger(), "nightshift/playback")

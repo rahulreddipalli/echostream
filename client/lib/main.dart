@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
+import 'controller_navigation.dart';
 import 'ambient_spill.dart';
 import 'echo_material.dart';
 import 'library_refresh.dart';
@@ -101,6 +102,7 @@ class EchoApp extends StatefulWidget {
 
 class _EchoAppState extends State<EchoApp> {
   static const _themeKey = 'echo.lightMode';
+  final _navigator = GlobalKey<NavigatorState>();
   bool light = false;
   bool _edited = false;
 
@@ -126,7 +128,8 @@ class _EchoAppState extends State<EchoApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Nightshift Echo',
+    title: 'Echostream',
+    navigatorKey: _navigator,
     locale: const Locale('en'),
     debugShowCheckedModeBanner: false,
     theme: echoTheme(light: light),
@@ -135,13 +138,7 @@ class _EchoAppState extends State<EchoApp> {
       value: echoSystemBars(light),
       child: EchoThemePreference(
         light: light, onChanged: _setLight,
-        child: Shortcuts(
-          shortcuts: const <ShortcutActivator, Intent>{
-            SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
-            SingleActivator(LogicalKeyboardKey.gameButtonB): DismissIntent(),
-          },
-          child: child!,
-        ),
+        child: ControllerNavigation(navigator: _navigator, child: child!),
       ),
     ),
     home: EchoScreen(catalog: widget.catalog),
@@ -199,6 +196,9 @@ class _EchoScreenState extends State<EchoScreen>
   Rect? gamePageDestination;
   bool settingsOpen = false;
   FocusNode? returnFocus;
+  final _hostCardFocus = FocusNode(debugLabel: 'Floating host');
+  final _portraitFocus = FocusNode(debugLabel: 'Game portrait');
+  bool _restoreHostCardFocus = false;
   Future<StreamFormat>? detailQuality;
   String? qualityGameId;
   final libraryScroll = ScrollController();
@@ -351,6 +351,8 @@ class _EchoScreenState extends State<EchoScreen>
     if (widget.catalog == null) catalog.dispose();
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     searchFocus.dispose();
+    _hostCardFocus.dispose();
+    _portraitFocus.dispose();
     search.dispose();
     final readiness = fullscreenVideoPaint;
     if (readiness != null && !readiness.isCompleted) readiness.complete();
@@ -512,7 +514,10 @@ class _EchoScreenState extends State<EchoScreen>
   }
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
-    if (androidLayout && next == EchoPage.origin) FocusManager.instance.primaryFocus?.unfocus();
+    if (androidLayout && next == EchoPage.origin) {
+      _restoreHostCardFocus = _hostCardFocus.hasFocus;
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     setState(() {
       if (androidLayout && next == EchoPage.library && page != EchoPage.library) {
         libraryRecent = List.of(recent);
@@ -563,7 +568,7 @@ class _EchoScreenState extends State<EchoScreen>
     } catch (_) {
       if (mounted && op == generation) setState(() {
         status = 'Offline or sleeping';
-        if (showError || library == null) error = embeddedStreaming ? 'Origin unavailable. Check pairing and networking.' : 'Origin unavailable. Check networking and credentials.';
+        if (showError || library == null) error = embeddedStreaming ? 'Host unavailable. Check pairing and networking.' : 'Host unavailable. Check networking and credentials.';
       });
     } finally {
       if (mounted && op == generation) {
@@ -605,7 +610,7 @@ class _EchoScreenState extends State<EchoScreen>
           return;
         } catch (_) { await Future<void>.delayed(const Duration(seconds: 2)); }
       }
-      if (mounted) setState(() { status = 'Offline or sleeping'; error = 'Origin did not respond to Wake-on-LAN.'; });
+      if (mounted) setState(() { status = 'Offline or sleeping'; error = 'Host did not respond to Wake-on-LAN.'; });
     } catch (_) {
       if (mounted) setState(() => error = 'Wake-on-LAN failed.');
     } finally {
@@ -663,7 +668,7 @@ class _EchoScreenState extends State<EchoScreen>
       });
       await sync();
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not select this Origin.');
+      if (mounted) setState(() => originError = 'Could not select this Host.');
     } finally {
       if (mounted) {
         setState(() => originAction = false);
@@ -804,9 +809,10 @@ class _EchoScreenState extends State<EchoScreen>
     final timeout = mode && demoWakeTimeout && status != 'Online';
     final s = settings;
     final original = library;
+    var nativeLaunchCovered = false;
     setState(() {
       busy = true; launching = game; launchStep = 0;
-      status = embeddedStreaming && !mode ? 'Connecting stream' : 'Waking Origin';
+      status = embeddedStreaming && !mode ? 'Connecting stream' : 'Waking Host';
       error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
       cancelled = false;
     });
@@ -820,7 +826,7 @@ class _EchoScreenState extends State<EchoScreen>
             setState(() {
               demoWakeTimeout = false;
               status = 'Sleeping';
-              showLaunchError(game, 'Demo Origin did not wake.');
+              showLaunchError(game, 'Demo Host did not wake.');
             });
             return;
           }
@@ -854,19 +860,25 @@ class _EchoScreenState extends State<EchoScreen>
         return;
       }
       // The embedded native launcher resolves the paired PC and wakes it if needed.
-      // No second Origin API, token or certificate is required on Android.
+      // No second Host API, token or certificate is required on Android.
       if (embeddedStreaming) {
         if (original == null || original.hostUuid != selectedOrigin) {
-          throw StateError('Select a saved Origin first.');
+          throw StateError('Select a saved Host first.');
         }
         setState(() => launchStep = 2);
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final artwork = await catalog.cachedLandscapePath(game);
         if (!mounted || cancelled) return;
-        final handedOffUnderCover = await coverInitialLaunch(game);
-        if (!mounted || cancelled) return;
+        // Resolve the host and decoder parameters before covering the library.
         final quality = await effectiveStreamFormat(game);
         if (!mounted || cancelled) return;
+        final handedOffUnderCover = await coverInitialLaunch(game, coverWithoutMotion: true);
+        if (!mounted || cancelled) return;
+        if (handedOffUnderCover) {
+          nativeLaunchCovered = true;
+          await setPlayerFullscreen(true);
+          if (!mounted || cancelled) return;
+        }
         final connected = await launchStream(s, original, game,
           resolution: (quality.width, quality.height),
           useCameraCutout: resolutionSettings.useCameraCutout,
@@ -892,12 +904,12 @@ class _EchoScreenState extends State<EchoScreen>
         catch (_) { await Future<void>.delayed(const Duration(seconds: 2)); }
       }
       if (!mounted || cancelled) return;
-      if (!ready) throw StateError('Origin did not wake. Check Wake-on-LAN.');
+      if (!ready) throw StateError('Host did not wake. Check Wake-on-LAN.');
       setState(() => launchStep = 1);
       final raw = await api.get('/v1/library');
       final fresh = Library.fromJson(raw);
       final matches = fresh.games.where((g) => g.id == game.id).toList();
-      if (matches.isEmpty) throw StateError('This game is no longer available on this Origin.');
+      if (matches.isEmpty) throw StateError('This game is no longer available on this Host.');
       if (fresh.hostName != original!.hostName ||
           (original.hostUuid.isNotEmpty && fresh.hostUuid != original.hostUuid)) {
         throw StateError('Host identity changed. Refresh and retry.');
@@ -917,6 +929,7 @@ class _EchoScreenState extends State<EchoScreen>
         status = 'Launch failed';
       });
     } finally {
+      if (nativeLaunchCovered) await setPlayerFullscreen(false);
       if (mounted) {
         if (initialLaunchPhase != null && demoFullscreen && (cancelled || launchError != null)) {
           demoMotion.stop();
@@ -1248,7 +1261,7 @@ class _EchoScreenState extends State<EchoScreen>
                   child: Column(children: [
                   gameTitleRow(game, metrics),
                   SizedBox(height: metrics.gap),
-                  originDetailStatus(metrics, 'Origin · $status'),
+                  originDetailStatus(metrics, 'Host · $status'),
                   SizedBox(width: double.infinity, child: launch),
                   SizedBox(height: metrics.gap / 2),
                   if (demo || embeddedStreaming)
@@ -1267,11 +1280,49 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
+  void _controllerCommand(ControllerCommand command) {
+    if (!loaded || settingsOpen || launching != null || demoFullscreen) return;
+    final inLibrary = detailGameId == null &&
+        (page == EchoPage.library || page == EchoPage.favorites);
+    switch (command) {
+      case ControllerCommand.search:
+        if (inLibrary) searchFocus.requestFocus();
+      case ControllerCommand.settings:
+        if (androidLayout && page != EchoPage.origin) {
+          final game = games.where((item) => item.id == detailGameId).firstOrNull;
+          unawaited(openAndroidSettings(game: game));
+        } else if (!androidLayout) {
+          navigate(EchoPage.settings);
+        }
+      case ControllerCommand.previousSection:
+      case ControllerCommand.nextSection:
+        if (!inLibrary) return;
+        final saved = command == ControllerCommand.nextSection;
+        if (androidLayout) {
+          setState(() => favouritesOnly = saved);
+        } else {
+          navigate(saved ? EchoPage.favorites : EchoPage.library);
+        }
+      case ControllerCommand.favourite:
+        break;
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => CatalogScope(
-    notifier: catalog,
-    child: androidLayout ? buildAndroid(context) : buildDesktop(context),
-  );
+  Widget build(BuildContext context) {
+    ControllerNavigation.suspend(context, demoFullscreen);
+    return Actions(
+      actions: {
+        ControllerCommandIntent: CallbackAction<ControllerCommandIntent>(
+          onInvoke: (intent) { _controllerCommand(intent.command); return null; },
+        ),
+      },
+      child: CatalogScope(
+        notifier: catalog,
+        child: androidLayout ? buildAndroid(context) : buildDesktop(context),
+      ),
+    );
+  }
 
   Widget buildDesktop(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
@@ -1322,7 +1373,7 @@ class _EchoScreenState extends State<EchoScreen>
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
             NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'Favourites'),
-            NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns_rounded), label: 'Origin'),
+            NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns_rounded), label: 'Host'),
             NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
           ],
         ),
@@ -1408,12 +1459,14 @@ class _EchoScreenState extends State<EchoScreen>
               excluding: covered,
               child: loaded
                   ? Stack(fit: StackFit.expand, children: [
-                    Offstage(offstage: compactSearch, child: LibraryRefresh(
+                    Offstage(offstage: compactSearch, child: ExcludeFocus(
+                      excluding: compactSearch,
+                      child: LibraryRefresh(
                       onRefresh: canRefreshLibrary && !covered && !compactSearch ? refreshLibrary : null,
                       child: libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
                         results: searchResults,
                         floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0),
-                    )),
+                    ))),
                     if (searchResults != null) compactLibrarySearch(searchResults),
                   ])
                   : const Center(child: CircularProgressIndicator()),
@@ -1526,10 +1579,9 @@ class _EchoScreenState extends State<EchoScreen>
   Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
-      if (!desktop) const EchoBrand() else Text(switch (page) {
-        EchoPage.library => 'Library', EchoPage.favorites => 'Favourites',
-        EchoPage.origin => 'Origin', EchoPage.settings => 'Settings',
-      }, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
+      if (page == EchoPage.origin || page == EchoPage.settings)
+        Text(page == EchoPage.origin ? 'Hosts' : 'Settings',
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
       const Spacer(),
       if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
       const SizedBox(width: 9),
@@ -1617,6 +1669,12 @@ class _EchoScreenState extends State<EchoScreen>
       tween: Tween(end: expanded ? 1 : 0),
       duration: androidExpandDuration(context),
       curve: androidExpandCurve,
+      onEnd: () {
+        if (!expanded && _restoreHostCardFocus && _hostCardFocus.context != null) {
+          _restoreHostCardFocus = false;
+          _hostCardFocus.requestFocus();
+        }
+      },
       builder: (context, progress, _) {
         final target = androidBubbleBounds(pane);
         final bounds = Rect.lerp(collapsed, target, progress)!;
@@ -1659,7 +1717,7 @@ class _EchoScreenState extends State<EchoScreen>
                         backgroundColor: Colors.transparent,
                         surfaceTintColor: Colors.transparent,
                         scrolledUnderElevation: 0,
-                        title: const Text('Origins'),
+                        title: const Text('Hosts'),
                         leading: IconButton(
                           tooltip: 'Back to library',
                           icon: const BackButtonIcon(),
@@ -1688,14 +1746,15 @@ class _EchoScreenState extends State<EchoScreen>
     final hasOrigin = demo || selectedOrigin != null || settings.configured;
     final connected = active != null && !demo || (hasOrigin && status == 'Online');
     final name = demo
-        ? 'Demo Origin'
-        : library?.hostName ?? hostName ?? (hasOrigin ? 'Origin' : 'No Origin selected');
+        ? 'Demo Host'
+        : library?.hostName ?? hostName ?? (hasOrigin ? 'Host' : 'No Host selected');
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius));
-    return Material(
+    return ControllerFocusTarget(radius: androidBubbleRadius, child: Material(
       type: MaterialType.transparency,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: ListTile(
+        focusNode: _hostCardFocus,
         shape: shape,
         splashColor: Colors.white12,
         minTileHeight: active == null ? null : originCardHeight,
@@ -1756,7 +1815,7 @@ class _EchoScreenState extends State<EchoScreen>
         ),
         onTap: () => navigate(EchoPage.origin),
       ),
-    );
+    ));
   }
 
   void backFromSearch(bool keyboardOpen) {
@@ -1780,13 +1839,32 @@ class _EchoScreenState extends State<EchoScreen>
     focusNode: searchFocus,
     decoration: InputDecoration(
       prefixIcon: compact ? null : const Icon(Icons.search, size: 20),
-      hintText: 'Search games',
+      hint: LayoutBuilder(builder: (context, bounds) {
+        final label = TextPainter(
+          text: TextSpan(text: 'Search games', style: DefaultTextStyle.of(context).style),
+          textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final fits = label.width + 22 <= bounds.maxWidth;
+        label.dispose();
+        if (!fits) return const Text('Search games', maxLines: 1, overflow: TextOverflow.ellipsis);
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Search games'), const SizedBox(width: 5),
+          ExcludeSemantics(child: AnimatedOpacity(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 120),
+            opacity: ControllerNavigation.activeOf(context) ? 1 : 0,
+            child: const ControllerHint('Y'),
+          )),
+        ]);
+      }),
       isDense: true,
-      suffixIcon: search.text.isEmpty ? null : ExcludeFocus(child: IconButton(
+      suffixIcon: search.text.isEmpty ? null : IconButton(
         tooltip: 'Clear search query',
-        onPressed: search.clear,
+        onPressed: () {
+          search.clear();
+          searchFocus.requestFocus();
+        },
         icon: const Icon(Icons.close, size: 20),
-      )),
+      ),
     ),
     textInputAction: TextInputAction.search,
     onSubmitted: (_) => searchFocus.unfocus(),
@@ -1824,7 +1902,7 @@ class _EchoScreenState extends State<EchoScreen>
                 itemBuilder: (context, index) {
                   final game = results[index];
                   final developers = catalog.metadataFor(game)?.developers.join(' · ') ?? '';
-                  return Material(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(8), child: InkWell(
+                  return ControllerFocusTarget(inset: 4, child: Material(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(8), child: InkWell(
                     key: ValueKey('compact-result-${game.id}'),
                     borderRadius: BorderRadius.circular(8),
                     onTap: () => detail(game, fromCompactSearch: true),
@@ -1842,13 +1920,46 @@ class _EchoScreenState extends State<EchoScreen>
                       const SizedBox(width: 4),
                       const Icon(Icons.chevron_right, size: 20),
                     ])),
-                  ));
+                  )));
                 },
               );
             }),
         ),
       ]),
     );
+  }
+
+  Widget libraryHostMetadata(int count) {
+    final selected = origins.hosts.where((host) => host.uuid == selectedOrigin).firstOrNull;
+    String nonempty(Iterable<String?> options) =>
+        options.whereType<String>().firstWhere((name) => name.trim().isNotEmpty,
+          orElse: () => 'No host selected');
+    final name = demo ? 'Demo Host' : nonempty([
+      selected?.name, library?.hostName, selected?.address, library?.hostAddress,
+      if (settings.configured) Uri.tryParse(settings.url)?.host,
+    ]);
+    final pending = switch (status) {
+      'Waking Host' || 'Sending wake request' || 'Connecting stream' || 'Checking connection' =>
+        demo || selectedOrigin != null || settings.configured,
+      _ => false,
+    };
+    final online = demo ? status == 'Online' : selected?.online ?? (status == 'Online');
+    final palette = EchoColors.of(context);
+    final style = TextStyle(color: palette.secondaryText, fontSize: 12);
+    final dot = pending ? (Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xffffc16a) : const Color(0xffa96004)) :
+      online ? palette.green : palette.secondaryText;
+    return LayoutBuilder(builder: (context, limits) => Row(children: [
+      SizedBox.square(dimension: 6, child: Semantics(
+        label: pending ? 'Connecting' : online ? 'Online' : 'Offline',
+        child: _HostStatusDot(color: dot, pulsing: pending && detailGameId == null && !settingsOpen),
+      )),
+      const SizedBox(width: 6),
+      Flexible(child: Text(name, style: style, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ConstrainedBox(constraints: BoxConstraints(maxWidth: limits.maxWidth * .75),
+        child: Text(' · $count ${count == 1 ? 'game' : 'games'}', style: style,
+          maxLines: 1, overflow: TextOverflow.ellipsis)),
+    ]));
   }
 
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0,
@@ -1862,12 +1973,6 @@ class _EchoScreenState extends State<EchoScreen>
       key: androidLayout ? const PageStorageKey('android-library') : null,
       slivers: [
       if (androidLayout) ...[
-        SliverToBoxAdapter(child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 1),
-          child: SizedBox(height: 48, child: FittedBox(
-            fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: const EchoBrand(),
-          )),
-        )),
         SliverPersistentHeader(
           pinned: true,
           delegate: _LibrarySearchHeader(
@@ -1894,7 +1999,7 @@ class _EchoScreenState extends State<EchoScreen>
       if (!androidLayout && demoSession != null && (!demoFullscreen || cinematicFromPreview))
         SliverToBoxAdapter(child: demoPreview(height: 146)),
       if (androidLayout) SliverToBoxAdapter(child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
         child: Wrap(
           spacing: 10,
           runSpacing: 4,
@@ -1909,14 +2014,8 @@ class _EchoScreenState extends State<EchoScreen>
       )),
       SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
         child: Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(androidLayout && searchActive ? 'Search results'
-                : showingFavourites ? (androidLayout ? 'Saved games' : 'Favourites') : 'All games',
-                style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
-            const SizedBox(height: 3),
-            Text('${filtered.length} ${filtered.length == 1 ? 'game' : 'games'}${!demo && status != 'Online' && library != null ? ' · Saved offline' : ''}',
-                style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 13)),
-          ])),
+          Expanded(child: libraryHostMetadata(filtered.length)),
+          const SizedBox(width: 8),
           PopupMenuButton<SortMode>(
             tooltip: 'Sort games', initialValue: sort,
             onSelected: (v) => setState(() {
@@ -1927,8 +2026,11 @@ class _EchoScreenState extends State<EchoScreen>
               PopupMenuItem(value: SortMode.recent, child: Text('Recently played')),
               PopupMenuItem(value: SortMode.alphabetical, child: Text('A–Z')),
             ],
-            child: Row(children: [Text(sort == SortMode.recent ? 'Recent' : 'A–Z', style: TextStyle(color: EchoColors.of(context).secondaryText)),
-                const SizedBox(width: 6), const Icon(Icons.sort_rounded, size: 20)]),
+            child: SizedBox(height: 36, child: Row(children: [
+              Text(sort == SortMode.recent ? 'Recent' : 'A–Z',
+                style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12)),
+              const SizedBox(width: 6), const Icon(Icons.sort_rounded, size: 18),
+            ])),
           ),
         ]))),
       if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
@@ -1938,7 +2040,7 @@ class _EchoScreenState extends State<EchoScreen>
           const SizedBox(height: 14),
           Text(showingFavourites && (!androidLayout || search.text.isEmpty) ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
-          if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Origin'))
+          if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Host'))
           else if (showingFavourites && (!androidLayout || search.text.isEmpty)) TextButton(
             onPressed: androidLayout ? () => setState(() => favouritesOnly = false) : () => navigate(EchoPage.library),
             child: const Text('Browse library'),
@@ -1960,8 +2062,9 @@ class _EchoScreenState extends State<EchoScreen>
               final game = filtered[i];
               return GameCard(
                 key: ValueKey(game.id), game: game,
-                coverKey: androidLayout ? libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new) : null,
-                focusNode: androidLayout ? gameCardFocus(game.id) : null,
+                coverKey: libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new),
+                focusNode: gameCardFocus(game.id),
+                onFavourite: () => toggleFavorite(game),
                 onDetails: () => detail(game),
               );
             }, childCount: filtered.length, findChildIndexCallback: (key) {
@@ -1987,7 +2090,7 @@ class _EchoScreenState extends State<EchoScreen>
   ) : legacyOriginBody();
 
   Widget legacyOriginBody() => PanelPage(children: [
-    Text(demo ? 'Demo Origin' : library?.hostName ?? 'Origin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
+    Text(demo ? 'Demo Host' : library?.hostName ?? 'Host', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 8),
     Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
     if (demo && embeddedStreaming) TextButton.icon(
@@ -2001,7 +2104,7 @@ class _EchoScreenState extends State<EchoScreen>
         Container(width: 52, height: 52, decoration: BoxDecoration(color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.dns_outlined, color: EchoColors.of(context).accent, size: 28)),
         const SizedBox(width: 13),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Origin', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+          const Text('Host', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           Text(status, style: TextStyle(color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText)),
         ])),
         Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
@@ -2014,14 +2117,14 @@ class _EchoScreenState extends State<EchoScreen>
       Wrap(spacing: 10, runSpacing: 10, children: [
         FilledButton.icon(onPressed: busy ? null : demo ? () => setState(() => status = status == 'Online' ? 'Sleeping' : 'Online') : settings.configured ? wakeOrigin : editSettings,
             icon: Icon(demo && status == 'Online' ? Icons.bedtime : Icons.power_settings_new),
-            label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Origin')),
+            label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Host')),
         if (demo && !demoPaired) OutlinedButton.icon(
           onPressed: () {
             setState(() => demoPaired = true);
             saveDemoSetting('paired', 'true');
           },
           icon: const Icon(Icons.link),
-          label: const Text('Pair demo Origin'),
+          label: const Text('Pair demo Host'),
         ),
         if (!demo && supportsLiveHost) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
         if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
@@ -2053,7 +2156,7 @@ class _EchoScreenState extends State<EchoScreen>
       ),
       SwitchListTile(
         title: const Text('Simulate a wake timeout'),
-        subtitle: const Text('Applies to the next launch while Origin is asleep.'),
+        subtitle: const Text('Applies to the next launch while Host is asleep.'),
         value: demoWakeTimeout,
         onChanged: (value) => setState(() => demoWakeTimeout = value),
       ),
@@ -2103,7 +2206,7 @@ class _EchoScreenState extends State<EchoScreen>
             ))),
         ]),
         const SizedBox(height: SettingsStyle.sectionGap),
-        Text('Nightshift Echo · 0.6.0', style: SettingsStyle.supporting(context)),
+        Text('Echostream · 0.6.0', style: SettingsStyle.supporting(context)),
       ],
     );
     return useToolbar
@@ -2369,10 +2472,13 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget gameFavouriteButton(Game game, {required Widget child}) {
     final favourite = favourites.contains(game.id);
-    return Tooltip(
+    return ControllerFocusTarget(
+      child: Tooltip(
       message: favourite ? 'Remove favourite' : 'Add favourite',
       child: InkWell(
         key: const ValueKey('game-detail-favourite'),
+        focusNode: _portraitFocus,
+        autofocus: ControllerNavigation.activeOf(context),
         borderRadius: BorderRadius.circular(8),
         onTap: () => toggleFavorite(game),
         child: Stack(fit: StackFit.expand, children: [
@@ -2391,7 +2497,7 @@ class _EchoScreenState extends State<EchoScreen>
           ),
         ]),
       ),
-    );
+    ));
   }
 
   Widget originDetailStatus(GameDetailMetrics metrics, String text, {
@@ -2442,10 +2548,10 @@ class _EchoScreenState extends State<EchoScreen>
         : () => unawaited(play(game));
 
     final originStatus = demo
-        ? 'Demo Origin · $status'
+        ? 'Demo Host · $status'
         : pending
             ? status
-            : status == 'Online' ? 'Origin online' : 'Origin · $status';
+            : status == 'Online' ? 'Host online' : 'Host · $status';
 
     final supplementalAction = pending && demo ? 'Cancel' : disconnected ? 'Close game' : null;
     return Column(children: [
@@ -2503,14 +2609,19 @@ class _EchoScreenState extends State<EchoScreen>
     await initialLaunchAnimation.animateTo(1, duration: duration, curve: Curves.easeInOut).orCancel;
   }
 
-  Future<bool> coverInitialLaunch(Game game) async {
-    if (!androidLayout || detailGameId != game.id || MediaQuery.disableAnimationsOf(context)) return false;
+  Future<bool> coverInitialLaunch(Game game, {bool coverWithoutMotion = false}) async {
+    if (!androidLayout || detailGameId != game.id) return false;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion && !coverWithoutMotion) return false;
     final source = artworkBounds(inlineArtworkKey, launchViewportKey);
-    if (source == null) return false;
     initialLaunchBounds = source;
     FocusManager.instance.primaryFocus?.unfocus();
-    await animateInitialLaunch(_InitialLaunchPhase.fade, const Duration(milliseconds: 500));
-    await animateInitialLaunch(_InitialLaunchPhase.expand, const Duration(milliseconds: 400));
+    if (!reduceMotion && source != null) {
+      await animateInitialLaunch(_InitialLaunchPhase.fade, const Duration(milliseconds: 500));
+      await animateInitialLaunch(_InitialLaunchPhase.expand, const Duration(milliseconds: 400));
+    } else if (!coverWithoutMotion) {
+      return false;
+    }
     if (!mounted || cancelled) return false;
     setState(() => initialLaunchPhase = _InitialLaunchPhase.covered);
     await WidgetsBinding.instance.endOfFrame;
@@ -2831,20 +2942,6 @@ class _LibrarySearchHeader extends SliverPersistentHeaderDelegate {
       oldDelegate.height != height || oldDelegate.child != child;
 }
 
-class EchoBrand extends StatelessWidget {
-  const EchoBrand({super.key});
-  @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Container(width: 38, height: 38, decoration: BoxDecoration(color: EchoColors.of(context).accent, borderRadius: BorderRadius.circular(11)),
-      child: Icon(Icons.graphic_eq_rounded, color: EchoColors.of(context).ink, size: 26)),
-    const SizedBox(width: 10),
-    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('NIGHTSHIFT', style: TextStyle(color: EchoColors.of(context).secondaryText, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 2)),
-      Text('echo', style: TextStyle(fontSize: 29, height: .98, fontWeight: FontWeight.w800, letterSpacing: -1.5)),
-    ]),
-  ]);
-}
-
 class Sidebar extends StatelessWidget {
   final EchoPage selected;
   final bool demo;
@@ -2856,7 +2953,6 @@ class Sidebar extends StatelessWidget {
     decoration: BoxDecoration(color: EchoColors.of(context).surface, border: Border(right: BorderSide(color: EchoColors.of(context).edge))),
     padding: const EdgeInsets.all(20),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const EchoBrand(),
       const SizedBox(height: 42),
       for (int i = 0; i < EchoPage.values.length; i++)
         Padding(padding: const EdgeInsets.only(bottom: 7), child: Material(
@@ -2865,7 +2961,7 @@ class Sidebar extends StatelessWidget {
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.dns_outlined, Icons.settings_outlined][i], color: selected.index == i ? EchoColors.of(context).accent : EchoColors.of(context).secondaryText),
-            title: Text(const ['Library', 'Favourites', 'Origin', 'Settings'][i], style: TextStyle(color: selected.index == i ? EchoColors.of(context).foreground : EchoColors.of(context).secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
+            title: Text(const ['Library', 'Favourites', 'Host', 'Settings'][i], style: TextStyle(color: selected.index == i ? EchoColors.of(context).foreground : EchoColors.of(context).secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
             onTap: () => onNavigate(EchoPage.values[i]),
           ),
         )),
@@ -2876,7 +2972,7 @@ class Sidebar extends StatelessWidget {
             Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
             const SizedBox(width: 10),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(demo ? 'Demo Origin' : 'Origin', style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(demo ? 'Demo Host' : 'Host', style: const TextStyle(fontWeight: FontWeight.w700)),
               Text(status, style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12), overflow: TextOverflow.ellipsis),
             ])),
           ]))),
@@ -2908,10 +3004,11 @@ class _GamePageReveal extends CustomClipper<Rect> {
 
 class GameCard extends StatelessWidget {
   const GameCard({super.key, required this.game, required this.onDetails,
-    this.focusNode, this.coverKey});
+    this.focusNode, this.coverKey, this.onFavourite});
 
   final Game game;
   final VoidCallback onDetails;
+  final VoidCallback? onFavourite;
   final FocusNode? focusNode;
   final GlobalKey? coverKey;
 
@@ -2920,11 +3017,25 @@ class GameCard extends StatelessWidget {
       (MediaQuery.textScalerOf(context).scale(14) * 2.4).ceilToDouble() + 12;
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Actions(
+    actions: {ControllerCommandIntent: CallbackAction<ControllerCommandIntent>(
+      onInvoke: (intent) {
+        if (intent.command == ControllerCommand.favourite) {
+          onFavourite?.call();
+        } else {
+          final parent = Actions.maybeFind<ControllerCommandIntent>(context, intent: intent);
+          if (parent != null && parent.isEnabled(intent)) {
+            Actions.of(context).invokeAction(parent, intent, context);
+          }
+        }
+        return null;
+      },
+    )},
+    child: Material(
     color: Colors.transparent,
     borderRadius: BorderRadius.circular(8),
     clipBehavior: Clip.antiAlias,
-    child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(
+    child: ControllerFocusTarget(anchor: coverKey, child: InkWell(onTap: onDetails, focusNode: focusNode, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: GameCover(key: coverKey, game: game)),
@@ -2933,7 +3044,45 @@ class GameCard extends StatelessWidget {
           child: Text(CatalogScope.watch(context)?.titleFor(game) ?? game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: _titleStyle),
         )),
       ],
-    )),
+    ))),
+  ));
+}
+
+class _HostStatusDot extends StatefulWidget {
+  const _HostStatusDot({required this.color, required this.pulsing});
+  final Color color;
+  final bool pulsing;
+
+  @override
+  State<_HostStatusDot> createState() => _HostStatusDotState();
+}
+
+class _HostStatusDotState extends State<_HostStatusDot> with SingleTickerProviderStateMixin {
+  late final motion = AnimationController(vsync: this, duration: const Duration(milliseconds: 850));
+
+  void _sync() {
+    if (widget.pulsing && !MediaQuery.disableAnimationsOf(context)) {
+      if (!motion.isAnimating) motion.repeat(reverse: true);
+    } else {
+      motion.stop();
+      motion.value = 1;
+    }
+  }
+
+  @override
+  void didChangeDependencies() { super.didChangeDependencies(); _sync(); }
+
+  @override
+  void didUpdateWidget(_HostStatusDot oldWidget) { super.didUpdateWidget(oldWidget); _sync(); }
+
+  @override
+  void dispose() { motion.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: motion.drive(Tween(begin: .55, end: 1.0)),
+    child: SizedBox.square(dimension: 6,
+      child: DecoratedBox(decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle))),
   );
 }
 
@@ -3003,11 +3152,11 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
   @override
   Widget build(BuildContext context) {
-    const labels = ['Origin HTTPS URL', 'Access token', 'Certificate fingerprint',
+    const labels = ['Host HTTPS URL', 'Access token', 'Certificate fingerprint',
       'Ethernet MAC address', 'LAN broadcast address', 'Desktop streaming client executable'];
-    return AlertDialog(title: const Text('Connect Origin'), content: SizedBox(width: 470,
+    return AlertDialog(title: const Text('Connect Host'), content: SizedBox(width: 470,
       child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Copy your private connection details from Origin setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
+        Text('Copy your private connection details from Echostream Host setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
         const SizedBox(height: 16),
         for (int i = 0; i < (isDesktopClient ? 6 : 5); i++)
           Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(
@@ -3078,7 +3227,7 @@ class OriginDirectory extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PanelPage(children: [
     Row(children: [
-      const Expanded(child: Text('Origins', style: TextStyle(fontWeight: FontWeight.w800,
+      const Expanded(child: Text('Hosts', style: TextStyle(fontWeight: FontWeight.w800,
           fontSize: 34, letterSpacing: -1.4))),
       IconButton(onPressed: working ? null : onRefresh, tooltip: 'Refresh discovery', icon: const Icon(Icons.refresh)),
       IconButton(onPressed: working ? null : onAdd, tooltip: 'Add PC manually', icon: const Icon(Icons.add)),
@@ -3087,14 +3236,14 @@ class OriginDirectory extends StatelessWidget {
     Text('Your gaming PCs, in one place.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
     if (message != null) ...[const SizedBox(height: 14), Text(message!, style: TextStyle(color: EchoColors.of(context).accent))],
     const SizedBox(height: 28),
-    const Text('Saved origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+    const Text('Saved hosts', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
     const SizedBox(height: 12),
     if (snapshot.saved.isEmpty) Panel(child: Text('No saved PCs yet. Pair a PC from the list below.',
       style: TextStyle(color: EchoColors.of(context).secondaryText)))
     else ...snapshot.saved.map((host) => hostCard(context, host)),
     const SizedBox(height: 28),
     Row(children: [
-      const Expanded(child: Text('Discovered origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700))),
+      const Expanded(child: Text('Discovered hosts', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700))),
       if (snapshot.scanning || (!snapshot.ready && snapshot.error == null)) const SizedBox(width: 18, height: 18,
         child: CircularProgressIndicator(strokeWidth: 2)),
     ]),
@@ -3127,7 +3276,7 @@ class _ManualOriginDialogState extends State<ManualOriginDialog> {
     catch (_) { setState(() => error = 'Enter a valid host name or IP with optional port.'); }
   }
   @override Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add Origin'),
+    title: const Text('Add Host'),
     content: TextField(controller: input, autofocus: true, autocorrect: false,
       decoration: InputDecoration(labelText: 'IP address or host name', hintText: '192.168.1.50', errorText: error),
       onSubmitted: (_) => submit()),

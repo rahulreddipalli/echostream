@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'settings_components.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -159,7 +160,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                   () => open(_str(p['id']))),
             ]),
             const SizedBox(height: 16),
-            if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
+            if (widget.gameName == null) Text('Echostream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...settingsSeparated([
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
@@ -200,7 +201,25 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
         back();
       }
     }
-    return PopScope(
+    return Actions(
+      actions: {
+        ControllerCommandIntent: CallbackAction<ControllerCommandIntent>(onInvoke: (intent) {
+          if (saving || hub) return null;
+          final step = switch (intent.command) {
+            ControllerCommand.previousSection => -1,
+            ControllerCommand.nextSection => 1,
+            _ => 0,
+          };
+          if (step == 0) return null;
+          final index = pages.indexWhere((page) => page['id'] == category);
+          final next = index + step;
+          if (next >= 0 && next < pages.length) {
+            open(_str(pages[next]['id']), advancedPage: advanced && _maps(pages[next]['advanced']).isNotEmpty);
+          }
+          return null;
+        }),
+      },
+      child: PopScope(
       canPop: hub && !saving,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && !hub && !saving) back();
@@ -283,7 +302,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       );
         }),
       ) : content,
-    );
+    ));
   }
 }
 
@@ -414,7 +433,15 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
     final title = _str(s['title']);
     final summary = _str(s['summary']);
     final sliderEnabled = widget.enabled && !saving && !focus.hasFocus;
-    return Padding(
+    Future<void> select(num value) async {
+      final next = (min + ((value - min) / step).round() * step).clamp(min, max).round();
+      final ok = await widget.write(_str(s['key']), next);
+      if (mounted) setState(() {
+        drag = null;
+        controller.text = display(ok ? next : saved);
+      });
+    }
+    return ControllerFocusTarget(inset: 4, child: Padding(
       padding: const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SettingsSliderEntry(
@@ -442,7 +469,14 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(trackShape: ResolutionTrackShape(gutter)),
             child: SizedBox(height: SettingsStyle.touch,
-              child: Slider(padding: EdgeInsets.zero,
+              child: Actions(
+                actions: {
+                  ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(onInvoke: (intent) {
+                    if (sliderEnabled) unawaited(select(raw + intent.delta * step));
+                    return null;
+                  }),
+                },
+                child: Slider(padding: EdgeInsets.zero,
                 value: raw.clamp(min, max).toDouble(), min: min, max: max > min ? max : min + 1,
                 divisions: divisions,
                 onChanged: sliderEnabled ? (v) => setState(() {
@@ -450,15 +484,8 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
                   controller.text = display(v);
                   error = null;
                 }) : null,
-                onChangeEnd: sliderEnabled ? (v) async {
-                  final value = (min + ((v-min)/step).round()*step).clamp(min,max).round();
-                  final ok = await widget.write(_str(s['key']), value);
-                  if (mounted) setState(() {
-                    drag = null;
-                    controller.text = display(ok ? value : saved);
-                  });
-                } : null,
-              ),
+                onChangeEnd: sliderEnabled ? select : null,
+              )),
             ),
           ),
           Row(children: [
@@ -468,7 +495,7 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
           ]),
         ]);
       }),
-    ]));
+    ])));
   }
 }
 

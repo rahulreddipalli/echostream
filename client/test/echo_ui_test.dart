@@ -289,7 +289,7 @@ void main() {
     Future<void> simulateInOrigin(String action) async {
       await tester.tap(libraryBack);
       await finishGamePageMotion(tester);
-      await tester.tap(find.text('Demo Origin'));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 320));
       await tester.ensureVisible(find.text(action));
@@ -674,9 +674,9 @@ void main() {
     await tester.pumpAndSettle();
 
     final library = find.byKey(const PageStorageKey('android-library'));
-    final card = find.widgetWithText(ListTile, 'Demo Origin');
+    final card = find.widgetWithText(ListTile, 'Demo Host');
     expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
-    expect(find.byType(EchoBrand), findsOneWidget);
+    expect(find.text('NIGHTSHIFT'), findsNothing);
     final searchPosition = tester.getTopLeft(find.byType(TextField));
     final cog = find.byTooltip('Settings');
     expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
@@ -688,7 +688,7 @@ void main() {
     final origin = find.byKey(const ValueKey('origin-bubble'));
     final expandingHeight = tester.getSize(origin).height;
     await tester.pumpAndSettle();
-    expect(find.text('Origins'), findsOneWidget);
+    expect(find.text('Hosts'), findsOneWidget);
     expect(tester.getSize(origin).height, greaterThan(expandingHeight));
     final tabletBounds = tester.getRect(origin);
     expect(tabletBounds.top, greaterThan(0));
@@ -712,14 +712,14 @@ void main() {
     expect(card.hitTestable(), findsOneWidget);
     expect(tester.getRect(origin), const Rect.fromLTWH(440, 518, 340, 72));
     expect(tester.getRect(find.byType(GameCard).last).bottom, lessThanOrEqualTo(tester.getRect(origin).top));
-    expect(find.byType(EchoBrand).hitTestable(), findsNothing);
-    expect(tester.getTopLeft(find.byType(TextField)).dy, lessThan(searchPosition.dy));
+    expect(find.text('NIGHTSHIFT'), findsNothing);
+    expect(tester.getTopLeft(find.byType(TextField)).dy, closeTo(searchPosition.dy, 1));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
     expect(cog.hitTestable(), findsOneWidget);
     expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
-    expect(find.byType(EchoBrand).hitTestable(), findsOneWidget);
+    expect(find.text('NIGHTSHIFT'), findsNothing);
     expect(card.hitTestable(), findsOneWidget);
   });
 
@@ -776,7 +776,7 @@ void main() {
 
     expect(find.text('FEATURED IN YOUR LIBRARY'), findsNothing);
     expect(find.widgetWithText(FilterChip, 'Favourites'), findsOneWidget);
-    expect(find.byType(EchoBrand), findsOneWidget);
+    expect(find.text('NIGHTSHIFT'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(16, 12, 788, 56));
@@ -790,7 +790,8 @@ void main() {
     expect(find.text('Edit game settings'), findsOneWidget);
     expect(tester.getTopLeft(find.byKey(const ValueKey('game-player'))).dx, lessThan(80));
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
     expect(find.text('Edit game settings'), findsNothing);
   });
 
@@ -890,13 +891,13 @@ void main() {
 
     final origin = find.byKey(const ValueKey('origin-bubble'));
     final cardMaterial = find.ancestor(
-      of: find.text('Demo Origin'), matching: find.byType(Material),
+      of: find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')), matching: find.byType(Material),
     ).first;
     expect(tester.getRect(origin), const Rect.fromLTWH(20, 718, 390, 72));
     final collapsed = tester.widget<Material>(cardMaterial).shape! as RoundedRectangleBorder;
     expect(collapsed.borderRadius, BorderRadius.circular(22));
     expect(collapsed.side, BorderSide.none);
-    await tester.tap(find.text('Demo Origin'));
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
     await tester.pumpAndSettle();
     expect(tester.getRect(origin), const Rect.fromLTRB(16, 12, 414, 784));
     final shape = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
@@ -989,9 +990,9 @@ void main() {
   testWidgets('A wake timeout can be retried or cancelled inside the same game', (tester) async {
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Demo Origin'));
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pair demo Origin'));
+    await tester.tap(find.text('Pair demo Host'));
     await tester.pumpAndSettle();
     final timeout = find.text('Simulate a wake timeout');
     await tester.ensureVisible(timeout);
@@ -1006,7 +1007,7 @@ void main() {
     expect(find.text('Connecting…'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
-    expect(find.text('Demo Origin did not wake.'), findsOneWidget);
+    expect(find.text('Demo Host did not wake.'), findsOneWidget);
     await tester.tap(find.text('Retry'));
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
@@ -1161,7 +1162,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.text('Demo Origin'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')), findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('steam-1091500')), 90,
       scrollable: find.descendant(of: find.byKey(const PageStorageKey('android-library')), matching: find.byType(Scrollable)).first,
     );
@@ -1195,12 +1196,12 @@ void main() {
       onRefresh: () {}, onAdd: () {}, onSelect: (h) => tapped = h.uuid,
       onWake: (_) {}, onForget: (_) {},
     ))));
-    expect(find.text('Saved origins'), findsOneWidget);
+    expect(find.text('Saved hosts'), findsOneWidget);
     expect(find.text('Saved PC'), findsOneWidget);
     expect(find.text('Offline'), findsOneWidget);
     await tester.ensureVisible(find.text('Pair'));
     await tester.pumpAndSettle();
-    expect(find.text('Discovered origins'), findsOneWidget);
+    expect(find.text('Discovered hosts'), findsOneWidget);
     expect(find.text('New PC'), findsOneWidget);
     await tester.tap(find.text('Pair'));
     expect(tapped, 'b');

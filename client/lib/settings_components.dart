@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
@@ -47,7 +48,7 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Material(
+    return ControllerFocusTarget(inset: 4, child: Material(
       type: MaterialType.transparency,
       child: InkWell(
         onTap: enabled ? onTap : null,
@@ -76,7 +77,7 @@ class SettingsRow extends StatelessWidget {
             ]),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -201,7 +202,7 @@ class SettingsSliderEntry extends StatelessWidget {
         const SizedBox(width: SettingsStyle.trailingGap),
         SizedBox(
           width: (bounds.maxWidth * .45).clamp(0.0, 118.0).toDouble(),
-          child: TextField(
+          child: ControllerFocusTarget(radius: 12, child: TextField(
             key: fieldKey,
             controller: controller,
             focusNode: focus,
@@ -217,7 +218,7 @@ class SettingsSliderEntry extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
             ),
             onSubmitted: (_) => onSubmitted(),
-          ),
+          )),
         ),
       ])),
       if (description?.isNotEmpty == true) ...[

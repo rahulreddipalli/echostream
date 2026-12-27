@@ -31,6 +31,7 @@ void main() {
   const searchCapture = bool.fromEnvironment('ECHO_CAPTURE_SEARCH');
   const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
+  const controllerCapture = bool.fromEnvironment('ECHO_CAPTURE_CONTROLLER');
   testWidgets('Capture phone, landscape and tablet catalog screens',
       skip: fixture.isEmpty ||
           output.isEmpty ||
@@ -250,7 +251,7 @@ void main() {
       await tap(game);
       await capture('details-dark');
       await back();
-      await tapText('Demo Origin');
+      await tapText('Demo Host');
       await capture('origin-dark');
       await tap(find.byTooltip('Back to library'));
       await tap(settings);
@@ -298,7 +299,7 @@ void main() {
       await tap(game);
       await capture('details-light');
       await back();
-      await tapText('Demo Origin');
+      await tapText('Demo Host');
       await capture('origin-light');
       await tap(find.byTooltip('Back to library'));
       await tap(settings);
@@ -455,6 +456,32 @@ void main() {
     }
 
     await capture('echo-library-phone');
+    if (controllerCapture) {
+      Future<void> controllerPress(String button) async {
+        for (final down in [true, false]) {
+          await messenger.handlePlatformMessage('nightshift/controller',
+            const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
+              'button': button, 'source': 'capture-pad', 'down': down,
+            })), (_) {});
+          await tester.pump(const Duration(milliseconds: 140));
+        }
+      }
+      final game = tester.widget<GameCard>(find.byType(GameCard).first);
+      game.focusNode!.requestFocus();
+      await tester.pump();
+      await controllerPress('right');
+      await tester.pump(const Duration(milliseconds: 160));
+      await writeFrame('$output/echostream-controller-library.png');
+      await controllerPress('menu');
+      await tester.pump(const Duration(milliseconds: 280));
+      await controllerPress('down');
+      await writeFrame('$output/echostream-controller-settings.png');
+      await controllerPress('b');
+      await tester.pump(const Duration(milliseconds: 280));
+      final pointer = await tester.startGesture(const Offset(1, 1));
+      await pointer.cancel();
+      await tester.pumpAndSettle();
+    }
     if (originCapture) {
       final origin = find.byKey(const ValueKey('origin-transition-clip'));
       final radius = tester.widget<ClipRRect>(origin).borderRadius;
@@ -481,7 +508,7 @@ void main() {
       final idleCorner = await cornerPixel();
       expect(idleCorner, isNotNull);
       final touch =
-          await tester.startGesture(tester.getCenter(find.text('Demo Origin')));
+          await tester.startGesture(tester.getCenter(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host'))));
       await tester.pump(const Duration(milliseconds: 35));
       await originFrame('pressed');
       await tester.pump(const Duration(milliseconds: 550));
@@ -491,7 +518,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await originFrame('cancelled');
       expect(await cornerPixel(), idleCorner);
-      await tester.tap(find.text('Demo Origin'));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 42));
       await originFrame('expanding');

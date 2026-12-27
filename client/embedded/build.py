@@ -92,9 +92,9 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     build = replace_once(build, 'applicationId "com.limelight"', 'applicationId "com.nightshift.echo"')
     build = replace_once(build, 'applicationId "com.limelight.root"', 'applicationId "com.nightshift.echo.root"')
     build = replace_once(build, 'applicationIdSuffix ".noir"', 'signingConfig signingConfigs.debug')
-    build = build.replace('resValue "string", "app_label", "Artemis"', 'resValue "string", "app_label", "Nightshift Echo"')
-    build = build.replace('resValue "string", "app_label_game", "Artemis (Game)"', 'resValue "string", "app_label_game", "Nightshift Echo"')
-    build = build.replace('resValue "string", "app_label_root", "Artemis (Root)"', 'resValue "string", "app_label_root", "Nightshift Echo (Root)"')
+    build = build.replace('resValue "string", "app_label", "Artemis"', 'resValue "string", "app_label", "Echostream"')
+    build = build.replace('resValue "string", "app_label_game", "Artemis (Game)"', 'resValue "string", "app_label_game", "Echostream"')
+    build = build.replace('resValue "string", "app_label_root", "Artemis (Root)"', 'resValue "string", "app_label_root", "Echostream (Root)"')
     # Initially avoid an extra R8 pass over the Flutter engine/plugins.
     build = build.replace("minifyEnabled true", "minifyEnabled false")
     build = replace_once(build, 'include "x86", "x86_64", "armeabi-v7a", "arm64-v8a"', 'include "arm64-v8a"')
@@ -122,7 +122,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     echo = ET.SubElement(app, "activity", {
         A + "name": "com.nightshift.gaming.EchoActivity",
         A + "exported": "true",
-        A + "label": "Nightshift Echo",
+        A + "label": "Echostream",
         A + "theme": "@style/EchoLaunchTheme",
         A + "hardwareAccelerated": "true",
         A + "resizeableActivity": "true",
@@ -139,6 +139,7 @@ def patch_artemis(artemis: pathlib.Path, module: pathlib.Path, coordinates: str)
     java = artemis / "app/src/main/java/com/nightshift/gaming"
     java.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(CLIENT / "embedded/EchoActivity.java", java / "EchoActivity.java")
+    shutil.copyfile(CLIENT / "embedded/EchoControllerNavigation.java", java / "EchoControllerNavigation.java")
     res = artemis / "app/src/main/res/values"
     (res / "echo_theme.xml").write_text("""<resources>
   <style name="EchoLaunchTheme" parent="SettingsTheme">

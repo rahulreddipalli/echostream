@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'settings_components.dart';
 import 'dart:math' as math;
 
@@ -156,7 +157,19 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                           thumbShape: const RoundSliderThumbShape(
                               enabledThumbRadius: 8),
                         ),
-                        child: Slider(
+                        child: ControllerFocusTarget(inset: 4, child: Actions(
+                          actions: {
+                            ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(
+                              onInvoke: (intent) {
+                                if (enabled) {
+                                  selectPreset((position.round() + intent.delta).clamp(0, 3).toDouble());
+                                  save();
+                                }
+                                return null;
+                              },
+                            ),
+                          },
+                          child: Slider(
                           key: const ValueKey('refresh-rate-slider'),
                           padding: EdgeInsets.zero,
                           min: 0,
@@ -173,7 +186,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                                   save();
                                 }
                               : null,
-                        ),
+                        ))),
                       )),
                   for (var i = 0; i < refreshRatePresets.length; i++) ...[
                     Positioned(

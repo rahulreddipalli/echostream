@@ -1,3 +1,4 @@
+import 'controller_navigation.dart';
 import 'settings_components.dart';
 import 'dart:math' as math;
 
@@ -428,7 +429,17 @@ class ResolutionPresetSlider extends StatelessWidget {
                                   enabledThumbRadius: 8,
                                   disabledThumbRadius: 8),
                             ),
-                            child: Slider(
+                            child: ControllerFocusTarget(inset: 4, child: Actions(
+                              actions: {
+                                ControllerAdjustIntent: CallbackAction<ControllerAdjustIntent>(
+                                  onInvoke: (intent) {
+                                    if (enabled) onSelected(ratio.presets[
+                                      (position.round() + intent.delta).clamp(0, 6)]);
+                                    return null;
+                                  },
+                                ),
+                              },
+                              child: Slider(
                               key: const ValueKey('resolution-preset-track'),
                               padding: EdgeInsets.zero,
                               min: 0,
@@ -444,7 +455,7 @@ class ResolutionPresetSlider extends StatelessWidget {
                                   ? (value) =>
                                       onSelected(ratio.presets[value.round()])
                                   : null,
-                            ),
+                            ))),
                           )),
                       for (var stop = 0; stop < 7; stop++)
                         Positioned(
