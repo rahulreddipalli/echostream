@@ -10,6 +10,7 @@ def patch_launch(artemis: Path) -> None:
     java = artemis / "app/src/main/java/com/limelight"
     shutil.copyfile(DIR / "EchoLaunch.java", java.parent / "nightshift/gaming/EchoLaunch.java")
     shutil.copyfile(DIR / "EchoDisplay.java", java.parent / "nightshift/gaming/EchoDisplay.java")
+    shutil.copyfile(DIR / "EchoVideoFit.java", java.parent / "nightshift/gaming/EchoVideoFit.java")
     shutil.copyfile(DIR / "EchoGameplayPill.java", java.parent / "nightshift/gaming/EchoGameplayPill.java")
 
     server = java / "utils/ServerHelper.java"
@@ -167,10 +168,25 @@ def patch_launch(artemis: Path) -> None:
         "        virtualController = new VirtualController(controllerHandler, (FrameLayout)rootView, this);",
         """        virtualController = new VirtualController(controllerHandler,
             com.nightshift.gaming.EchoLaunch.virtualControlParent(this, (FrameLayout)rootView), this);""")
+    anchor = "        rootView = streamContainer.getParent();"
+    source = once(source, anchor, anchor + """
+        echoViewport = com.nightshift.gaming.EchoLaunch.playbackViewport(this,
+            prefConfig.fullScreen && !onExternelDisplay, streamContainer, (double) displayWidth / displayHeight);""")
     anchor = "        int gamepadMask = ControllerHandler.getAttachedControllerMask(this);"
     source = once(source, anchor, """        if (com.nightshift.gaming.EchoLaunch.isManaged(this))
             prefConfig.onscreenController = false;
 """ + anchor)
+    anchor = "        //streamContainer.getHolder().addCallback(this);"
+    source = once(source, anchor, """        if (echoViewport != null) {
+            decoderRenderer.setEchoVideoFormatListener((width, height) ->
+                runOnUiThread(() -> { if (echoViewport != null) echoViewport.formatChanged(width, height); }));
+        }
+""" + anchor)
+    source = once(source, "        streamContainer.onDestroy();", """        if (echoViewport != null) {
+            echoViewport.close();
+            echoViewport = null;
+        }
+        streamContainer.onDestroy();""")
     anchor = "        initFloatingButton();"
     source = once(source, anchor, anchor + """
         if (com.nightshift.gaming.EchoLaunch.isManaged(this) && !isInputOnly &&
@@ -191,6 +207,7 @@ def patch_launch(artemis: Path) -> None:
         "        floatingMenuButton.setVisibility(show && echoPill == null ? View.VISIBLE : View.GONE);")
     anchor = "    @Override\n    public void toggleKeyboard() {"
     source = once(source, anchor, """    private com.nightshift.gaming.EchoGameplayPill echoPill;
+    private com.nightshift.gaming.EchoLaunch.PlaybackViewport echoViewport;
     private boolean echoTouchInsideVideo = true;
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -210,6 +227,7 @@ def patch_launch(artemis: Path) -> None:
     @Override public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
         super.onPictureInPictureModeChanged(inPip, config);
         if (echoPill != null) echoPill.pictureInPictureChanged(inPip);
+        if (echoViewport != null) echoViewport.refresh();
     }
 
     private void echoTogglePad() {
@@ -257,6 +275,19 @@ def patch_launch(artemis: Path) -> None:
             if (overlayToggleButton != null) overlayToggleButton.setVisibility(View.GONE);
             return;
         }""")
+    renderer = java / "binding/video/MediaCodecDecoderRenderer.java"
+    renderer_source = renderer.read_text()
+    renderer_source = once(renderer_source, "    private int initialWidth, initialHeight;",
+        """    private int initialWidth, initialHeight;
+    private java.util.function.BiConsumer<Integer, Integer> echoVideoFormatListener;
+
+    public void setEchoVideoFormatListener(java.util.function.BiConsumer<Integer, Integer> listener) {
+        echoVideoFormatListener = listener;
+    }""")
+    renderer_source = once(renderer_source, "        this.initialHeight = invertResolution ? width : height;",
+        """        this.initialHeight = invertResolution ? width : height;
+        if (echoVideoFormatListener != null) echoVideoFormatListener.accept(initialWidth, initialHeight);""")
+    renderer.write_text(renderer_source)
     game.write_text(source)
 
     virtual = java / "binding/input/virtual_controller/VirtualController.java"

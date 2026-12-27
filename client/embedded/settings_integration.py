@@ -28,6 +28,9 @@ def patch_stream_defaults(main: Path) -> None:
         end = preferences.index("/>", preferences.index(attr)) + 2
         element = preferences[start:end]
         preferences = once(preferences, element, once(element, 'android:defaultValue="false"', 'android:defaultValue="true"'))
+    config = once(config,
+        "config.language = prefs.getString(LANGUAGE_PREF_STRING, DEFAULT_LANGUAGE);",
+        'config.language = "en";')
     java.write_text(config)
     xml.write_text(preferences)
 

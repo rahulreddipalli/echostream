@@ -618,17 +618,17 @@
   {
     "id": "interface",
     "title": "Interface",
-    "summary": "Quit confirmation, picture-in-picture, language and artwork",
+    "summary": "Quit confirmation, picture-in-picture and artwork",
     "basic": [
       "checkbox_enable_quit_dialog",
-      "checkbox_enable_pip",
-      "list_languages"
+      "checkbox_enable_pip"
     ],
     "advanced": [
       "checkbox_full_screen"
     ],
     "game": [],
     "hidden": [
+      "list_languages",
       "checkbox_resume_without_confirm",
       "checkbox_enable_floating_button",
       "seekbar_keyboard_axi_opacity",

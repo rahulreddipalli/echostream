@@ -12,6 +12,7 @@ import 'package:nightshift/demo.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/game_detail_layout.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/settings_components.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -25,6 +26,8 @@ void main() {
   const motionOutput = String.fromEnvironment('ECHO_CAPTURE_MOTION');
   const settingsCleanupCapture = bool.fromEnvironment('ECHO_CAPTURE_SETTINGS_CLEANUP');
   const cutoutCapture = bool.fromEnvironment('ECHO_CAPTURE_CUTOUT');
+  const styleCapture = bool.fromEnvironment('ECHO_CAPTURE_SETTINGS_STYLE');
+  const baseline = bool.fromEnvironment('ECHO_CAPTURE_SETTINGS_BASELINE');
   const searchCapture = bool.fromEnvironment('ECHO_CAPTURE_SEARCH');
   const originCapture = bool.fromEnvironment('ECHO_CAPTURE_ORIGIN');
   const materialCapture = bool.fromEnvironment('ECHO_CAPTURE_MATERIAL');
@@ -47,15 +50,22 @@ void main() {
     }
     const stream = MethodChannel('nightshift/stream');
     var unfoldedDisplay = false;
+    var obstructingCutout = false;
+    var elongatedCutout = false;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(stream, (call) async {
-      if (cutoutCapture && call.method == 'resolutionDisplay') {
+      if ((cutoutCapture || styleCapture) && call.method == 'resolutionDisplay') {
         if (unfoldedDisplay) {
           return {
-            'posture': 'unfolded', 'display': 'test-inner', 'rotation': 0,
-            'width': 2248, 'height': 2480,
+            'posture': 'unfolded', 'display': 'test-inner', 'rotation': styleCapture ? 1 : 0,
+            'width': styleCapture ? 2480 : 2248, 'height': styleCapture ? 2248 : 2480,
             'physicalWidth': 2248, 'physicalHeight': 2480,
-            'safeInsets': [0, 96, 0, 0], 'cutouts': [[2112, 0, 2248, 96]],
+            'safeInsets': styleCapture ? [112, 0, 0, 0] : [0, 96, 0, 0],
+            'cutouts': styleCapture
+                ? (obstructingCutout
+                    ? (elongatedCutout ? [[0, 400, 80, 575]] : [[0, 400, 100, 500]])
+                    : [[0, 76, 112, 148]])
+                : [[2112, 0, 2248, 96]],
           };
         }
         return {
@@ -191,6 +201,140 @@ void main() {
       expect(panel, findsNothing);
     }
 
+    if (styleCapture) {
+      final dimensions = <String, Map<String, double>>{};
+      const phone = Size(412, 1230);
+      tester.view.physicalSize = phone;
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('android-settings-panel'));
+      final game = find.byKey(const ValueKey('steam-1091500'));
+      final settings = find.byTooltip('Settings');
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder.first);
+        await tester.pumpAndSettle();
+        await tester.tap(finder.first);
+        await tester.pumpAndSettle();
+      }
+      Future<void> tapText(String text) async {
+        final finder = find.text(text);
+        if (finder.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(finder, 220, scrollable: find.byType(Scrollable).last);
+          await tester.pumpAndSettle();
+        }
+        await tap(finder);
+      }
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      void sliderSpacing(String label) {
+        final title = find.text(label).first;
+        if (title.evaluate().isEmpty) return;
+        final rect = tester.getRect(title);
+        final tracks = find.byType(Slider).evaluate()
+            .map((node) => tester.getRect(find.byWidget(node.widget)))
+            .where((track) => track.top >= rect.bottom)
+            .toList()..sort((a,b) => a.top.compareTo(b.top));
+        if (tracks.isEmpty) return;
+        dimensions[label] = {
+          'titleThroughSliderDp': tracks.first.bottom - rect.top,
+          'titleToTrackCentreDp': tracks.first.center.dy - rect.center.dy,
+          'sliderWidthDp': tracks.first.width,
+        };
+      }
+
+      await capture('library-dark');
+      await tap(game);
+      await capture('details-dark');
+      await back();
+      await tapText('Demo Origin');
+      await capture('origin-dark');
+      await tap(find.byTooltip('Back to library'));
+      await tap(settings);
+      await capture('settings-dark-categories');
+      if (!baseline) {
+        expect(find.descendant(of: panel, matching: find.byType(BackdropFilter)), findsOneWidget);
+      }
+      for (final (title, file) in [
+        ('Video & display', 'video'),
+        ('Streaming performance', 'performance'),
+        ('Audio', 'audio'),
+        ('Controller', 'controller'),
+        ('Interface', 'interface'),
+      ]) {
+        await tapText(title);
+        await capture('settings-dark-$file');
+        if (!baseline) {
+          expect(find.descendant(of: panel, matching: find.byType(BackdropFilter)), findsOneWidget);
+        }
+        if (file == 'performance') sliderSpacing('Video bitrate');
+        if (file == 'controller') {
+          sliderSpacing('Adjust analog stick deadzone');
+          sliderSpacing('Change opacity');
+          await tapText('Advanced settings');
+          await capture('settings-dark-advanced');
+          await back();
+        }
+        if (file == 'interface' && !baseline) {
+          expect(find.text('Language'), findsNothing);
+          dimensions['Interface'] = {'panelWidthDp': tester.getSize(panel).width};
+          await tapText('Light mode');
+          expect(Theme.of(tester.element(panel)).brightness, Brightness.light);
+          expect(find.text('SteamGridDB API key'), findsOneWidget);
+          expect(tester.widget<TextField>(find.byType(TextField).last).obscureText, isTrue);
+          await capture('settings-light-interface');
+        }
+        await back();
+      }
+      await back();
+      expect(panel, findsNothing);
+      File('$output/spacing.json').writeAsStringSync(jsonEncode(dimensions));
+      if (baseline) return;
+
+      await capture('library-light');
+      await tap(game);
+      await capture('details-light');
+      await back();
+      await tapText('Demo Origin');
+      await capture('origin-light');
+      await tap(find.byTooltip('Back to library'));
+      await tap(settings);
+      await capture('settings-light-categories');
+      await tapText('Video & display');
+      final selector = find.byKey(const ValueKey('16:9'));
+      tester.view.physicalSize = const Size(350, 980);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(selector);
+      await capture('settings-light-cover');
+      await tapText('Configure foldable display resolutions');
+      unfoldedDisplay = true;
+      tester.view.physicalSize = const Size(800, 1130);
+      await tester.pumpAndSettle();
+      await tap(find.byKey(const ValueKey('4:3')));
+      expect(find.text('2480 × 1860'), findsOneWidget);
+      expect(find.textContaining('83% of display'), findsOneWidget);
+      await capture('unfolded-pill-cutout-clear');
+      await tapText('Use camera cutout');
+      expect(find.text('2480 × 1860'), findsOneWidget);
+      expect(find.textContaining('83% of display'), findsOneWidget);
+      await capture('unfolded-pill-cutout-on');
+      obstructingCutout = true;
+      tester.view.physicalSize = const Size(800, 1131);
+      await tester.pumpAndSettle();
+      await capture('unfolded-round-cutout-on-video');
+      await tapText('Use camera cutout');
+      expect(find.text('2368 × 1776'), findsOneWidget);
+      await capture('unfolded-round-cutout-avoided');
+      elongatedCutout = true;
+      tester.view.physicalSize = const Size(800, 1132);
+      await tester.pumpAndSettle();
+      await tapText('Use camera cutout');
+      expect(find.text('2480 × 1860'), findsOneWidget);
+      await capture('unfolded-pill-cutout-on-video');
+      expect((await SharedPreferences.getInstance()).getBool('echo.lightMode'), isTrue);
+      return;
+    }
+
     if (cutoutCapture) {
       tester.view.physicalSize = const Size(412, 1280);
       await tester.pumpAndSettle();
@@ -200,7 +344,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('16:10')));
       await tester.pumpAndSettle();
-      final card = find.byKey(const ValueKey('resolution-card'));
+      final card = find.byKey(const ValueKey('resolution-section'));
       final toggle = find.byKey(const ValueKey('use-camera-cutout'));
       final width = find.byKey(const ValueKey('stream-resolution-Width'));
       String savedWidth() => tester.widget<TextField>(width).controller!.text;
@@ -238,7 +382,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Folded'), findsOneWidget);
       expect(find.text('Unfolded'), findsOneWidget);
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<SettingsSwitch>(toggle).value, isFalse);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       await capture('resolution-unfolded-per-game');

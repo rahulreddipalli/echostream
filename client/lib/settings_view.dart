@@ -1,9 +1,11 @@
+import 'settings_components.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'resolution_fields.dart';
 import 'refresh_rate_control.dart';
 import 'stream_resolution.dart';
+import 'stream_resolution_view.dart' show ResolutionTrackShape;
 
 typedef SettingsRows = List<Map<String, dynamic>>;
 typedef SettingWrite = Future<bool> Function(String key, Object value);
@@ -93,29 +95,11 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
   }
   Future<bool> write(String key, Object value) => mutate(() => widget.change(key, value));
 
-  Widget card(Widget child, {EdgeInsets padding = const EdgeInsets.all(16)}) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: colors.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: colors.outline.withValues(alpha: .75)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(padding: padding, child: child),
-      ),
-    );
-  }
-  Widget routeTile(IconData icon, String title, String description, VoidCallback onTap) => card(
-    ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-      leading: Icon(icon, color: Theme.of(context).colorScheme.primary, size: 25),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-      subtitle: description.isEmpty ? null : Text(description),
-      trailing: const Icon(Icons.chevron_right), onTap: saving ? null : onTap),
-    padding: EdgeInsets.zero,
-  );
+  Widget routeTile(IconData icon, String title, String description, VoidCallback onTap) =>
+      SettingsRow(title: title, description: description,
+        leading: Icon(icon, color: Theme.of(context).colorScheme.primary, size: 25),
+        trailing: const Icon(Icons.chevron_right), onTap: saving ? null : onTap,
+        enabled: !saving);
 
   @override Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -124,12 +108,13 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
       if (page['id'] == category) selected = page;
     }
     final hub = selected == null;
-    final rows = _maps(selected?[advanced ? 'advanced' : 'basic']);
+    final rows = _maps(selected?[advanced ? 'advanced' : 'basic'])
+        .where((row) => row['key'] != 'list_languages').toList();
     final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
     final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
     final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
     final menu = (category, advanced);
-    final content = ListView(key: PageStorageKey(menu), primary: false, padding: EdgeInsets.fromLTRB(20, widget.useToolbar ? 12 : 4, 20, 28),
+    final content = ListView(key: PageStorageKey(menu), primary: false, padding: const EdgeInsets.fromLTRB(SettingsStyle.inset, 4, SettingsStyle.inset, SettingsStyle.sectionGap),
         children: [
           if (!widget.useToolbar) ...[
             Row(children: [
@@ -138,8 +123,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                   onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 4),
               ],
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 32,
-                  fontWeight: FontWeight.w800, letterSpacing: -1.2))),
+              Expanded(child: Text(title, style: SettingsStyle.toolbarTitle)),
               if (saving) const SizedBox(width: 18, height: 18,
                 child: CircularProgressIndicator(strokeWidth: 2)),
             ]),
@@ -147,15 +131,17 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               child: Text(_str(selected['title']), style: TextStyle(color: colors.onSurfaceVariant))),
             const SizedBox(height: 18),
           ],
-          if (error != null) card(Row(children: [
+          if (error != null) Row(children: [
             Expanded(child: Text(error!, style: TextStyle(color: colors.error))),
             if (hub) TextButton(onPressed: saving ? null : refresh, child: const Text('Retry')),
-          ])),
+          ]),
           if (hub) ...[
-            if (widget.gameName == null) card(SwitchListTile(contentPadding: EdgeInsets.zero, value: widget.demo,
-              onChanged: widget.demoEnabled && !saving ? widget.onDemo : null,
-              title: const Text('Demo mode', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('Use the sample game library'))),
+            if (widget.gameName == null) ...[
+              SettingsSwitch(value: widget.demo, title: 'Demo mode',
+                description: 'Use the sample game library',
+                onChanged: widget.demoEnabled && !saving ? widget.onDemo : null),
+              if (pages.isNotEmpty) const SettingsDivider(),
+            ],
             if (widget.gameName != null) ...[
               if (!widget.useToolbar) Text(widget.gameName!, style: Theme.of(context).textTheme.titleLarge),
               const Text('Changes apply to this game on this device. Other settings use your global defaults.'),
@@ -165,52 +151,47 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                   child: const Text('Reset game settings to defaults'),
                 )),
             ],
-            const SizedBox(height: 10),
             if (loading) const Center(child: Padding(padding: EdgeInsets.all(22),
               child: CircularProgressIndicator())),
-            for (final p in pages)
-              routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
-                () => open(_str(p['id']))),
+            ...settingsSeparated([
+              for (final p in pages)
+                routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
+                  () => open(_str(p['id']))),
+            ]),
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Nightshift Echo · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
-          ] else ...[
+          ] else ...settingsSeparated([
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: widget.resolutionPage!(
+                widget.resolutionPage!(
                     switch (parseCustomResolution(_str(resolutionRow?['value']))) {
                       final dimensions? when resolutionRow?['overridden'] == true || resolutionRow?['configured'] == true =>
                         ResolutionChoice.legacy(dimensions),
                       _ => null,
                     },
                     resolutionRow?['overridden'] != true,
-                  ),
                 )
               else if (setting['key'] == 'list_fps')
-                card(RefreshRateControl(key: const ValueKey('list_fps'),
+                RefreshRateControl(key: const ValueKey('list_fps'),
                   enabled: !saving && setting['enabled'] != false,
                   value: _str(setting['value']),
-                  onSave: (value) => write('custom_refresh_rate', value)))
-              else card(SettingControl(
+                  onSave: (value) => write('custom_refresh_rate', value))
+              else SettingControl(
                 key: ValueKey(setting['key']), setting: setting,
                 enabled: !saving && setting['enabled'] != false, write: write,
                 action: (key) => mutate(() => widget.action(key)),
-              ), padding: setting['kind'] == 'compactChoice'
-                    ? const EdgeInsets.symmetric(horizontal: 16) : const EdgeInsets.all(16)),
-            if (!advanced && category == 'interface' && widget.artworkSettings != null)
-              widget.artworkSettings!,
+              ),
+            if (!advanced && category == 'interface') ...[
+              const EchoLightModeSetting(),
+              if (widget.artworkSettings != null) widget.artworkSettings!,
+            ],
             if (!advanced && hasAdvanced)
               routeTile(Icons.tune, 'Advanced settings', '', () => open(category, advancedPage: true)),
-          ],
+          ]),
         ],
       );
     final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
-    final scaler = MediaQuery.textScalerOf(context);
-    final titleHeight = scaler.scale(22) * 1.25;
-    final subtitleHeight = subtitle == null ? 0.0 : scaler.scale(12) * 1.25;
-    final toolbarHeight = (titleHeight + subtitleHeight + 12).clamp(kToolbarHeight, double.infinity).toDouble();
     void goBack() {
       if (saving) return;
       if (hub) {
@@ -231,23 +212,45 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             return null;
           }),
         },
-        child: Scaffold(
+        child: LayoutBuilder(builder: (context, bounds) {
+          double heightFor(String label, TextStyle style) {
+            final painter = TextPainter(text: TextSpan(text: label, style: style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context))
+              ..layout(maxWidth: (bounds.maxWidth - (saving ? 112 : 72)).clamp(1.0, double.infinity));
+            final height = painter.height;
+            painter.dispose();
+            return height;
+          }
+          final toolbarTitle = Theme.of(context).textTheme.titleLarge!
+              .merge(SettingsStyle.toolbarTitle).copyWith(color: colors.onSurface);
+          final toolbarSubtitle = Theme.of(context).textTheme.bodySmall!
+              .merge(SettingsStyle.supporting(context));
+          final titleHeight = heightFor(title, toolbarTitle);
+          final subtitleHeight = subtitle == null ? 0.0 :
+              heightFor(subtitle, toolbarSubtitle);
+          final toolbarHeight = (titleHeight + subtitleHeight + 12)
+              .clamp(SettingsStyle.toolbar, double.infinity).toDouble();
+          return Scaffold(
+        backgroundColor: Colors.transparent,
         appBar: AppBar(
-          backgroundColor: colors.surface,
+          backgroundColor: Colors.transparent,
+          titleTextStyle: toolbarTitle,
+          scrolledUnderElevation: 0,
           surfaceTintColor: Colors.transparent,
           toolbarHeight: toolbarHeight,
+          titleSpacing: 0,
           leading: IconButton(
             tooltip: backLabel,
             icon: const BackButtonIcon(),
             onPressed: saving ? null : goBack,
           ),
-          title: subtitle == null ? Text(title, maxLines: 1, overflow: TextOverflow.ellipsis) : Column(
+          title: subtitle == null ? Text(title) : Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(subtitle, style: Theme.of(context).textTheme.bodySmall,
-                maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(title),
+              Text(subtitle, style: toolbarSubtitle),
             ],
           ),
           actions: [
@@ -277,7 +280,9 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             child: content,
           )),
         )),
-      )) : content,
+      );
+        }),
+      ) : content,
     );
   }
 }
@@ -291,39 +296,36 @@ class SettingControl extends StatelessWidget {
     required this.write, required this.action});
   String get id => _str(setting['key']);
   @override Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final summary = _str(setting['summary']), title = _str(setting['title']);
-    final colors = Theme.of(context).colorScheme;
     if (setting['kind'] == 'compactChoice') {
       return CompactSettingChoice(setting: setting, enabled: enabled,
         onChanged: (value) => write(id, value));
     }
     if (setting['kind'] == 'toggle') {
-      return SwitchListTile(contentPadding: EdgeInsets.zero,
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: summary.isEmpty ? null : Text(summary),
+      return SettingsSwitch(title: title, description: summary,
         value: setting['value'] == true, onChanged: enabled ? (v) => write(id, v) : null);
     }
     if (setting['kind'] == 'action') {
-      return ListTile(contentPadding: EdgeInsets.zero, enabled: enabled,
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: summary.isEmpty ? null : Text(summary),
-        trailing: const Icon(Icons.chevron_right), onTap: enabled ? () => action(id) : null);
+      return SettingsRow(title: title, description: summary, enabled: enabled,
+        trailing: const Icon(Icons.chevron_right), onTap: () => action(id));
     }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(title, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+    if (setting['kind'] == 'slider') {
+      return InlineSettingSlider(setting: setting, enabled: enabled, write: write);
+    }
+    return Padding(padding: const EdgeInsets.symmetric(vertical: SettingsStyle.rowPadding),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: SettingsStyle.title),
       if (summary.isNotEmpty) ...[
-        const SizedBox(height: 5),
-        Text(summary, style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant, height: 1.4)),
+        const SizedBox(height: SettingsStyle.descriptionGap),
+        Text(summary, style: SettingsStyle.supporting(context)),
       ],
-      const SizedBox(height: 12),
+      const SizedBox(height: SettingsStyle.headingGap),
       switch (setting['kind']) {
-        'slider' => InlineSettingSlider(setting: setting, enabled: enabled, write: write),
         'choice' => InlineSettingChoice(setting: setting, enabled: enabled, write: write),
         'text' => InlineSettingText(setting: setting, enabled: enabled, write: write),
         _ => const SizedBox.shrink(),
       }
-    ]);
+    ]));
   }
 }
 
@@ -358,13 +360,36 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
   }
   @override Widget build(BuildContext context) {
     final s = widget.setting;
-    final colors = Theme.of(context).colorScheme;
     final min = _int(s['min']).toDouble(), max = _int(s['max'], 100).toDouble();
     final step = _int(s['step'], 1).clamp(1, 10000000);
     final raw = drag ?? _int(s['value']).toDouble();
     final suffix = _str(s['suffix']);
     final divisions = ((max - min) / step).round().clamp(1, 10000).toInt();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final title = _str(s['title']);
+    final summary = _str(s['summary']);
+    final value = TextButton.icon(
+      onPressed: widget.enabled ? () => setState(() {
+        controller.text = display(raw); editing = true; error = null;
+      }) : null,
+      icon: const Icon(Icons.edit_outlined, size: 16),
+      label: Text(display(raw) + (suffix.isEmpty ? '' : ' ' + suffix),
+        style: SettingsStyle.number(context).copyWith(
+          color: widget.enabled ? null : Theme.of(context).disabledColor)),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48), padding: EdgeInsets.zero),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: SettingsStyle.headingGap),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (editing)
+        Padding(padding: const EdgeInsets.symmetric(vertical: SettingsStyle.rowPadding),
+          child: Text(title, style: SettingsStyle.title))
+      else
+        LayoutBuilder(builder: (context, bounds) => Row(children: [
+          Expanded(child: Text(title, style: SettingsStyle.title)),
+          const SizedBox(width: SettingsStyle.trailingGap),
+          ConstrainedBox(constraints: BoxConstraints(maxWidth: bounds.maxWidth * .48), child: value),
+        ])),
+      if (summary.isNotEmpty) Text(summary, style: SettingsStyle.supporting(context)),
       if (editing) ...[
         TextField(controller: controller, autofocus: true, enabled: widget.enabled,
           keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
@@ -374,28 +399,45 @@ class _InlineSettingSliderState extends State<InlineSettingSlider> {
           TextButton(onPressed: () => setState(() { editing = false; error = null; }), child: const Text('Cancel')),
           FilledButton(onPressed: widget.enabled ? apply : null, child: const Text('Apply')),
         ]),
-      ] else Align(alignment: Alignment.centerRight, child: TextButton.icon(
-        onPressed: widget.enabled ? () => setState(() {
-          controller.text = display(raw); editing = true; error = null;
-        }) : null,
-        icon: const Icon(Icons.edit_outlined, size: 16),
-        label: Text(display(raw) + (suffix.isEmpty ? '' : ' ' + suffix),
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: colors.primary)),
-      )),
-      Slider(value: raw.clamp(min, max).toDouble(), min: min, max: max > min ? max : min + 1,
-        divisions: divisions,
-        onChanged: widget.enabled && !editing ? (v) => setState(() => drag = v) : null,
-        onChangeEnd: widget.enabled && !editing ? (v) async {
-          final value = (min + ((v-min)/step).round()*step).clamp(min,max).round();
-          await widget.write(_str(s['key']), value);
-          if (mounted) setState(() => drag = null);
-        } : null,
-      ),
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Text(display(min), style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
-        Text(display(max), style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
-      ]),
-    ]);
+      ],
+      // Keep visible endpoint labels centred on the exact track endpoints.
+      LayoutBuilder(builder: (context, constraints) {
+        final labels = [display(min), display(max)];
+        final style = SettingsStyle.supporting(context, size: 12);
+        final measure = TextPainter(textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context));
+        var gutter = 16.0;
+        for (final label in labels) {
+          measure.text = TextSpan(text: label, style: style);
+          measure.layout();
+          if (measure.width / 2 + 2 > gutter) gutter = measure.width / 2 + 2;
+        }
+        measure.dispose();
+        gutter = gutter.clamp(0.0, constraints.maxWidth / 4);
+        return Column(children: [
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(trackShape: ResolutionTrackShape(gutter)),
+            child: SizedBox(height: SettingsStyle.touch,
+              child: Slider(padding: EdgeInsets.zero,
+                value: raw.clamp(min, max).toDouble(), min: min, max: max > min ? max : min + 1,
+                divisions: divisions,
+                onChanged: widget.enabled && !editing ? (v) => setState(() => drag = v) : null,
+                onChangeEnd: widget.enabled && !editing ? (v) async {
+                  final value = (min + ((v-min)/step).round()*step).clamp(min,max).round();
+                  await widget.write(_str(s['key']), value);
+                  if (mounted) setState(() => drag = null);
+                } : null,
+              ),
+            ),
+          ),
+          Row(children: [
+            SizedBox(width: gutter * 2, child: Text(labels.first, textAlign: TextAlign.center, style: style)),
+            const Spacer(),
+            SizedBox(width: gutter * 2, child: Text(labels.last, textAlign: TextAlign.center, style: style)),
+          ]),
+        ]);
+      }),
+    ]));
   }
 }
 
@@ -458,27 +500,8 @@ class _InlineSettingChoiceState extends State<InlineSettingChoice> {
     final x = double.tryParse(a), y = double.tryParse(b);
     return x != null && y != null ? x == y : a == b;
   }
-  Widget radio(String title, bool selected, VoidCallback? onTap, {String? subtitle}) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(padding: const EdgeInsets.only(bottom: 5), child: Semantics(
-      selected: selected, button: true,
-      child: Material(color: selected ? colors.primary.withValues(alpha: .10) : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(borderRadius: BorderRadius.circular(10), onTap: onTap,
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-            child: Row(children: [
-              Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                color: selected ? colors.primary : colors.onSurfaceVariant, size: 21),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: onTap == null ? colors.onSurfaceVariant : colors.onSurface)),
-                if (subtitle != null) Text(subtitle, style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12)),
-              ])),
-            ])),
-        )),
-    ));
-  }
+  Widget radio(String title, bool selected, VoidCallback? onTap, {String? subtitle}) =>
+      SettingsRadio(title: title, description: subtitle, selected: selected, onTap: onTap);
   Future<void> apply() async {
     final ok = await widget.write(customKey, controller.text);
     if (mounted && ok) setState(() => editing = false);
@@ -491,6 +514,7 @@ class _InlineSettingChoiceState extends State<InlineSettingChoice> {
     final warn = isCustom || options.any((option) =>
       option['warning'] == true && _str(option['value']) == current);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ...settingsSeparated([
       for (final option in options)
         if (customKey.isEmpty || !matches(_str(option['value']), custom))
           radio(_str(option['label']), !editing && current == _str(option['value']),
@@ -498,7 +522,9 @@ class _InlineSettingChoiceState extends State<InlineSettingChoice> {
               setState(() { editing = false; resolutionSeed = null; });
               widget.write(_str(s['key']), _str(option['value']));
             } : null),
+      ]),
       if (customKey.isNotEmpty) ...[
+        if (options.any((o) => !matches(_str(o['value']), custom))) const SettingsDivider(),
         radio(resolution ? 'Custom resolution' : 'Custom refresh rate', editing || isCustom,
           widget.enabled ? () {
             if (resolution) {

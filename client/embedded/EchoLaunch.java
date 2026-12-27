@@ -148,21 +148,64 @@ public final class EchoLaunch {
         bars.hide(WindowInsetsCompat.Type.systemBars());
     }
 
+    public static void applyEnglish(Activity activity) {
+        android.content.res.Configuration config =
+            new android.content.res.Configuration(activity.getResources().getConfiguration());
+        config.setLocale(java.util.Locale.ENGLISH);
+        activity.getResources().updateConfiguration(config, activity.getResources().getDisplayMetrics());
+    }
+
     public static boolean usesCameraCutout(Activity activity) {
         return isManaged(activity) && activity.getIntent().getBooleanExtra(EchoDisplay.USE_CUTOUT, false);
     }
 
     public static void applyPlaybackCutout(Activity activity, boolean fullscreen) {
         if (!isManaged(activity)) return;
-        EchoDisplay.apply(activity.getWindow(), fullscreen, usesCameraCutout(activity),
+        boolean includeWindowCutout = fullscreen &&
+            (usesCameraCutout(activity) || EchoDisplay.supportsCutoutFit());
+        EchoDisplay.apply(activity.getWindow(), fullscreen, includeWindowCutout,
             android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT);
-        if (fullscreen && usesCameraCutout(activity))
+        if (includeWindowCutout) {
             WindowCompat.setDecorFitsSystemWindows(activity.getWindow(), false);
+            activity.getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        }
+    }
+
+    public static final class PlaybackViewport {
+        private final EchoDisplay.PlaybackPlacement placement;
+        private final com.limelight.ui.StreamContainer video;
+        private double aspect;
+
+        private PlaybackViewport(Activity activity, com.limelight.ui.StreamContainer video, double aspect) {
+            this.video = video;
+            this.aspect = aspect;
+            this.placement = new EchoDisplay.PlaybackPlacement(activity, video, aspect,
+                usesCameraCutout(activity));
+        }
+
+        public void formatChanged(int width, int height) {
+            if (width <= 0 || height <= 0) return;
+            double next = (double) width / height;
+            if (aspect == next) return;
+            aspect = next;
+            video.setDesiredAspectRatio(aspect);
+            placement.updateAspect(aspect);
+        }
+
+        public void refresh() { placement.refresh(); }
+        public void close() { placement.close(); }
+    }
+
+    public static PlaybackViewport playbackViewport(Activity activity, boolean fullscreen,
+            com.limelight.ui.StreamContainer stream, double aspect) {
+        if (!fullscreen || !isManaged(activity) || !EchoDisplay.supportsCutoutFit()) return null;
+        return new PlaybackViewport(activity, stream, aspect);
     }
 
     public static android.widget.FrameLayout virtualControlParent(Activity activity,
             android.widget.FrameLayout root) {
-        return usesCameraCutout(activity) ? EchoDisplay.safeControls(root) : root;
+        return isManaged(activity) && (usesCameraCutout(activity) || EchoDisplay.supportsCutoutFit())
+            ? EchoDisplay.safeControls(root) : root;
     }
 
     public static void inherit(Activity from, Intent to) {

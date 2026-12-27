@@ -1,3 +1,4 @@
+import 'settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +16,6 @@ class ArtworkSettings extends StatefulWidget {
 class _ArtworkSettingsState extends State<ArtworkSettings> {
   final _key = TextEditingController();
   bool _busy = false;
-  bool _showKey = false;
   String? _message;
 
   @override
@@ -59,13 +59,11 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: widget.catalog,
-        builder: (context, _) => ExpansionTile(
-          key: const PageStorageKey('game-artwork-expansion'),
-          tilePadding: EdgeInsets.zero,
-          leading: const Icon(Icons.image_outlined),
-          title: const Text('Game Artwork'),
-          subtitle: const Text('Steam and optional SteamGridDB artwork'),
-          children: [
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: SettingsStyle.rowPadding),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('SteamGridDB API key', style: SettingsStyle.title),
+            const SizedBox(height: SettingsStyle.descriptionGap),
             Align(
                 alignment: Alignment.centerLeft,
                 child: Text(switch (widget.catalog.connection) {
@@ -74,23 +72,17 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                   ArtworkConnection.invalid => 'SteamGridDB rejected the key',
                   ArtworkConnection.unavailable =>
                     'Could not reach SteamGridDB',
-                })),
+                }, style: SettingsStyle.supporting(context))),
             const SizedBox(height: 8),
             TextField(
               key: const PageStorageKey('steamgriddb-key-field'),
               controller: _key,
               enabled: !_busy,
-              obscureText: !_showKey,
+              obscureText: true,
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(
-                labelText: 'SteamGridDB API key',
-                suffixIcon: IconButton(
-                  tooltip: _showKey ? 'Hide API key' : 'Show API key',
-                  onPressed: () => setState(() => _showKey = !_showKey),
-                  icon:
-                      Icon(_showKey ? Icons.visibility_off : Icons.visibility),
-                ),
+                labelText: 'API key',
               ),
             ),
             Wrap(spacing: 8, children: [
@@ -113,7 +105,6 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                             await widget.catalog.removeKey();
                             if (mounted) {
                               _key.clear();
-                              _showKey = false;
                             }
                           }),
                   child: const Text('Remove key')),
@@ -127,7 +118,7 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
                   child: const Text('Clear artwork cache')),
             ]),
             if (_message != null) Text(_message!, semanticsLabel: _message),
-          ],
+          ]),
         ),
       );
 }

@@ -13,6 +13,7 @@ class PreviewControls extends StatefulWidget {
     required this.onToggle,
     this.physicalController = false,
     this.safeInsets = EdgeInsets.zero,
+    this.videoBounds,
   });
 
   static const cell = 72.0;
@@ -22,6 +23,7 @@ class PreviewControls extends StatefulWidget {
   final VoidCallback onToggle;
   final bool physicalController;
   final EdgeInsets safeInsets;
+  final Rect Function(Size)? videoBounds;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -98,7 +100,7 @@ class _PreviewControlsState extends State<PreviewControls> {
           final length = count * extent;
           final width =
               math.min(viewport.height * widget.aspectRatio, viewport.width);
-          final video = Rect.fromCenter(
+          final video = widget.videoBounds?.call(viewport.size) ?? Rect.fromCenter(
               center: viewport.center,
               width: width,
               height: width / widget.aspectRatio);

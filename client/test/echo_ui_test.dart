@@ -38,6 +38,44 @@ void main() {
     expect(find.text('Hollow Knight'), findsOneWidget);
     expect(find.text('Cyberpunk 2077'), findsNothing);
   });
+  testWidgets('Light mode persists and updates the open glass settings in place', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 1230);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final settings = find.byTooltip('Settings');
+    final panel = find.byKey(const ValueKey('android-settings-panel'));
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    final interface = find.text('Interface');
+    await tester.ensureVisible(interface);
+    await tester.tap(interface);
+    await tester.pumpAndSettle();
+    final element = tester.element(panel);
+    final bounds = tester.getRect(panel);
+    expect(Theme.of(element).scaffoldBackgroundColor, Colors.black);
+    final toggle = find.text('Light mode');
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.element(panel), same(element));
+    expect(tester.getRect(panel), bounds);
+    expect(Theme.of(element).brightness, Brightness.light);
+    expect(find.text('SteamGridDB API key'), findsOneWidget);
+    expect(find.descendant(of: panel, matching: find.byType(BackdropFilter)), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.byTooltip('Settings'))).brightness, Brightness.light);
+  });
+
   Future<void> finishGamePageMotion(WidgetTester tester) async {
     await tester.pump();
     await tester.pump();

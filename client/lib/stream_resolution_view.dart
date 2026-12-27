@@ -1,6 +1,8 @@
+import 'settings_components.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 
 import 'stream_resolution.dart';
@@ -39,7 +41,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   bool _decoderUnsupported = false;
 
   Dimensions? get effective =>
-      _decoderSize ?? choice.effective(settings.sizeFor(posture));
+      _decoderSize ?? settings.effectiveChoice(choice, posture);
 
   StreamResolutionSettings get settings => widget.settings;
   late bool _lastCutout;
@@ -88,7 +90,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
   }
 
   void _syncText() {
-    final candidate = choice.effective(settings.sizeFor(posture));
+    final candidate = settings.effectiveChoice(choice, posture);
     final native =
         choice.native && widget.fitDecoder != null && candidate != null;
     final request = native ? (choice.ratio, candidate) : null;
@@ -158,6 +160,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
         controller: controller,
         focusNode: focus,
         enabled: enabled,
+        style: enabled ? SettingsStyle.number(context) : SettingsStyle.title,
         keyboardType: TextInputType.number,
         inputFormatters: [
           FilteringTextInputFormatter.digitsOnly,
@@ -176,30 +179,20 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
     final display = settings.sizeFor(posture);
     final effective = this.effective;
     final foldable = settings.activePosture != null;
-    final fit = display == null
-        ? null
-        : applyBoxFit(BoxFit.contain, Size(selected.ratio.aspect, 1), display)
-            .destination;
+    final videoAspect = effective == null ? selected.ratio.aspect : effective.$1 / effective.$2;
+    final fit = settings.fittedVideo(posture, videoAspect);
     final occupancy = fit == null || display == null
         ? null
-        : (100 * fit.width * fit.height / (display.width * display.height))
-            .round();
+        : (100 * fit.width * fit.height / (display.width * display.height)).round();
 
-    return Material(
-      key: const ValueKey('resolution-card'),
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: colors.outline.withValues(alpha: .75)),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return Column(
+      key: const ValueKey('resolution-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text('Resolution', style: theme.textTheme.titleMedium),
+            padding: const EdgeInsets.only(
+                top: SettingsStyle.headingGap, bottom: SettingsStyle.headingGap),
+            child: Text('Resolution', style: SettingsStyle.heading(context)),
           ),
           if (foldable && settings.separate) ...[
             Center(
@@ -231,15 +224,28 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
                   aspectRatio: display.aspectRatio,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: ColoredBox(
-                        color: Colors.black,
-                        child: Center(
-                          child: AspectRatio(
+                    child: LayoutBuilder(builder: (context, limits) {
+                      final w = limits.maxWidth / display.width;
+                      final h = limits.maxHeight / display.height;
+                      final video = fit!;
+                      final cutouts = settings.geometryFor(posture)?.cutouts ?? const <Rect>[];
+                      return Stack(fit: StackFit.expand, children: [
+                        const ColoredBox(color: Colors.black),
+                        Positioned.fromRect(
+                          rect: Rect.fromLTRB(video.left * w, video.top * h,
+                              video.right * w, video.bottom * h),
+                          child: KeyedSubtree(
                             key: const ValueKey('resolution-preview-image'),
-                            aspectRatio: selected.ratio.aspect,
                             child: widget.artwork,
                           ),
-                        )),
+                        ),
+                        if (cutouts.isNotEmpty)
+                          CustomPaint(
+                            key: const ValueKey('resolution-cutout-preview'),
+                            painter: _CutoutPainter(display, cutouts),
+                          ),
+                      ]);
+                    }),
                   ),
                 ),
               ),
@@ -254,14 +260,14 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
           if (effective != null)
             Text('${effective.$1} × ${effective.$2}',
                 textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium),
+                style: SettingsStyle.title),
           Text(
               [
                 selected.ratio.label,
                 if (occupancy != null) '$occupancy% of display'
               ].join(' · '),
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall),
+              style: SettingsStyle.supporting(context, size: 12)),
           if (foldable && !settings.separate)
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -271,19 +277,27 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _save(settings.enableProfiles),
             ),
-          const SizedBox(height: 16),
-          Text('Aspect ratio', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          RadioGroup<StreamRatio>(
-            groupValue: selected.ratio,
-            onChanged: (value) {
-              if (value != null) _select(choice.select(value));
-            },
-            child: Column(children: [
-              for (final ratio in StreamRatio.values) _RatioRow(ratio: ratio),
-            ]),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: SettingsStyle.headingGap),
+          Text('Aspect ratio', style: SettingsStyle.heading(context)),
+          const SizedBox(height: SettingsStyle.headingGap),
+          Row(children: [
+            Expanded(child: SegmentedButton<StreamRatio>(
+              showSelectedIcon: false,
+              expandedInsets: EdgeInsets.zero,
+              style: SegmentedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, SettingsStyle.touch),
+                textStyle: theme.textTheme.bodyLarge!.merge(SettingsStyle.radio),
+              ),
+              segments: [
+                for (final ratio in StreamRatio.values)
+                  ButtonSegment(value: ratio, label: Text(ratio.label, key: ValueKey(ratio.label))),
+              ],
+              selected: {selected.ratio},
+              onSelectionChanged: (values) => _select(choice.select(values.single)),
+            )),
+          ]),
+          const SizedBox(height: SettingsStyle.headingGap),
           Row(children: [
             _field('Width', _width, _widthFocus, !selected.native, true),
             const Padding(
@@ -292,9 +306,8 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             _field('Height', _height, _heightFocus, !selected.native, false),
           ]),
           const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Native resolution'),
+          SettingsSwitch(
+            title: 'Native resolution',
             value: selected.native,
             onChanged: (value) {
               FocusScope.of(context).unfocus();
@@ -310,12 +323,10 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             },
           ),
           if (settings.hasCameraCutout)
-            SwitchListTile(
+            SettingsSwitch(
               key: const ValueKey('use-camera-cutout'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Use camera cutout'),
-              subtitle: const Text(
-                  'Extend fullscreen video into the camera cutout area.'),
+              title: 'Use camera cutout',
+              description: 'Extend fullscreen video into the camera cutout area.',
               value: settings.useCameraCutout,
               onChanged: (value) =>
                   _save(() => settings.setUseCameraCutout(value)),
@@ -327,33 +338,43 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(_error!, style: TextStyle(color: colors.error))),
-        ]),
-      ),
+      ],
     );
   }
 }
 
-class _RatioRow extends StatelessWidget {
-  const _RatioRow({required this.ratio});
-  final StreamRatio ratio;
+class _CutoutPainter extends CustomPainter {
+  const _CutoutPainter(this.display, this.cutouts);
+  final Size display;
+  final List<Rect> cutouts;
 
   @override
-  Widget build(BuildContext context) => RadioListTile<StreamRatio>(
-        value: ratio,
-        key: ValueKey(ratio.label),
-        controlAffinity: ListTileControlAffinity.leading,
-        contentPadding: EdgeInsets.zero,
-        title: Row(children: [
-          Text(ratio.label, maxLines: 1),
-          const SizedBox(width: 8),
-          Expanded(
-              child: Text(ratio.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: Theme.of(context).textTheme.bodyMedium)),
-        ]),
-      );
+  void paint(Canvas canvas, Size size) {
+    final x = size.width / display.width, y = size.height / display.height;
+    final fill = Paint()..color = Colors.black;
+    final outline = Paint()
+      ..color = const Color(0x8c969696)
+      ..style = PaintingStyle.stroke;
+    for (final cutout in cutouts) {
+      var rect = Rect.fromLTRB(cutout.left * x, cutout.top * y,
+          cutout.right * x, cutout.bottom * y);
+      final shorter = math.min(rect.width, rect.height);
+      if (shorter <= 0) continue;
+      if (math.max(rect.width, rect.height) / shorter <= 1.2) {
+        rect = Rect.fromCenter(center: rect.center, width: shorter, height: shorter);
+      }
+      final radius = shorter / 2;
+      final stroke = math.min(1.0, radius);
+      outline.strokeWidth = stroke;
+      canvas.drawRRect(RRect.fromRectXY(rect, radius, radius), fill);
+      final border = rect.deflate(stroke / 2);
+      canvas.drawRRect(RRect.fromRectXY(border, radius - stroke / 2, radius - stroke / 2), outline);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CutoutPainter oldDelegate) =>
+      display != oldDelegate.display || !listEquals(cutouts, oldDelegate.cutouts);
 }
 
 class ResolutionPresetSlider extends StatelessWidget {
@@ -374,7 +395,7 @@ class ResolutionPresetSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final style = theme.textTheme.labelSmall!;
+    final style = SettingsStyle.supporting(context, size: 12);
     // Every ratio uses four labels of the same measured maximum width.
     final scaler = MediaQuery.textScalerOf(context);
     final measure = TextPainter(

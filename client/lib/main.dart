@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'android_layout.dart';
 import 'ambient_spill.dart';
@@ -20,42 +21,61 @@ import 'game_detail_layout.dart';
 import 'preview_controls.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
+import 'settings_components.dart';
 import 'resolution_fields.dart';
 import 'stream_resolution.dart';
 import 'stream_resolution_view.dart';
 
 void main() => runApp(const EchoApp());
-class EchoApp extends StatelessWidget {
-  const EchoApp({super.key, this.catalog});
-  final GameCatalog? catalog;
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Nightshift Echo',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark, useMaterial3: true,
-      scaffoldBackgroundColor: ink,
-      colorScheme: const ColorScheme.dark(
-        primary: accent, onPrimary: ink, surface: surface,
-        secondary: green, onSurface: Color(0xfff1f2f6),
-        outline: edge, error: Color(0xffffa7a7),
-        surfaceContainerLow: surface,
-        surfaceContainer: surface,
-        surfaceContainerHigh: raised,
-        surfaceContainerHighest: raised,
-        errorContainer: closeActionColor,
-        onErrorContainer: closeActionText,
+SystemUiOverlayStyle echoSystemBars(bool light) => SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  systemNavigationBarColor: Colors.transparent,
+  statusBarIconBrightness: light ? Brightness.dark : Brightness.light,
+  systemNavigationBarIconBrightness: light ? Brightness.dark : Brightness.light,
+  statusBarBrightness: light ? Brightness.light : Brightness.dark,
+);
+
+ThemeData echoTheme({bool light = false}) {
+  final p = light ? EchoColors.light : EchoColors.dark;
+  final brightness = light ? Brightness.light : Brightness.dark;
+  return ThemeData(
+      brightness: brightness, useMaterial3: true,
+      scaffoldBackgroundColor: p.ink,
+      colorScheme: ColorScheme.fromSeed(seedColor: p.accent, brightness: brightness).copyWith(
+        primary: p.accent, onPrimary: light ? const Color(0xfffafaff) : p.ink, surface: p.surface,
+        secondary: p.green, onSurface: p.foreground,
+        secondaryContainer: light ? const Color(0xffcbe8d9) : p.green,
+        onSecondaryContainer: light ? const Color(0xff153f30) : p.ink,
+        onSurfaceVariant: p.secondaryText, outline: p.edge, error: p.error,
+        surfaceContainerLow: p.surface,
+        surfaceContainer: p.surface,
+        surfaceContainerHigh: p.raised,
+        surfaceContainerHighest: p.raised,
+        errorContainer: p.closeActionColor,
+        onErrorContainer: p.closeActionText,
       ),
-      dividerColor: edge,
-      appBarTheme: const AppBarTheme(backgroundColor: ink, surfaceTintColor: Colors.transparent),
-      cardTheme: const CardThemeData(color: surface, surfaceTintColor: Colors.transparent),
-      dialogTheme: const DialogThemeData(backgroundColor: panelMaterial, surfaceTintColor: Colors.transparent),
-      popupMenuTheme: const PopupMenuThemeData(color: panelMaterial, surfaceTintColor: Colors.transparent),
-      bottomSheetTheme: const BottomSheetThemeData(backgroundColor: panelMaterial, surfaceTintColor: Colors.transparent),
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.disabled) ? p.foreground.withValues(alpha: .10)
+            : states.contains(WidgetState.selected) ? p.accent : p.raised),
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.disabled) ? p.foreground.withValues(alpha: .30)
+            : states.contains(WidgetState.selected)
+                ? (light ? Colors.white : p.ink) : p.secondaryText),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.selected) ? Colors.transparent : p.secondaryText.withValues(alpha: .55)),
+      ),
+      dividerColor: p.edge,
+      appBarTheme: AppBarTheme(backgroundColor: p.ink, surfaceTintColor: Colors.transparent,
+          systemOverlayStyle: echoSystemBars(light)),
+      cardTheme: CardThemeData(color: p.surface, surfaceTintColor: Colors.transparent),
+      dialogTheme: DialogThemeData(backgroundColor: p.panelMaterial, surfaceTintColor: Colors.transparent),
+      popupMenuTheme: PopupMenuThemeData(color: p.panelMaterial, surfaceTintColor: Colors.transparent),
+      bottomSheetTheme: BottomSheetThemeData(backgroundColor: p.panelMaterial, surfaceTintColor: Colors.transparent),
       inputDecorationTheme: InputDecorationTheme(
-        filled: true, fillColor: surface, contentPadding: const EdgeInsets.symmetric(vertical: 15, horizontal: 15),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: edge)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: edge)),
+        filled: true, fillColor: p.surface, contentPadding: const EdgeInsets.symmetric(vertical: 15, horizontal: 15),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: p.edge)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: p.edge)),
       ),
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
         minimumSize: const Size(96, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -63,20 +83,68 @@ class EchoApp extends StatelessWidget {
       )),
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
         minimumSize: const Size(96, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        side: const BorderSide(color: edge),
+        side: BorderSide(color: p.edge),
       )),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: surface, indicatorColor: raised, labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: p.surface, indicatorColor: p.raised, labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      ),
+    );
+}
+
+class EchoApp extends StatefulWidget {
+  const EchoApp({super.key, this.catalog});
+  final GameCatalog? catalog;
+
+  @override
+  State<EchoApp> createState() => _EchoAppState();
+}
+
+class _EchoAppState extends State<EchoApp> {
+  static const _themeKey = 'echo.lightMode';
+  bool light = false;
+  bool _edited = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreTheme());
+  }
+
+  Future<void> _restoreTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted && !_edited && prefs.getBool(_themeKey) == true) {
+      setState(() => light = true);
+    }
+  }
+
+  Future<void> _setLight(bool value) async {
+    _edited = true;
+    setState(() => light = value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_themeKey, value);
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Nightshift Echo',
+    locale: const Locale('en'),
+    debugShowCheckedModeBanner: false,
+    theme: echoTheme(light: light),
+    themeAnimationDuration: Duration.zero,
+    builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+      value: echoSystemBars(light),
+      child: EchoThemePreference(
+        light: light, onChanged: _setLight,
+        child: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.gameButtonB): DismissIntent(),
+          },
+          child: child!,
+        ),
       ),
     ),
-    builder: (context, child) => Shortcuts(
-      shortcuts: const <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.gameButtonB): DismissIntent(),
-      },
-      child: child!,
-    ),
-    home: EchoScreen(catalog: catalog),
+    home: EchoScreen(catalog: widget.catalog),
   );
 }
 
@@ -213,12 +281,7 @@ class _EchoScreenState extends State<EchoScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _measureResolutionDisplay(onlyIfChanged: true);
-    final locale = View.of(context).platformDispatcher.locale.languageCode;
-    catalog.language = switch (locale) {
-      'de' => 'german', 'fr' => 'french', 'es' => 'spanish', 'it' => 'italian',
-      'pt' => 'portuguese', 'ru' => 'russian', 'pl' => 'polish', 'ja' => 'japanese',
-      'ko' => 'koreana', 'zh' => 'schinese', _ => 'english',
-    };
+    catalog.language = 'english';
     if (!_catalogStarted) {
       _catalogStarted = true;
       if (demo) unawaited(catalog.warm(games));
@@ -251,8 +314,23 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  bool _lastCutoutPreference = false;
+  StreamRatio? _displayedResolutionRatio;
+  DisplayGeometry? _lastResolutionGeometry;
+
   void _resolutionChanged() {
-    if (mounted) setState(() => detailQuality = null);
+    if (!mounted) return;
+    final previous = _lastCutoutPreference;
+    final sameDisplay = _lastResolutionGeometry == resolutionSettings.activeGeometry;
+    _lastResolutionGeometry = resolutionSettings.activeGeometry;
+    _lastCutoutPreference = resolutionSettings.useCameraCutout;
+    final aspect = _displayedResolutionRatio?.aspect;
+    if (sameDisplay && previous != _lastCutoutPreference && aspect != null &&
+        resolutionSettings.fittedVideo(_resolutionPosture, aspect, includeCutout: previous) ==
+            resolutionSettings.fittedVideo(_resolutionPosture, aspect)) {
+      return;
+    }
+    setState(() => detailQuality = null);
   }
 
   void _catalogChanged() {
@@ -894,7 +972,8 @@ class _EchoScreenState extends State<EchoScreen>
     if (demo && !embeddedStreaming) {
       final from = demoStreamFormat(game);
       final choice = _demoResolutionChoice(game);
-      final size = choice.effective(resolutionSettings.display);
+      _displayedResolutionRatio = choice.ratio;
+      final size = resolutionSettings.effectiveChoice(choice, _resolutionPosture);
       final preferences = DemoSettingsInventory(demoSettings, game: game.id);
       final encoding = switch (await preferences.effective('video_format')) {
         'forceav1' => 'AV1', 'forceh265' => 'HEVC', 'neverh265' => 'H.264', _ => 'Auto',
@@ -911,8 +990,9 @@ class _EchoScreenState extends State<EchoScreen>
         ? ResolutionChoice.legacy(oldSize) : null;
     final choice = resolutionSettings.choice(id, _resolutionPosture, legacy: legacy,
       inherit: quality['resolutionOverridden'] != true);
+    _displayedResolutionRatio = choice.ratio;
     var size = androidLayout
-        ? choice.effective(resolutionSettings.display) ?? oldSize : oldSize;
+        ? resolutionSettings.effectiveChoice(choice, _resolutionPosture) ?? oldSize : oldSize;
     if (androidLayout && choice.native) {
       try {
         size = await resolutionSettings.fitDecoder(id, choice.ratio, size);
@@ -1109,7 +1189,7 @@ class _EchoScreenState extends State<EchoScreen>
       context: context,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: 620),
-      backgroundColor: panelMaterial,
+      backgroundColor: EchoColors.of(context).panelMaterial,
       builder: (context) => SafeArea(child: ListenableBuilder(
         listenable: catalog,
         builder: (context, _) => gameDetails(
@@ -1144,7 +1224,7 @@ class _EchoScreenState extends State<EchoScreen>
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(
-                color: edge, borderRadius: BorderRadius.circular(3)))),
+                color: EchoColors.of(context).edge, borderRadius: BorderRadius.circular(3)))),
               const SizedBox(height: 12),
               ClipRect(
                 child: AspectRatio(aspectRatio: 16 / 9, child: GameArtwork(game: game,
@@ -1210,7 +1290,7 @@ class _EchoScreenState extends State<EchoScreen>
               if (error != null) Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                 child: Row(children: [
                   const Icon(Icons.info_outline, color: Colors.orangeAccent, size: 18),
-                  const SizedBox(width: 8), Expanded(child: Text(error!, style: const TextStyle(color: Colors.orangeAccent))),
+                  const SizedBox(width: 8), Expanded(child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
                   if (demo && demoRetry != null)
                     TextButton(onPressed: () => play(demoRetry!), child: const Text('Retry')),
                   IconButton(tooltip: 'Dismiss', onPressed: () => setState(() { error = null; demoRetry = null; }), icon: const Icon(Icons.close, size: 18)),
@@ -1248,7 +1328,7 @@ class _EchoScreenState extends State<EchoScreen>
           tooltip: 'Favourites',
           isSelected: favouritesOnly,
           icon: const Icon(Icons.favorite_border),
-          selectedIcon: const Icon(Icons.favorite, color: accent),
+          selectedIcon: Icon(Icons.favorite, color: EchoColors.of(context).accent),
           onPressed: () => setState(() => favouritesOnly = !favouritesOnly),
         )
       : FilterChip(
@@ -1260,8 +1340,9 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget buildAndroid(BuildContext context) {
     final media = MediaQuery.of(context);
-    final extendDemo = demoFullscreen && resolutionSettings.useCameraCutout &&
-        resolutionSettings.activeGeometry?.hasCutout == true;
+    final display = resolutionSettings.activeGeometry;
+    final extendDemo = demoFullscreen && display?.hasCutout == true &&
+        (resolutionSettings.useCameraCutout || display!.edgeToEdgeCutoutFit);
     return Scaffold(body: Stack(key: launchViewportKey, fit: StackFit.expand, children: [
       ExcludeFocus(excluding: initialLaunchPhase != null,
         child: SafeArea(
@@ -1356,7 +1437,7 @@ class _EchoScreenState extends State<EchoScreen>
             Positioned.fill(child: AnimatedBuilder(
               animation: gamePageAnimation,
               child: Stack(children: [
-                const Positioned.fill(child: ColoredBox(color: ink)),
+                Positioned.fill(child: ColoredBox(color: EchoColors.of(context).ink)),
                 Positioned.fromRect(
                   rect: window.viewport,
                   child: androidGamePage(selected, quality!, window.primary),
@@ -1395,7 +1476,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget androidLibrarySearch() => ColoredBox(
-    color: ink,
+    color: EchoColors.of(context).ink,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(children: [
@@ -1555,7 +1636,7 @@ class _EchoScreenState extends State<EchoScreen>
                 clipBehavior: Clip.antiAlias,
                 child: Stack(fit: StackFit.expand, children: [
                   Positioned.fill(child: OriginMaterial(
-                    active: materialsActive && !demoFullscreen,
+                    active: materialsActive && !demoFullscreen && !settingsOpen,
                   )),
                   if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
                     ignoring: expanded,
@@ -1612,7 +1693,7 @@ class _EchoScreenState extends State<EchoScreen>
         splashColor: Colors.white12,
         minTileHeight: active == null ? null : originCardHeight,
         titleAlignment: active == null ? null : ListTileTitleAlignment.center,
-        leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? green : secondaryText),
+        leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(active == null
             ? (hasOrigin ? status : 'Find or pair a PC')
@@ -1711,7 +1792,7 @@ class _EchoScreenState extends State<EchoScreen>
     final rowHeight = (titleHeight * 2 + developerHeight + 12).clamp(60.0, double.infinity);
     return ColoredBox(
       key: const ValueKey('compact-library-search'),
-      color: ink,
+      color: EchoColors.of(context).ink,
       child: Column(children: [
         Padding(padding: const EdgeInsets.fromLTRB(8, 2, 12, 4), child: Row(children: [
           IconButton(tooltip: 'Back from search', icon: const BackButtonIcon(),
@@ -1736,7 +1817,7 @@ class _EchoScreenState extends State<EchoScreen>
                 itemBuilder: (context, index) {
                   final game = results[index];
                   final developers = catalog.metadataFor(game)?.developers.join(' · ') ?? '';
-                  return Material(color: surface, borderRadius: BorderRadius.circular(8), child: InkWell(
+                  return Material(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(8), child: InkWell(
                     key: ValueKey('compact-result-${game.id}'),
                     borderRadius: BorderRadius.circular(8),
                     onTap: () => detail(game, fromCompactSearch: true),
@@ -1748,7 +1829,7 @@ class _EchoScreenState extends State<EchoScreen>
                           Text(catalog.titleFor(game), maxLines: 2, overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 15, height: 1.25, fontWeight: FontWeight.w700)),
                           if (developers.isNotEmpty) Text(developers, maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: secondaryText, fontSize: 12, height: 1.25)),
+                            style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12, height: 1.25)),
                         ],
                       )),
                       const SizedBox(width: 4),
@@ -1790,7 +1871,7 @@ class _EchoScreenState extends State<EchoScreen>
         if (error != null) SliverToBoxAdapter(child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
-            Expanded(child: Text(error!, style: const TextStyle(color: Colors.orangeAccent))),
+            Expanded(child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
             if (demo && demoRetry != null)
               TextButton(onPressed: () => play(demoRetry!), child: const Text('Retry')),
             IconButton(tooltip: 'Dismiss', onPressed: () => setState(() {
@@ -1827,7 +1908,7 @@ class _EchoScreenState extends State<EchoScreen>
                 style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
             const SizedBox(height: 3),
             Text('${filtered.length} ${filtered.length == 1 ? 'game' : 'games'}${!demo && status != 'Online' && library != null ? ' · Saved offline' : ''}',
-                style: const TextStyle(color: secondaryText, fontSize: 13)),
+                style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 13)),
           ])),
           PopupMenuButton<SortMode>(
             tooltip: 'Sort games', initialValue: sort,
@@ -1839,14 +1920,14 @@ class _EchoScreenState extends State<EchoScreen>
               PopupMenuItem(value: SortMode.recent, child: Text('Recently played')),
               PopupMenuItem(value: SortMode.alphabetical, child: Text('A–Z')),
             ],
-            child: Row(children: [Text(sort == SortMode.recent ? 'Recent' : 'A–Z', style: const TextStyle(color: secondaryText)),
+            child: Row(children: [Text(sort == SortMode.recent ? 'Recent' : 'A–Z', style: TextStyle(color: EchoColors.of(context).secondaryText)),
                 const SizedBox(width: 6), const Icon(Icons.sort_rounded, size: 20)]),
           ),
         ]))),
       if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: secondaryText),
+          Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: EchoColors.of(context).secondaryText),
           const SizedBox(height: 14),
           Text(showingFavourites && (!androidLayout || search.text.isEmpty) ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
@@ -1901,7 +1982,7 @@ class _EchoScreenState extends State<EchoScreen>
   Widget legacyOriginBody() => PanelPage(children: [
     Text(demo ? 'Demo Origin' : library?.hostName ?? 'Origin', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
     const SizedBox(height: 8),
-    Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: const TextStyle(color: secondaryText)),
+    Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
     if (demo && embeddedStreaming) TextButton.icon(
       onPressed: () => setDemo(false),
       icon: const Icon(Icons.computer),
@@ -1910,13 +1991,13 @@ class _EchoScreenState extends State<EchoScreen>
     const SizedBox(height: 24),
     Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Container(width: 52, height: 52, decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.dns_outlined, color: accent, size: 28)),
+        Container(width: 52, height: 52, decoration: BoxDecoration(color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.dns_outlined, color: EchoColors.of(context).accent, size: 28)),
         const SizedBox(width: 13),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Origin', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-          Text(status, style: TextStyle(color: status == 'Online' ? green : secondaryText)),
+          Text(status, style: TextStyle(color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText)),
         ])),
-        Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? green : secondaryText),
+        Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
       ]),
       const SizedBox(height: 24),
       _InfoRow('Library', '${games.length} games'),
@@ -1987,49 +2068,37 @@ class _EchoScreenState extends State<EchoScreen>
       );
     }
     if (androidLayout || demo) return _demoSettingsView(onDemo: onDemo, useToolbar: useToolbar);
-    final content = PanelPage(children: [
-      if (!useToolbar) const Text('Settings', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
-      const SizedBox(height: 22),
-      const Text('GENERAL', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 10),
-      Panel(child: Column(children: [
-        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Demo mode'),
-            subtitle: Text(supportsLiveHost ? 'Use the sample game library' : 'Browser preview only'), value: demo,
+    final content = ListView(
+      padding: const EdgeInsets.symmetric(horizontal: SettingsStyle.inset),
+      children: [
+        if (!useToolbar)
+          const Padding(padding: EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
+            child: Text('Settings', style: SettingsStyle.toolbarTitle)),
+        ...settingsSeparated([
+          SettingsSwitch(title: 'Demo mode', value: demo,
+            description: supportsLiveHost ? 'Use the sample game library' : 'Browser preview only',
             onChanged: supportsLiveHost && !busy ? (onDemo ?? setDemo) : null),
-      ])),
-      const SizedBox(height: 24),
-      const Text('STREAMING', style: TextStyle(color: secondaryText, letterSpacing: 1.5, fontSize: 12, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 10),
-      Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.tune, color: accent),
-            title: const Text('Streaming preferences'), subtitle: Text(embeddedStreaming || !demo ? 'Video, performance, audio and input settings' : 'Available when connected'),
-            trailing: const Icon(Icons.chevron_right), onTap: embeddedStreaming || !demo ? openPlayer : null),
-        const Divider(),
-        Padding(padding: const EdgeInsets.symmetric(vertical: 9),
-          child: Text(embeddedStreaming
-              ? 'Preferences apply to streams launched from Echo.'
-              : 'Echo uses your paired streaming client. Configure streaming quality and input there.',
-              style: const TextStyle(color: secondaryText, height: 1.5))),
-      ])),
-      const SizedBox(height: 24),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.dashboard_customize_outlined, color: accent),
-        title: const Text('Interface'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (context) => Scaffold(
-            appBar: AppBar(title: const Text('Interface')),
-            body: SafeArea(child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [ArtworkSettings(catalog: catalog)],
-            )),
-          ),
-        )),
-      ),
-      const SizedBox(height: 12),
-      const Text('Nightshift Echo  ·  0.6.0', style: TextStyle(color: secondaryText)),
-    ]);
+          SettingsRow(title: 'Streaming preferences',
+            description: 'Configure quality and input in your paired streaming client.',
+            leading: Icon(Icons.tune, color: Theme.of(context).colorScheme.primary),
+            trailing: const Icon(Icons.chevron_right), onTap: openPlayer),
+          SettingsRow(title: 'Interface',
+            leading: Icon(Icons.dashboard_customize_outlined, color: Theme.of(context).colorScheme.primary),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('Interface', style: SettingsStyle.toolbarTitle)),
+                body: SafeArea(child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: SettingsStyle.inset),
+                  children: [const EchoLightModeSetting(), const SettingsDivider(), ArtworkSettings(catalog: catalog)],
+                )),
+              ),
+            ))),
+        ]),
+        const SizedBox(height: SettingsStyle.sectionGap),
+        Text('Nightshift Echo · 0.6.0', style: SettingsStyle.supporting(context)),
+      ],
+    );
     return useToolbar
         ? Scaffold(appBar: AppBar(title: const Text('Settings')), body: SafeArea(child: content))
         : content;
@@ -2040,12 +2109,17 @@ class _EchoScreenState extends State<EchoScreen>
     return FocusScope(
       key: ValueKey('android-game-page-${game.id}'),
       child: Material(
-        color: ink,
+        color: EchoColors.of(context).ink,
         child: FutureBuilder<StreamFormat>(
           future: quality,
           builder: (context, snapshot) {
             final format = (live ? demoSessionFormat : null) ?? snapshot.data;
             final fullscreen = live && demoFullscreen;
+            final aspect = format?.aspectRatio ?? 16 / 9;
+            final screen = resolutionSettings.activeGeometry;
+            Rect fullscreenVideo(Size viewport) => screen?.fitViewport(viewport, aspect,
+                includeCutout: resolutionSettings.useCameraCutout) ??
+                fitCenteredVideo(Offset.zero & viewport, aspect);
             final spillActive = materialsActive && !fullscreen && !settingsOpen && initialLaunchPhase == null;
             final geometry = GameDetailLayout.solve(
               inlinePane.size,
@@ -2057,7 +2131,8 @@ class _EchoScreenState extends State<EchoScreen>
             final paintLeft = beside ? geometry.info.left : 0.0;
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
-              fullscreen: live && demoFullscreen,
+              fullscreen: fullscreen,
+              fullscreenVideoBounds: fullscreen ? fullscreenVideo : null,
               artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
@@ -2067,8 +2142,8 @@ class _EchoScreenState extends State<EchoScreen>
               controls: live && !demoDisconnected ? PreviewControls(
                 aspectRatio: format?.aspectRatio ?? 16 / 9,
                 fullscreen: fullscreen,
-                safeInsets: fullscreen && resolutionSettings.useCameraCutout &&
-                        resolutionSettings.activeGeometry?.hasCutout == true
+                videoBounds: fullscreen ? fullscreenVideo : null,
+                safeInsets: fullscreen && screen?.hasCutout == true
                     ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
                 onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
               ) : null,
@@ -2111,9 +2186,9 @@ class _EchoScreenState extends State<EchoScreen>
       key: const ValueKey('game-back-to-library'),
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        backgroundColor: raised,
-        disabledBackgroundColor: surface,
-        foregroundColor: accent,
+        backgroundColor: EchoColors.of(context).raised,
+        disabledBackgroundColor: EchoColors.of(context).surface,
+        foregroundColor: EchoColors.of(context).accent,
         minimumSize: Size(0, visibleHeight ?? 40),
         maximumSize: visibleHeight == null ? null : Size(double.infinity, visibleHeight),
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -2208,7 +2283,7 @@ class _EchoScreenState extends State<EchoScreen>
     key: androidLayout ? gameSettingsCardKey : null,
     height: metrics.settingsHeight,
     child: Material(
-      color: surface,
+      color: EchoColors.of(context).surface,
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2226,11 +2301,11 @@ class _EchoScreenState extends State<EchoScreen>
                   strutStyle: GameDetailMetrics.strut(metrics.small)),
                 SizedBox(height: metrics.settingsLineGap),
                 Text(quality?.videoQuality ?? '—', maxLines: 1, softWrap: false,
-                  overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: secondaryText),
+                  overflow: TextOverflow.ellipsis, style: metrics.small.copyWith(color: EchoColors.of(context).secondaryText),
                   strutStyle: GameDetailMetrics.strut(metrics.small)),
                 SizedBox(height: metrics.settingsLineGap),
                 Text('Edit game settings', maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: metrics.action.copyWith(color: accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
+                  style: metrics.action.copyWith(color: EchoColors.of(context).accent), strutStyle: GameDetailMetrics.strut(metrics.action)),
               ],
             )),
             Icon(Icons.chevron_right, size: metrics.iconSize),
@@ -2271,7 +2346,7 @@ class _EchoScreenState extends State<EchoScreen>
         if (credits.isNotEmpty)
           Text(credits, key: const ValueKey('game-detail-credits'),
             maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alignment,
-            style: metrics.small.copyWith(color: secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
+            style: metrics.small.copyWith(color: EchoColors.of(context).secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
       ],
     );
     final height = metrics.headerHeight;
@@ -2317,7 +2392,7 @@ class _EchoScreenState extends State<EchoScreen>
     String? actionLabel, VoidCallback? action,
   }) {
     final indicator = error ? Theme.of(context).colorScheme.error
-        : connecting ? accent : status == 'Online' ? green : secondaryText;
+        : connecting ? EchoColors.of(context).accent : status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText;
     return SizedBox(
       key: const ValueKey('game-detail-origin-row'),
       height: metrics.originHeight,
@@ -2327,13 +2402,13 @@ class _EchoScreenState extends State<EchoScreen>
           child: ExcludeSemantics(child: Icon(Icons.circle, size: 6, color: indicator)),
         ),
         Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: metrics.small.copyWith(color: error ? indicator : secondaryText))),
+          style: metrics.small.copyWith(color: error ? indicator : EchoColors.of(context).secondaryText))),
         if (actionLabel != null)
           InkWell(
             onTap: action,
             child: Padding(
               padding: EdgeInsetsDirectional.only(start: metrics.gap),
-              child: Center(child: Text(actionLabel, style: metrics.small.copyWith(color: accent))),
+              child: Center(child: Text(actionLabel, style: metrics.small.copyWith(color: EchoColors.of(context).accent))),
             ),
           ),
       ]),
@@ -2556,7 +2631,7 @@ class _EchoScreenState extends State<EchoScreen>
   Widget demoSessionMenu() => PopupMenuButton<String>(
     tooltip: 'Demo session controls',
     icon: const Icon(Icons.more_vert),
-    style: IconButton.styleFrom(backgroundColor: ink),
+    style: IconButton.styleFrom(backgroundColor: EchoColors.of(context).ink),
     onSelected: (choice) {
       if (choice == 'end') {
         endDemoSession();
@@ -2666,8 +2741,8 @@ class _EchoScreenState extends State<EchoScreen>
               ))),
               Positioned(left: 14, right: 14, bottom: 10, child: Row(children: [
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(catalog.titleFor(game), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const Text('Live demo preview', style: TextStyle(color: secondaryText)),
+                  Text(catalog.titleFor(game), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                  const Text('Live demo preview', style: TextStyle(color: Colors.white70)),
                 ])),
                 const Tooltip(message: 'Resume fullscreen', child: Icon(Icons.fullscreen)),
               ])),
@@ -2711,7 +2786,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget launchOverlay(Game game) => Material(
-    color: ink,
+    color: EchoColors.of(context).ink,
     child: Center(child: Padding(
       padding: const EdgeInsets.all(24),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2753,11 +2828,11 @@ class EchoBrand extends StatelessWidget {
   const EchoBrand({super.key});
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Container(width: 38, height: 38, decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(11)),
-      child: const Icon(Icons.graphic_eq_rounded, color: ink, size: 26)),
+    Container(width: 38, height: 38, decoration: BoxDecoration(color: EchoColors.of(context).accent, borderRadius: BorderRadius.circular(11)),
+      child: Icon(Icons.graphic_eq_rounded, color: EchoColors.of(context).ink, size: 26)),
     const SizedBox(width: 10),
-    const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('NIGHTSHIFT', style: TextStyle(color: secondaryText, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 2)),
+    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('NIGHTSHIFT', style: TextStyle(color: EchoColors.of(context).secondaryText, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 2)),
       Text('echo', style: TextStyle(fontSize: 29, height: .98, fontWeight: FontWeight.w800, letterSpacing: -1.5)),
     ]),
   ]);
@@ -2771,31 +2846,31 @@ class Sidebar extends StatelessWidget {
   const Sidebar({super.key, required this.selected, required this.demo, required this.status, required this.onNavigate});
   @override
   Widget build(BuildContext context) => Container(width: 216,
-    decoration: const BoxDecoration(color: surface, border: Border(right: BorderSide(color: edge))),
+    decoration: BoxDecoration(color: EchoColors.of(context).surface, border: Border(right: BorderSide(color: EchoColors.of(context).edge))),
     padding: const EdgeInsets.all(20),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const EchoBrand(),
       const SizedBox(height: 42),
       for (int i = 0; i < EchoPage.values.length; i++)
         Padding(padding: const EdgeInsets.only(bottom: 7), child: Material(
-          color: selected.index == i ? raised : Colors.transparent, borderRadius: BorderRadius.circular(10),
+          color: selected.index == i ? EchoColors.of(context).raised : Colors.transparent, borderRadius: BorderRadius.circular(10),
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.dns_outlined, Icons.settings_outlined][i], color: selected.index == i ? accent : secondaryText),
-            title: Text(const ['Library', 'Favourites', 'Origin', 'Settings'][i], style: TextStyle(color: selected.index == i ? Colors.white : secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
+            leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.dns_outlined, Icons.settings_outlined][i], color: selected.index == i ? EchoColors.of(context).accent : EchoColors.of(context).secondaryText),
+            title: Text(const ['Library', 'Favourites', 'Origin', 'Settings'][i], style: TextStyle(color: selected.index == i ? EchoColors.of(context).foreground : EchoColors.of(context).secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
             onTap: () => onNavigate(EchoPage.values[i]),
           ),
         )),
       const Spacer(),
       InkWell(onTap: () => onNavigate(EchoPage.origin), borderRadius: BorderRadius.circular(10),
-        child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: edge)),
+        child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: EchoColors.of(context).edge)),
           child: Row(children: [
-            Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? green : secondaryText),
+            Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
             const SizedBox(width: 10),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(demo ? 'Demo Origin' : 'Origin', style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(status, style: const TextStyle(color: secondaryText, fontSize: 12), overflow: TextOverflow.ellipsis),
+              Text(status, style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12), overflow: TextOverflow.ellipsis),
             ])),
           ]))),
     ]),
@@ -2861,10 +2936,10 @@ class _Tag extends StatelessWidget {
   const _Tag(this.text, {required this.icon});
   @override
   Widget build(BuildContext context) => Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-    decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(8)),
+    decoration: BoxDecoration(color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(8)),
     child: Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 14, color: accent), const SizedBox(width: 5),
-      Text(text, style: const TextStyle(color: accent, fontSize: 11, letterSpacing: 1, fontWeight: FontWeight.bold)),
+      Icon(icon, size: 14, color: EchoColors.of(context).accent), const SizedBox(width: 5),
+      Text(text, style: TextStyle(color: EchoColors.of(context).accent, fontSize: 11, letterSpacing: 1, fontWeight: FontWeight.bold)),
     ]));
 }
 
@@ -2873,7 +2948,7 @@ class Panel extends StatelessWidget {
   const Panel({super.key, required this.child});
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(19), decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: edge)), child: child);
+    padding: const EdgeInsets.all(19), decoration: BoxDecoration(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: EchoColors.of(context).edge)), child: child);
 }
 class PanelPage extends StatelessWidget {
   final List<Widget> children;
@@ -2889,7 +2964,7 @@ class _InfoRow extends StatelessWidget {
   const _InfoRow(this.label, this.value);
   @override
   Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 9), child: Row(children: [
-    Text(label, style: const TextStyle(color: secondaryText)), const SizedBox(width: 30),
+    Text(label, style: TextStyle(color: EchoColors.of(context).secondaryText)), const SizedBox(width: 30),
     Expanded(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
   ]));
 }
@@ -2925,14 +3000,14 @@ class _SettingsDialogState extends State<SettingsDialog> {
       'Ethernet MAC address', 'LAN broadcast address', 'Desktop streaming client executable'];
     return AlertDialog(title: const Text('Connect Origin'), content: SizedBox(width: 470,
       child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Copy your private connection details from Origin setup.', style: TextStyle(color: secondaryText)),
+        Text('Copy your private connection details from Origin setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
         const SizedBox(height: 16),
         for (int i = 0; i < (isDesktopClient ? 6 : 5); i++)
           Padding(padding: const EdgeInsets.only(bottom: 12), child: TextField(
             controller: fields[i], obscureText: i == 1, autocorrect: false, enableSuggestions: false,
             decoration: InputDecoration(labelText: labels[i]),
           )),
-        if (error != null) Text(error!, style: const TextStyle(color: Colors.orangeAccent)),
+        if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: save, child: const Text('Save and sync'))],
@@ -2950,34 +3025,34 @@ class OriginDirectory extends StatelessWidget {
     required this.working, required this.message, required this.onRefresh, required this.onAdd,
     required this.onSelect, required this.onWake, required this.onForget});
 
-  Widget hostCard(OriginHost host) {
+  Widget hostCard(BuildContext context, OriginHost host) {
     final active = host.uuid == selected;
     final connected = host.online && host.paired;
     return Padding(padding: const EdgeInsets.only(bottom: 12), child: Panel(child: Column(
       crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(width: 48, height: 48, decoration: BoxDecoration(
-            color: raised, borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.dns_outlined, color: accent, size: 26)),
+            color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(12)),
+            child: Icon(Icons.dns_outlined, color: EchoColors.of(context).accent, size: 26)),
           const SizedBox(width: 13),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(host.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
             if (host.address.isNotEmpty)
-              Text(host.address, style: const TextStyle(color: secondaryText)),
+              Text(host.address, style: TextStyle(color: EchoColors.of(context).secondaryText)),
           ])),
           if (host.saved) PopupMenuButton<String>(
             tooltip: 'Manage ${host.name}', enabled: !working,
             onSelected: (value) { if (value == 'forget') onForget(host); },
             itemBuilder: (_) => const [PopupMenuItem(value: 'forget', child: Text('Forget PC'))],
-          ) else const Icon(Icons.wifi, color: accent),
+          ) else Icon(Icons.wifi, color: EchoColors.of(context).accent),
         ]),
         const SizedBox(height: 14),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           Icon(connected ? Icons.circle : Icons.circle_outlined, size: 12,
-            color: connected ? green : secondaryText),
-          Text(host.connectionLabel, style: TextStyle(color: connected ? green : secondaryText)),
-          if (active) const Text('Selected', style: TextStyle(color: accent, fontWeight: FontWeight.w600)),
+            color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
+          Text(host.connectionLabel, style: TextStyle(color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText)),
+          if (active) Text('Selected', style: TextStyle(color: EchoColors.of(context).accent, fontWeight: FontWeight.w600)),
         ]),
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -3002,14 +3077,14 @@ class OriginDirectory extends StatelessWidget {
       IconButton(onPressed: working ? null : onAdd, tooltip: 'Add PC manually', icon: const Icon(Icons.add)),
     ]),
     const SizedBox(height: 6),
-    const Text('Your gaming PCs, in one place.', style: TextStyle(color: secondaryText)),
-    if (message != null) ...[const SizedBox(height: 14), Text(message!, style: const TextStyle(color: accent))],
+    Text('Your gaming PCs, in one place.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
+    if (message != null) ...[const SizedBox(height: 14), Text(message!, style: TextStyle(color: EchoColors.of(context).accent))],
     const SizedBox(height: 28),
     const Text('Saved origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
     const SizedBox(height: 12),
-    if (snapshot.saved.isEmpty) const Panel(child: Text('No saved PCs yet. Pair a PC from the list below.',
-      style: TextStyle(color: secondaryText)))
-    else ...snapshot.saved.map(hostCard),
+    if (snapshot.saved.isEmpty) Panel(child: Text('No saved PCs yet. Pair a PC from the list below.',
+      style: TextStyle(color: EchoColors.of(context).secondaryText)))
+    else ...snapshot.saved.map((host) => hostCard(context, host)),
     const SizedBox(height: 28),
     Row(children: [
       const Expanded(child: Text('Discovered origins', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700))),
@@ -3018,17 +3093,17 @@ class OriginDirectory extends StatelessWidget {
     ]),
     const SizedBox(height: 8),
     Text(snapshot.error ?? (snapshot.scanning ? 'Searching your local network' : snapshot.ready ? 'Discovery paused' : 'Starting discovery…'),
-      style: const TextStyle(color: secondaryText)),
+      style: TextStyle(color: EchoColors.of(context).secondaryText)),
     const SizedBox(height: 12),
     if (snapshot.discovered.isEmpty) Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('No new PCs found', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 7),
-      const Text('Make sure your PC is awake and its streaming server is running on the same network.',
-        style: TextStyle(color: secondaryText)),
+      Text('Make sure your PC is awake and its streaming server is running on the same network.',
+        style: TextStyle(color: EchoColors.of(context).secondaryText)),
       const SizedBox(height: 12),
       OutlinedButton.icon(onPressed: working ? null : onAdd,
         icon: const Icon(Icons.add), label: const Text('Add by address')),
-    ])) else ...snapshot.discovered.map(hostCard),
+    ])) else ...snapshot.discovered.map((host) => hostCard(context, host)),
   ]);
 }
 
@@ -3087,13 +3162,13 @@ class _PairOriginDialogState extends State<PairOriginDialog> {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('Enter this PIN in the streaming server interface on your PC.'),
         const SizedBox(height: 16),
-        Text(widget.pin, style: const TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: accent)),
+        Text(widget.pin, style: TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: EchoColors.of(context).accent)),
         const SizedBox(height: 18),
         if (waiting) ...[
           const CircularProgressIndicator(),
           const SizedBox(height: 10),
           Text(cancelling ? 'Cancelling…' : 'Waiting for pairing confirmation'),
-        ] else Text(error ?? 'Pairing was not completed.', style: const TextStyle(color: secondaryText)),
+        ] else Text(error ?? 'Pairing was not completed.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
       ]),
       actions: [TextButton(onPressed: cancelling && waiting ? null : cancel, child: Text(waiting ? 'Cancel' : 'Close'))],
     ));

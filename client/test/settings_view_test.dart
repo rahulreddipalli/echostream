@@ -42,16 +42,11 @@ void main() {
     expect(find.text('Artwork'), findsNothing);
     await tester.tap(find.text('Interface'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Game Artwork'));
-    await tester.pumpAndSettle();
+    expect(find.text('SteamGridDB API key'), findsOneWidget);
     expect(find.text('SteamGridDB connected'), findsOneWidget);
     expect(tester.widget<TextField>(find.byType(TextField)).obscureText, isTrue);
-    await tester.tap(find.byTooltip('Show API key'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).obscureText, isFalse);
-    await tester.tap(find.byTooltip('Hide API key'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).obscureText, isTrue);
+    expect(find.byTooltip('Show API key'), findsNothing);
+    expect(find.text('Language'), findsNothing);
     expect(await storage.read(key: keyName), 'existing-test-key');
   });
 

@@ -149,6 +149,12 @@ class ResolutionChoice {
 
 enum DisplayPosture { folded, unfolded }
 
+/// Kept equivalent to EchoVideoFit on Android. Touching an edge is safe.
+Rect fitCenteredVideo(Rect area, double aspect) {
+  final width = math.min(area.width, area.height * aspect);
+  return Rect.fromCenter(center: area.center, width: width, height: width / aspect);
+}
+
 /// Native pixel measurements for one display configuration. Insets and cutout
 /// bounds are in the reported rotation, independently of visible system bars.
 class DisplayGeometry {
@@ -160,6 +166,7 @@ class DisplayGeometry {
     required this.safeInsets,
     this.cutouts = const [],
     this.cutoutUnsupported = false,
+    this.edgeToEdgeCutoutFit = true,
   });
 
   final String identity;
@@ -168,20 +175,58 @@ class DisplayGeometry {
   // A Rect stores left, top, right and bottom distances from the display edges.
   final Rect safeInsets;
   final List<Rect> cutouts;
-  final bool cutoutUnsupported;
+  final bool cutoutUnsupported, edgeToEdgeCutoutFit;
 
-  bool get hasCutout =>
-      !cutoutUnsupported &&
-      cutouts.isNotEmpty &&
-      (safeInsets.left + safeInsets.top + safeInsets.right + safeInsets.bottom >
-          0);
+  bool get hasCutout => !cutoutUnsupported && hasSafeInsets;
+  bool get hasSafeInsets => safeInsets.left + safeInsets.top +
+      safeInsets.right + safeInsets.bottom > 0;
 
-  Size get safe => Size(full.width - safeInsets.left - safeInsets.right,
-      full.height - safeInsets.top - safeInsets.bottom);
+  Rect get safeBounds => Rect.fromLTRB(safeInsets.left, safeInsets.top,
+      full.width - safeInsets.right, full.height - safeInsets.bottom);
 
-  Size effective(bool includeCutout) {
-    final size = includeCutout && hasCutout ? full : safe;
-    return Size(size.longestSide, size.shortestSide);
+  DisplayGeometry get landscape => full.width >= full.height
+      ? this : forRotation((rotation + 1) % 4);
+
+  DisplayGeometry forRotation(int target) {
+    if (rotation == target) return this;
+    // Android's next display rotation maps (x, y) to (y, width - x).
+    final rotated = DisplayGeometry(
+      identity: identity, rotation: (rotation + 1) % 4, physical: physical,
+      full: Size(full.height, full.width),
+      safeInsets: Rect.fromLTRB(
+        safeInsets.top, safeInsets.right, safeInsets.bottom, safeInsets.left),
+      cutouts: [
+        for (final cutout in cutouts)
+          Rect.fromLTRB(cutout.top, full.width - cutout.right,
+            cutout.bottom, full.width - cutout.left),
+      ],
+      cutoutUnsupported: cutoutUnsupported, edgeToEdgeCutoutFit: edgeToEdgeCutoutFit,
+    );
+    return rotated.forRotation(target);
+  }
+
+  Rect fit(double aspect, {required bool includeCutout}) {
+    final bounds = Offset.zero & full;
+    final centered = fitCenteredVideo(bounds, aspect);
+    if (includeCutout && hasCutout) return centered;
+    if (!hasSafeInsets) return centered;
+    if (!edgeToEdgeCutoutFit || cutoutUnsupported || cutouts.isEmpty || cutouts.any(centered.overlaps)) {
+      return fitCenteredVideo(safeBounds, aspect);
+    }
+    return centered;
+  }
+
+  Rect fitViewport(Size viewport, double aspect, {required bool includeCutout}) {
+    // A constrained window (including PiP and transient insets) has already
+    // been sized by Android. Physical fullscreen coordinates don't apply.
+    if (viewport.isEmpty ||
+        (viewport.aspectRatio - full.aspectRatio).abs() > .01) {
+      return fitCenteredVideo(Offset.zero & viewport, aspect);
+    }
+    final video = fit(aspect, includeCutout: includeCutout);
+    final x = viewport.width / full.width, y = viewport.height / full.height;
+    return fitCenteredVideo(Rect.fromLTRB(video.left * x, video.top * y,
+        video.right * x, video.bottom * y), aspect);
   }
 
   static List<double> _coords(Rect rect) =>
@@ -197,6 +242,7 @@ class DisplayGeometry {
         'safeInsets': _coords(safeInsets),
         'cutouts': cutouts.map(_coords).toList(),
         'cutoutUnsupported': cutoutUnsupported,
+        'edgeToEdgeCutoutFit': edgeToEdgeCutoutFit,
       };
 
   static DisplayGeometry? fromJson(Object? raw) {
@@ -218,7 +264,7 @@ class DisplayGeometry {
     final insets = rect(raw['safeInsets']);
     final cutouts = raw['cutouts'];
     if (identity is! String ||
-        rotation is! int ||
+        rotation is! int || rotation < 0 || rotation > 3 ||
         width is! num ||
         height is! num ||
         physicalWidth is! num ||
@@ -243,6 +289,7 @@ class DisplayGeometry {
       safeInsets: insets,
       cutouts: bounds.cast<Rect>(),
       cutoutUnsupported: raw['cutoutUnsupported'] == true,
+      edgeToEdgeCutoutFit: raw['edgeToEdgeCutoutFit'] != false,
     );
   }
 
@@ -255,11 +302,12 @@ class DisplayGeometry {
       full == other.full &&
       safeInsets == other.safeInsets &&
       listEquals(cutouts, other.cutouts) &&
-      cutoutUnsupported == other.cutoutUnsupported;
+      cutoutUnsupported == other.cutoutUnsupported &&
+      edgeToEdgeCutoutFit == other.edgeToEdgeCutoutFit;
 
   @override
   int get hashCode => Object.hash(identity, rotation, physical, full,
-      safeInsets, Object.hashAll(cutouts), cutoutUnsupported);
+      safeInsets, Object.hashAll(cutouts), cutoutUnsupported, edgeToEdgeCutoutFit);
 }
 
 /// Stores Echo-only preferences alongside existing global and per-game settings.
@@ -279,7 +327,7 @@ class StreamResolutionSettings extends ChangeNotifier {
   Size? _display;
   DisplayGeometry? activeGeometry;
   bool useCameraCutout = false;
-  Size? get display => activeGeometry?.effective(useCameraCutout) ?? _display;
+  Size? get display => activeGeometry?.landscape.full ?? _display;
   bool get hasCameraCutout =>
       activeGeometry?.hasCutout == true ||
       (activePosture != null &&
@@ -411,18 +459,37 @@ class StreamResolutionSettings extends ChangeNotifier {
     if (newSize || geometryChanged) await _save();
   }
 
+  DisplayGeometry? geometryFor(DisplayPosture? posture) {
+    final configurations = _geometries[posture ?? activePosture];
+    final active = activePosture == posture || posture == null
+        ? activeGeometry : null;
+    if (active != null && active.full.width >= active.full.height) return active;
+    final landscapeRotation = activeGeometry?.landscape.rotation;
+    final cached = configurations?[landscapeRotation];
+    if (cached != null && cached.full.width >= cached.full.height) return cached;
+    final observed = active ?? configurations?.values.lastOrNull;
+    if (observed == null || landscapeRotation == null) return observed?.landscape;
+    return observed.forRotation(landscapeRotation).landscape;
+  }
+
   Size? sizeFor(DisplayPosture? posture) {
+    final geometry = geometryFor(posture);
+    if (geometry != null) return geometry.full;
     if (posture == null || posture == activePosture) return display;
-    final configurations = _geometries[posture];
-    if (configurations != null && configurations.isNotEmpty) {
-      final geometry = configurations[activeGeometry?.rotation] ??
-          configurations.values.last;
-      return geometry.effective(useCameraCutout);
-    }
-    // Old caches recorded dimensions only. Do not claim they describe the
-    // cutout-safe area of a different foldable screen.
+    // Older caches only record dimensions. Require a measurement where there
+    // may be a cutout on that display.
     return hasCameraCutout ? null : _sizes[posture];
   }
+
+  Rect? fittedVideo(DisplayPosture? posture, double aspect, {bool? includeCutout}) {
+    final geometry = geometryFor(posture);
+    final full = sizeFor(posture);
+    return geometry?.fit(aspect, includeCutout: includeCutout ?? useCameraCutout) ??
+        (full == null ? null : fitCenteredVideo(Offset.zero & full, aspect));
+  }
+
+  Dimensions? effectiveChoice(ResolutionChoice choice, [DisplayPosture? posture]) =>
+      choice.effective(fittedVideo(posture, choice.ratio.aspect)?.size);
 
   Future<void> setUseCameraCutout(bool value) async {
     if (useCameraCutout == value) return;

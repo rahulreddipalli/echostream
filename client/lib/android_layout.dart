@@ -1,3 +1,4 @@
+import 'echo_material.dart';
 import 'dart:math' as math;
 import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 
@@ -113,9 +114,9 @@ class AndroidSettingsPanel extends StatelessWidget {
                 child: ClipRRect(
                   key: const ValueKey('android-settings-panel'),
                   borderRadius: BorderRadius.circular(androidBubbleRadius),
-                  child: ColoredBox(
-                    color: Theme.of(context).colorScheme.surface,
-                    child: OverflowBox(
+                  child: Stack(fit: StackFit.expand, children: [
+                    OriginMaterial(active: animation.value > 0),
+                    OverflowBox(
                       alignment: Alignment.topRight,
                       minWidth: panel.width,
                       maxWidth: panel.width,
@@ -123,7 +124,7 @@ class AndroidSettingsPanel extends StatelessWidget {
                       maxHeight: panel.height,
                       child: Opacity(opacity: progress, child: child),
                     ),
-                  ),
+                  ]),
                 ),
               );
             },

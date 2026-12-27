@@ -4,9 +4,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:nightshift/main.dart' show EchoApp;
+import 'package:nightshift/main.dart' show echoTheme;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/stream_resolution.dart';
+import 'package:nightshift/settings_components.dart';
 import 'package:nightshift/stream_resolution_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -100,15 +101,15 @@ void main() {
     await settings.ready;
     await settings.recordDisplay(folded.full, DisplayPosture.folded,
         geometry: folded);
-    expect(settings.sizeFor(DisplayPosture.folded), const Size(2384, 1080));
-    expect(settings.sizeFor(DisplayPosture.unfolded), const Size(2352, 1550));
+    expect(settings.sizeFor(DisplayPosture.folded), folded.full);
+    expect(settings.sizeFor(DisplayPosture.unfolded), unfolded.full);
     for (final ratio in StreamRatio.values) {
       final choice = ResolutionChoice(ratio: ratio);
       for (final posture in DisplayPosture.values) {
         await settings.setUseCameraCutout(false);
-        final safe = choice.effective(settings.sizeFor(posture))!;
+        final safe = settings.effectiveChoice(choice, posture)!;
         await settings.setUseCameraCutout(true);
-        final full = choice.effective(settings.sizeFor(posture))!;
+        final full = settings.effectiveChoice(choice, posture)!;
         expect(full.$1, greaterThanOrEqualTo(safe.$1));
         expect(full.$2, greaterThanOrEqualTo(safe.$2));
       }
@@ -249,7 +250,7 @@ void main() {
         child: Builder(
             builder: (context) => MaterialApp(
                   debugShowCheckedModeBanner: false,
-                  theme: (const EchoApp().build(context) as MaterialApp).theme,
+                  theme: echoTheme(),
                   home: Scaffold(
                       appBar: AppBar(title: const Text('Resolution')),
                       body: ListView(
@@ -283,7 +284,7 @@ void main() {
       });
     }
 
-    final native = find.widgetWithText(SwitchListTile, 'Native resolution');
+    final native = find.widgetWithText(SettingsSwitch, 'Native resolution');
     final width = find.byKey(const ValueKey('stream-resolution-Width'));
     final height = find.byKey(const ValueKey('stream-resolution-Height'));
     final preview = find.byKey(const ValueKey('resolution-preview-image'));
@@ -291,11 +292,15 @@ void main() {
     expect(tester.widget<TextField>(width).enabled, isFalse);
     expect(tester.getSize(preview).aspectRatio, closeTo(16 / 9, .01));
     expect(tester.getSize(width).width, tester.getSize(height).width);
-    final rowHeights = [
-      for (final ratio in StreamRatio.values)
-        tester.getSize(find.byKey(ValueKey(ratio.label))).height
-    ];
-    expect(rowHeights.toSet(), hasLength(1));
+    final segments = find.byType(SegmentedButton<StreamRatio>);
+    expect(segments, findsOneWidget);
+    expect(tester.getSize(segments).height, greaterThanOrEqualTo(48));
+    final centres = [for (final ratio in StreamRatio.values)
+        tester.getCenter(find.byKey(ValueKey(ratio.label)))];
+    expect(centres.map((point) => point.dy).toSet(), hasLength(1));
+    for (var i = 2; i < centres.length; i++) {
+      expect(centres[i].dx - centres[i - 1].dx, closeTo(centres[1].dx - centres[0].dx, 1));
+    }
     await tester.tap(find.text('Configure foldable display resolutions'));
     await tester.pumpAndSettle();
     await capture('folded-native');
@@ -305,7 +310,7 @@ void main() {
     await settings.recordDisplay(
         const Size(2480, 2248), DisplayPosture.unfolded);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('16:10').last);
+    await tester.tap(find.byKey(const ValueKey('16:10')));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(width).controller!.text, '2480');
     expect(tester.widget<TextField>(height).controller!.text, '1550');

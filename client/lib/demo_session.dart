@@ -7,6 +7,7 @@ import 'android_layout.dart';
 import 'ambient_spill.dart';
 import 'artwork.dart';
 import 'echo_material.dart';
+import 'stream_resolution.dart' show fitCenteredVideo;
 import 'game_detail_layout.dart';
 import 'game_catalog.dart';
 import 'models.dart';
@@ -117,6 +118,7 @@ class InlineGamePlayer extends StatelessWidget {
     this.artworkBoundsKey,
     this.instantFullscreen = false,
     this.onVideoPainted,
+    this.fullscreenVideoBounds,
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
@@ -135,6 +137,7 @@ class InlineGamePlayer extends StatelessWidget {
   final GlobalKey? artworkBoundsKey;
   final bool instantFullscreen;
   final VoidCallback? onVideoPainted;
+  final Rect Function(Size)? fullscreenVideoBounds;
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +183,7 @@ class InlineGamePlayer extends StatelessWidget {
                               child: video!,
                             ),
                       aspectRatio: aspectRatio,
+                      videoBounds: expansion == 1 ? fullscreenVideoBounds : null,
                     ),
                   ),
                   if (controls != null) controls!,
@@ -229,12 +233,14 @@ class _PlayerLayers extends StatefulWidget {
       {required this.artwork,
       required this.video,
       required this.aspectRatio,
-      required this.skipArtworkFade});
+      required this.skipArtworkFade,
+      this.videoBounds});
 
   final Widget? artwork;
   final Widget? video;
   final double aspectRatio;
   final bool skipArtworkFade;
+  final Rect Function(Size)? videoBounds;
 
   @override
   State<_PlayerLayers> createState() => _PlayerLayersState();
@@ -262,10 +268,14 @@ class _PlayerLayersState extends State<_PlayerLayers> {
     final video = widget.video ?? (reducedMotion ? null : _lastVideo);
     return Stack(fit: StackFit.expand, children: [
       if (video != null)
-        Center(
-            child: AspectRatio(
-                aspectRatio: _lastVideoAspect ?? widget.aspectRatio,
-                child: video)),
+        LayoutBuilder(builder: (context, limits) {
+          final viewport = Offset.zero & limits.biggest;
+          final bounds = widget.videoBounds?.call(limits.biggest) ??
+              fitCenteredVideo(viewport, _lastVideoAspect ?? widget.aspectRatio);
+          return Stack(fit: StackFit.expand, children: [
+            Positioned.fromRect(rect: bounds, child: video),
+          ]);
+        }),
       if (widget.artwork != null)
         IgnorePointer(
           child: AnimatedOpacity(
@@ -545,8 +555,8 @@ class GameLaunchButton extends StatelessWidget {
                               child: LinearProgressIndicator(
                             minHeight: 1,
                             value: reduceMotion ? (progress ?? 0) : progress,
-                            color: launchProgress,
-                            backgroundColor: launchTrack,
+                            color: EchoColors.of(context).launchProgress,
+                            backgroundColor: EchoColors.of(context).launchTrack,
                             borderRadius: BorderRadius.zero,
                           )),
                         Center(

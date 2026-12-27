@@ -3,6 +3,9 @@ package com.nightshift.gaming;
 import android.app.Activity;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.view.Gravity;
 import android.os.Build;
 import android.view.Display;
 import android.view.View;
@@ -40,6 +43,7 @@ final class EchoDisplay {
         info.put("physicalHeight", mode.getPhysicalHeight());
         info.put("display", display.getDisplayId() + ":" + display.getName());
         info.put("rotation", display.getRotation());
+        info.put("edgeToEdgeCutoutFit", Build.VERSION.SDK_INT >= 30);
 
         // Do not infer a cutout from visible status bars, the IME or letterboxing.
         if (Build.VERSION.SDK_INT < 28) {
@@ -96,6 +100,130 @@ final class EchoDisplay {
         if (params.layoutInDisplayCutoutMode != mode) {
             params.layoutInDisplayCutoutMode = mode;
             window.setAttributes(params);
+        }
+    }
+
+    static boolean supportsCutoutFit() {
+        return Build.VERSION.SDK_INT >= 30;
+    }
+
+    /** Repositions the existing surface view without changing its buffer size. */
+    static final class PlaybackPlacement implements View.OnAttachStateChangeListener,
+            View.OnLayoutChangeListener, DisplayManager.DisplayListener {
+        private final Activity activity;
+        private final View video;
+        private final View root;
+        private final DisplayManager displays;
+        private final boolean includeCutout;
+        private final FrameLayout.LayoutParams original;
+        private final Runnable place = this::apply;
+        private double aspect;
+
+        PlaybackPlacement(Activity activity, View video, double aspect, boolean includeCutout) {
+            this.activity = activity;
+            this.video = video;
+            this.root = (View) video.getParent();
+            this.aspect = aspect;
+            this.includeCutout = includeCutout;
+            this.original = new FrameLayout.LayoutParams((FrameLayout.LayoutParams) video.getLayoutParams());
+            this.displays = activity.getSystemService(DisplayManager.class);
+            root.addOnAttachStateChangeListener(this);
+            if (root.isAttachedToWindow()) onViewAttachedToWindow(root);
+        }
+
+        void updateAspect(double value) {
+            if (value <= 0 || aspect == value) return;
+            aspect = value;
+            refresh();
+        }
+
+        void refresh() {
+            root.removeCallbacks(place);
+            root.post(place);
+        }
+
+        void close() {
+            root.removeOnAttachStateChangeListener(this);
+            onViewDetachedFromWindow(root);
+        }
+
+        @Override public void onViewAttachedToWindow(View view) {
+            root.addOnLayoutChangeListener(this);
+            if (displays != null) displays.registerDisplayListener(this, new Handler(activity.getMainLooper()));
+            refresh();
+        }
+
+        @Override public void onViewDetachedFromWindow(View view) {
+            root.removeOnLayoutChangeListener(this);
+            root.removeCallbacks(place);
+            if (displays != null) displays.unregisterDisplayListener(this);
+        }
+
+        @Override public void onLayoutChange(View view, int l, int t, int r, int b,
+                int oldL, int oldT, int oldR, int oldB) {
+            if (r - l != oldR - oldL || b - t != oldB - oldT) refresh();
+        }
+
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) {
+            Display display = root.getDisplay();
+            if (display != null && display.getDisplayId() == id) refresh();
+        }
+
+        @SuppressWarnings("unchecked")
+        private void apply() {
+            int width = root.getWidth(), height = root.getHeight();
+            if (width <= 0 || height <= 0) return;
+            if (activity.isInMultiWindowMode()) {
+                setBounds(original);
+                return;
+            }
+            Map<String, Object> geometry = measure(activity);
+            Object w = geometry.get("width"), h = geometry.get("height");
+            if (!(w instanceof Integer) || !(h instanceof Integer)) return;
+            int fullWidth = (int) w, fullHeight = (int) h;
+            // In a temporarily constrained window the native fit already applies
+            // to its own viewport. Never use physical coordinates in that window.
+            if (Math.abs((double) width / height - (double) fullWidth / fullHeight) > .01) {
+                setBounds(original);
+                return;
+            }
+            List<Integer> insets = (List<Integer>) geometry.get("safeInsets");
+            List<List<Integer>> bounds = (List<List<Integer>>) geometry.get("cutouts");
+            if (insets == null || bounds == null) return;
+            double[][] cutouts = new double[bounds.size()][];
+            for (int i = 0; i < cutouts.length; i++) cutouts[i] = coordinates(bounds.get(i));
+            double[] safe = coordinates(insets);
+            double[] fullFit = EchoVideoFit.fit(fullWidth, fullHeight, aspect, safe, cutouts, true, false);
+            double[] fit = EchoVideoFit.fit(fullWidth, fullHeight, aspect, safe, cutouts, includeCutout, false);
+            if (Arrays.equals(fit, fullFit)) {
+                setBounds(original);
+                return;
+            }
+            double x = (double) width / fullWidth, y = (double) height / fullHeight;
+            int left = (int) Math.ceil(fit[0] * x), top = (int) Math.ceil(fit[1] * y);
+            int right = (int) Math.floor(fit[2] * x), bottom = (int) Math.floor(fit[3] * y);
+            if (right <= left || bottom <= top) return;
+            FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(
+                right - left, bottom - top, Gravity.TOP | Gravity.LEFT);
+            placement.leftMargin = left;
+            placement.topMargin = top;
+            setBounds(placement);
+        }
+
+        private static double[] coordinates(List<Integer> values) {
+            return new double[] { values.get(0), values.get(1), values.get(2), values.get(3) };
+        }
+
+        private void setBounds(FrameLayout.LayoutParams placement) {
+            FrameLayout.LayoutParams current = (FrameLayout.LayoutParams) video.getLayoutParams();
+            if (current.width != placement.width || current.height != placement.height ||
+                    current.gravity != placement.gravity || current.leftMargin != placement.leftMargin ||
+                    current.topMargin != placement.topMargin || current.rightMargin != placement.rightMargin ||
+                    current.bottomMargin != placement.bottomMargin) {
+                video.setLayoutParams(new FrameLayout.LayoutParams(placement));
+            }
         }
     }
 

@@ -21,6 +21,7 @@ public class EchoActivity extends FlutterFragmentActivity {
     private EventChannel.EventSink playbackEvents;
     private boolean playerFullscreen;
     private boolean playerCutout;
+    private boolean lightStatusIcons, lightNavigationIcons;
     private int navigationCutoutMode;
     private final android.hardware.display.DisplayManager.DisplayListener displayListener =
         new android.hardware.display.DisplayManager.DisplayListener() {
@@ -55,6 +56,7 @@ public class EchoActivity extends FlutterFragmentActivity {
     }
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        EchoLaunch.applyEnglish(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         if (android.os.Build.VERSION.SDK_INT >= 28)
             navigationCutoutMode = getWindow().getAttributes().layoutInDisplayCutoutMode;
@@ -97,14 +99,19 @@ public class EchoActivity extends FlutterFragmentActivity {
     }
 
     private void applyPlayerFullscreen() {
-        EchoDisplay.apply(getWindow(), playerFullscreen, playerCutout, navigationCutoutMode);
+        EchoDisplay.apply(getWindow(), playerFullscreen,
+            playerCutout || (playerFullscreen && EchoDisplay.supportsCutoutFit()), navigationCutoutMode);
         WindowInsetsControllerCompat controller =
             WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (playerFullscreen) {
+            controller.setAppearanceLightStatusBars(false);
+            controller.setAppearanceLightNavigationBars(false);
             controller.setSystemBarsBehavior(
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             controller.hide(WindowInsetsCompat.Type.systemBars());
         } else {
+            controller.setAppearanceLightStatusBars(lightStatusIcons);
+            controller.setAppearanceLightNavigationBars(lightNavigationIcons);
             controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
             controller.show(WindowInsetsCompat.Type.systemBars());
         }
@@ -172,7 +179,14 @@ public class EchoActivity extends FlutterFragmentActivity {
                             result.success(resolutionDisplay());
                             return;
                         case "setPlayerFullscreen":
-                            playerFullscreen = Boolean.TRUE.equals(call.argument("fullscreen"));
+                            boolean fullscreen = Boolean.TRUE.equals(call.argument("fullscreen"));
+                            if (fullscreen && !playerFullscreen) {
+                                WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
+                                    getWindow(), getWindow().getDecorView());
+                                lightStatusIcons = bars.isAppearanceLightStatusBars();
+                                lightNavigationIcons = bars.isAppearanceLightNavigationBars();
+                            }
+                            playerFullscreen = fullscreen;
                             playerCutout = Boolean.TRUE.equals(call.argument("useCameraCutout"));
                             applyPlayerFullscreen();
                             result.success(null);

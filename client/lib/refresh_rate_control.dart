@@ -1,3 +1,4 @@
+import 'settings_components.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -111,7 +112,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
     final enabled = widget.enabled && !saving;
     final rate = preview ?? double.tryParse(widget.value) ?? 60;
     final position = ((rate - 30) / 30).clamp(0.0, 3.0);
-    final style = theme.textTheme.labelSmall!;
+    final style = SettingsStyle.supporting(context, size: 12);
     final label = TextPainter(
       text: TextSpan(text: '120', style: style),
       textDirection: TextDirection.ltr,
@@ -123,7 +124,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-            child: Text('Refresh rate', style: theme.textTheme.titleMedium)),
+            child: Text('Refresh rate', style: SettingsStyle.title)),
         const SizedBox(width: 12),
         SizedBox(
             width: 118,
@@ -132,6 +133,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
               controller: field,
               focusNode: focus,
               enabled: enabled,
+              style: SettingsStyle.number(context),
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [
