@@ -136,6 +136,7 @@ void main() {
     await flush(tester);
     expect(find.text("Couldn't load games"), findsOneWidget);
     expect(find.text('Online'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('synced') ?? false)), findsOneWidget);
     expect(find.text('Cached game'), findsOneWidget,
         reason:
             'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
@@ -175,6 +176,13 @@ void main() {
         hostStorage: storage));
     await flush(tester);
     expect(woke, 0);
+    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch PC'), findsOneWidget);
+    expect(find.text('Disconnect'), findsNothing);
+    expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('synced') ?? false)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.pumpAndSettle();
     expect(find.text('Cached game'), findsOneWidget,
         reason:
             'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');

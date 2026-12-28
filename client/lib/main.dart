@@ -232,6 +232,7 @@ class _EchoScreenState extends State<EchoScreen>
   final _hostPanel = GlobalKey<HostPanelState>();
   final _portraitFocus = FocusNode(debugLabel: 'Game portrait');
   bool _hostExpanded = false;
+  FocusNode? _focusBeforeHost;
   bool get _hostControllerActive => _hostExpanded;
   Future<StreamFormat>? detailQuality;
   String? qualityGameId;
@@ -663,6 +664,9 @@ class _EchoScreenState extends State<EchoScreen>
   void _toggleHost() {
     _cancelLibraryMove();
     final expand = !_hostExpanded;
+    if (expand && ControllerNavigation.activeOf(context)) {
+      _focusBeforeHost = FocusManager.instance.primaryFocus;
+    }
     setState(() => _hostExpanded = expand);
     if (expand && embeddedStreaming && !demo && discoveryTimer == null) unawaited(beginDiscovery());
   }
@@ -2070,6 +2074,7 @@ class _EchoScreenState extends State<EchoScreen>
     if (!loaded || settingsOpen || launching != null || demoFullscreen || _hostResumeOrigin != null) return;
     if (_hostExpanded) {
       if (command == ControllerCommand.hostPanel) _hostPanel.currentState?.shortcut();
+      if (command == ControllerCommand.search) _hostPanel.currentState?.forgetShortcut();
       return;
     }
     if (command != ControllerCommand.search && _movingGridFocus) _cancelLibraryMove();
@@ -2450,6 +2455,7 @@ class _EchoScreenState extends State<EchoScreen>
         catalog.warm(games, refresh: true),
         Future<void>.delayed(const Duration(milliseconds: 450)),
       ]);
+      if (mounted && status == 'Online') setState(() => _demoSyncedAt = DateTime.now());
     } else {
       await sync(showError: true);
     }
@@ -2524,7 +2530,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   static const originCardBottom = 10.0;
-  double get originCardHeight => 72.0 + 28.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
+  double get originCardHeight => 72.0 + 44.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
 
   Widget originOverlay(bool expanded, Rect pane, {required bool compact}) {
     final running = runningOriginGame;
@@ -2605,7 +2611,7 @@ class _EchoScreenState extends State<EchoScreen>
           primary = HostPanelAction('Retry', Icons.refresh, wakeOrRetry);
         }
       } else {
-        secondary = HostPanelAction('Disconnect', Icons.link_off, () => unawaited(_disconnectHost()));
+        secondary = HostPanelAction(online ? 'Disconnect' : 'Switch PC', Icons.link_off, () => unawaited(_disconnectHost()));
         if (!online) {
           if (originError == 'Pairing required' && pc != null) {
             primary = HostPanelAction('Retry', Icons.refresh, () => unawaited(connectOrigin(pc)));
@@ -2618,7 +2624,7 @@ class _EchoScreenState extends State<EchoScreen>
       }
     }
 
-    final showSync = hostName != null && !online && !critical && running == null;
+    final showSync = hostName != null && running == null;
     if (showSync && _hostTimeTimer == null) {
       _hostTimeTimer = Timer.periodic(const Duration(minutes: 1), (_) => _hostClock.value = DateTime.now());
     } else if (!showSync && _hostTimeTimer != null) {
@@ -2633,11 +2639,19 @@ class _EchoScreenState extends State<EchoScreen>
         final subtitle = running != null
           ? '${hostName ?? 'PC'}${pendingStatus != null ? ' · $pendingStatus' : online ? '' : ' · Offline'}'
           : pendingStatus ?? (online ? (_libraryRefresh != null && library == null ? 'Loading games…' : 'Online')
-            : originError ?? 'Offline · ${lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp, compact: pane.width <= 430)}');
+            : 'Offline');
         return HostPanel(
           key: _hostPanel, surfaceKey: const ValueKey('origin-bubble'), geometryKey: _hostPanelKey, collapsedFocus: _hostCardFocus,
           expanded: expanded, viewport: pane, cardHeight: originCardHeight, snapshot: directory,
           title: name, subtitle: subtitle, online: online,
+          syncLabel: showSync ? lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp, compact: pane.width <= 430) : null,
+          onCollapsed: () {
+            final focus = _focusBeforeHost;
+            _focusBeforeHost = null;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && !_hostExpanded && focus?.context != null && focus!.canRequestFocus) focus.requestFocus();
+            });
+          },
           portrait: running == null ? null : GameCover(game: running),
           pending: critical, closing: closing,
           amber: operation == _HostOperation.waking || operation == _HostOperation.reconnecting,
@@ -2645,7 +2659,7 @@ class _EchoScreenState extends State<EchoScreen>
           resumeMotion: _hostResumeOrigin == null ? null : _resumeAnimation,
           prolonged: _searchStarted != null && DateTime.now().difference(_searchStarted!) > const Duration(seconds: 12),
           notice: running != null ? demoCloseError ?? originError
-            : hostName == null || originError?.startsWith('Wake information') == true ? originError : null,
+            : originError,
           primary: primary, secondary: secondary,
           onDetails: running == null ? null : () {
             if (closing) return;
@@ -3676,7 +3690,8 @@ class _EchoScreenState extends State<EchoScreen>
               if (_hostExpanded) {
                 _hostPanel.currentState?.restoreResumeFocus();
               } else {
-                _hostCardFocus.requestFocus();
+                final focus = _focusBeforeHost;
+                if (focus?.context != null && focus!.canRequestFocus) focus.requestFocus();
               }
             });
           }

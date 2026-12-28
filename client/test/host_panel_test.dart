@@ -107,8 +107,9 @@ class _FixtureState extends State<_Fixture> {
                       actions: {
                         ControllerCommandIntent:
                             CallbackAction<ControllerCommandIntent>(
-                                onInvoke: (_) {
-                          host.currentState!.shortcut();
+                                onInvoke: (intent) {
+                          if (intent.command == ControllerCommand.hostPanel) host.currentState!.shortcut();
+                          if (intent.command == ControllerCommand.search) host.currentState!.forgetShortcut();
                           return null;
                         }),
                       },
@@ -308,8 +309,7 @@ void main() {
     await tester.tap(resume);
     expect(state.resumed, isTrue);
     await controller(tester, 'x');
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host primary');
-    expectNeutralResume();
+    expect(key.currentState!.expanded, isFalse);
   });
 
   for (final (name, devices, headings) in [
@@ -369,10 +369,10 @@ void main() {
     await controller(tester, 'a', family: 'nintendo');
     expect(find.text('Move'), findsOneWidget);
     expect(find.text('Forget'), findsOneWidget);
-    expect(find.widgetWithText(ControllerHint, 'Y'), findsOneWidget);
+    expect(find.widgetWithText(ControllerHint, 'X'), findsOneWidget);
     await controller(tester, 'a', family: 'nintendo');
     await controller(tester, 'right', family: 'nintendo');
-    await controller(tester, 'x', family: 'nintendo');
+    await controller(tester, 'y', family: 'nintendo');
     expect(find.text('Forget Gaming PC?'), findsNothing);
     await controller(tester, 'b', family: 'nintendo');
     expect(key.currentState!.devices.take(3).map((pc) => pc.uuid),
@@ -382,14 +382,14 @@ void main() {
     await controller(tester, 'a', family: 'nintendo');
     expect(key.currentState!.devices.take(3).map((pc) => pc.uuid),
         ['desk', 'game', 'book']);
-    await controller(tester, 'x', family: 'playStation');
+    await controller(tester, 'y', family: 'playStation');
     await tester.pumpAndSettle();
     expect(find.text('Forget Gaming PC?'), findsOneWidget);
     await controller(tester, 'a', family: 'playStation');
     await tester.pumpAndSettle();
     expect(
         key.currentState!.devices.any((item) => item.uuid == 'game'), isTrue);
-    await controller(tester, 'x', family: 'playStation');
+    await controller(tester, 'y', family: 'playStation');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Forget PC'));
     await tester.pumpAndSettle();
@@ -475,9 +475,7 @@ void main() {
     await controller(tester, 'a');
     expect(state.resumed, isTrue);
     await controller(tester, 'up');
-    await controller(tester, 'a');
-    expect(state.opened, isTrue);
-    await controller(tester, 'down');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host primary');
     await controller(tester, 'left');
     await controller(tester, 'a');
     expect(find.text('Closing game…'), findsOneWidget);
@@ -487,7 +485,7 @@ void main() {
       state.closing = false;
     });
     await tester.pump();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host row');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host secondary');
     expect(find.text('Disconnect'), findsOneWidget);
   });
 

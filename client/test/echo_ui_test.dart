@@ -818,7 +818,7 @@ void main() {
     final origin = find.byKey(const ValueKey('origin-bubble'));
     final expandingHeight = tester.getSize(origin).height;
     await tester.pumpAndSettle();
-    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.text('Switch PC'), findsOneWidget);
     expect(tester.getSize(origin).height, greaterThan(expandingHeight));
     final tabletBounds = tester.getRect(origin);
     expect(tabletBounds.top, greaterThan(0));

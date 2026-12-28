@@ -198,14 +198,17 @@ void main() {
               .any((node) => node.debugLabel == 'Floating host'),
           isFalse);
       await _button(tester, 'x');
-      expect(find.text('Disconnect'), findsOneWidget);
-      await _button(tester, 'b');
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
+      expect(find.text('Switch PC'), findsOneWidget);
+      expect(find.text('Disconnect'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('not synced yet') ?? false)), findsOneWidget);
+      await _button(tester, 'up');
+      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('Host row'));
       await _button(tester, 'x');
-      expect(find.text('Disconnect'), findsOneWidget);
+      expect(second.hasFocus, isTrue);
       await _button(tester, 'x');
-      expect(find.text('Disconnect'), findsOneWidget);
+      expect(find.text('Switch PC'), findsOneWidget);
       await _button(tester, 'b');
+      expect(second.hasFocus, isTrue);
       second.requestFocus();
       await tester.pump();
       await _button(tester, 'a');
@@ -340,7 +343,7 @@ void main() {
     expect(find.byKey(const ValueKey('android-settings-panel')), findsNothing);
     await _button(tester, 'x');
     await _button(tester, 'rb');
-    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.text('Switch PC'), findsOneWidget);
     expect(find.byType(GameCard), findsWidgets);
   });
 

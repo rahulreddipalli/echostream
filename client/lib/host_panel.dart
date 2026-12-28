@@ -27,6 +27,8 @@ class HostPanel extends StatefulWidget {
     this.onFocusPc,
     this.title,
     this.subtitle,
+    this.syncLabel,
+    this.onCollapsed,
     this.portrait,
     this.online = false,
     this.pending = false,
@@ -48,12 +50,12 @@ class HostPanel extends StatefulWidget {
   final Rect viewport;
   final double cardHeight;
   final OriginSnapshot snapshot;
-  final String? title, subtitle, notice, focusedPc;
+  final String? title, subtitle, syncLabel, notice, focusedPc;
   final Widget? portrait;
   final Animation<double>? resumeMotion;
   final HostPanelAction? primary, secondary;
   final VoidCallback onToggle, onAdd;
-  final VoidCallback? onDetails;
+  final VoidCallback? onDetails, onCollapsed;
   final ValueChanged<String>? onFocusPc;
   final ValueChanged<OriginHost> onSelect, onForget;
   final ValueChanged<List<String>> onOrder;
@@ -75,7 +77,7 @@ const hostAmber = Color(0xffd49443);
 
 class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   static const _row = 'row', _primary = 'primary', _secondary = 'secondary';
-  static const _manage = 'manage', _add = 'add', _collapse = 'collapse';
+  static const _manage = 'manage', _add = 'add';
   final _scope = FocusScopeNode(
       debugLabel: 'Host panel',
       directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop);
@@ -267,7 +269,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       _managing = false;
       _clearMove();
       if (old.expanded && ControllerNavigation.activeOf(context)) {
-        _requestCollapsed();
+        widget.onCollapsed?.call();
       }
     } else if (_managing && widget.snapshot.saved.isEmpty) {
       _managing = false;
@@ -303,14 +305,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
             (widget.expanded && !_realSelection && widget.snapshot.scanning));
     if (animate && !_clock.isAnimating) _clock.repeat();
     if (!animate && _clock.isAnimating) _clock.stop();
-  }
-
-  void _requestCollapsed() {
-    final ticket = ++_focusRequest;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && ticket == _focusRequest && !widget.expanded)
-        widget.collapsedFocus.requestFocus();
-    });
   }
 
   bool _focus(String id) {
@@ -353,7 +347,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   void _focusInitial() {
     if (_realSelection) {
       _lastAction = _primary;
-      _request(widget.primary != null ? _primary : _row);
+      _request(widget.primary != null ? _primary : _secondary);
       return;
     }
     final saved = widget.snapshot.saved;
@@ -365,15 +359,13 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   }
 
   void shortcut() {
-    if (!widget.expanded) {
-      widget.onToggle();
-    } else if (_managing && _held == null) {
-      final pc =
-          widget.snapshot.saved.where((pc) => pc.uuid == _focused).firstOrNull;
-      if (pc != null) widget.onForget(pc);
-    } else if (_focused == null && _held == null) {
-      _focusInitial();
-    }
+    widget.onToggle();
+  }
+
+  void forgetShortcut() {
+    if (!_managing || _held != null) return;
+    final pc = widget.snapshot.saved.where((pc) => pc.uuid == _focused).firstOrNull;
+    if (pc != null) widget.onForget(pc);
   }
 
   void back() {
@@ -445,7 +437,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                   ? _secondary
                   : _row;
       final next = switch (direction) {
-        TraversalDirection.up => _row,
+        TraversalDirection.up => id,
         TraversalDirection.down when id == _row => bottom,
         TraversalDirection.left
             when id == _primary && widget.secondary != null =>
@@ -668,6 +660,9 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                       style: TextStyle(
                           fontSize: 12, color: palette.secondaryText))),
             ]),
+          if (isSelected && widget.syncLabel != null)
+            Text(widget.syncLabel!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: palette.secondaryText)),
         ],
       )),
       SizedBox(
@@ -689,12 +684,10 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       height: rowHeight,
       child: Padding(
         padding: EdgeInsets.only(right: hasTopAction ? topActionWidth : 0),
-        child: widget.expanded
-            ? _target(_row, body, onTap: pendingRow ? null : tap)
-            : ControllerFocusTarget(
-                radius: androidBubbleRadius,
-                child: InkWell(
-                    focusNode: widget.collapsedFocus, onTap: tap, child: body)),
+        child: ExcludeFocus(
+          excluding: controller,
+          child: InkWell(focusNode: widget.collapsedFocus,
+              onTap: pendingRow ? null : tap, child: body)),
       ),
     );
     // Keep the primary input mounted while it moves between the compact row
@@ -969,7 +962,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
             .floor()
             .clamp(2, 5);
     _rows = [
-      if (!_managing) [_collapse],
       if (saved.isNotEmpty) ...[
         [_manage],
         ..._deviceRows(saved, columns)
@@ -981,7 +973,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     ];
     final innerWidth = width - 24;
     final hint = _held == null
-        ? [('A', 'Move'), ('X', 'Forget'), ('B', 'Done')]
+        ? [('A', 'Move'), ('Y', 'Forget'), ('B', 'Done')]
         : [('A', 'Drop'), ('B', 'Cancel')];
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(
@@ -991,12 +983,11 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                 child: Text('Hosts',
                     style:
                         TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
-            _target(
-                _collapse,
-                const SizedBox.square(
-                    dimension: 48, child: Icon(Icons.expand_more)),
-                onTap: back,
-                enabled: !_managing),
+            ExcludeFocus(
+              excluding: controller,
+              child: IconButton(icon: const Icon(Icons.expand_more),
+                  onPressed: _managing ? null : back),
+            ),
           ])),
       if (empty)
         Padding(
