@@ -62,11 +62,11 @@ class HostPanel extends StatefulWidget {
 
 class HostPanelAction {
   const HostPanelAction(this.label, this.icon, this.onTap,
-      {this.destructive = false});
+      {this.destructive = false, this.neutralWhenExpanded = false});
   final String label;
   final IconData icon;
   final VoidCallback onTap;
-  final bool destructive;
+  final bool destructive, neutralWhenExpanded;
 }
 
 const hostAmber = Color(0xffd49443);
@@ -490,13 +490,18 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   }
 
   Widget _target(String id, Widget child,
-      {VoidCallback? onTap, bool enabled = true, double radius = 14}) {
+      {VoidCallback? onTap,
+      bool enabled = true,
+      double radius = 14,
+      bool ringOnly = false}) {
     return ControllerFocusTarget(
       radius: radius,
       color: _held == id ? EchoColors.of(context).green : null,
       child: InkWell(
         borderRadius: BorderRadius.circular(radius),
         focusNode: _node(id),
+        focusColor: ringOnly ? Colors.transparent : null,
+        hoverColor: ringOnly ? Colors.transparent : null,
         canRequestFocus: enabled,
         onTap: enabled ? onTap : null,
         child: child,
@@ -504,11 +509,13 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     );
   }
 
-  Widget _control(HostPanelAction action, String id, {bool iconOnly = false}) {
+  Widget _control(HostPanelAction action, String id,
+      {bool iconOnly = false, bool expanded = false}) {
     final palette = EchoColors.of(context);
+    final neutral = expanded && action.neutralWhenExpanded;
     final color = action.destructive
         ? Theme.of(context).colorScheme.error
-        : id == _primary
+        : id == _primary && !neutral
             ? palette.green
             : palette.foreground;
     return _target(
@@ -532,6 +539,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                 ]),
           ),
         ),
+        ringOnly: neutral,
         onTap: action.onTap);
   }
 
@@ -712,12 +720,13 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           height: 48,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: bottom
+              color: bottom && !action.neutralWhenExpanded
                   ? palette.green.withValues(alpha: .07)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(14),
             ),
             child: _control(action, _primary,
+                expanded: expanded,
                 iconOnly: !bottom && (narrow || action.label == 'Cancel')),
           ),
         ),
@@ -1103,18 +1112,11 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     final directory = widget.expanded && !_realSelection;
     final inset = pane.width < 330 ? 12.0 : 20.0;
     final maximum = math.max(0.0, pane.width - inset * 2);
-    final count = math.max(
-        widget.snapshot.saved.length, widget.snapshot.discovered.length);
-    final normal = pane.width < 600
+    // Opening the directory changes its height. Keep both edges anchored
+    // to the collapsed card, even when discovery changes the number of PCs.
+    final width = pane.width < 600
         ? maximum
-        : widget.portrait == null
-            ? 340.0
-            : 460.0;
-    final preferred = directory
-        ? math.max(math.min(normal, 295),
-            34.0 + count.clamp(1, pane.width >= 600 ? 5 : 3) * 95)
-        : normal;
-    final width = math.min(maximum, preferred).toDouble();
+        : math.min(maximum, widget.portrait == null ? 340.0 : 460.0);
     final expanded = widget.expanded;
     final duration = _duration(context);
     return LayoutBuilder(
@@ -1133,10 +1135,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
               AnimatedPositioned(
                 duration: duration,
                 curve: Curves.easeOutCubic,
-                right: (limits.maxWidth -
-                        pane.right +
-                        inset +
-                        (pane.width < 600 ? (maximum - width) / 2 : 0))
+                right: (limits.maxWidth - pane.right + inset)
                     .clamp(0, double.infinity),
                 bottom: (limits.maxHeight - pane.bottom + 10)
                     .clamp(0, double.infinity),

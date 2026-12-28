@@ -2526,7 +2526,8 @@ class _EchoScreenState extends State<EchoScreen>
         if (online) {
           final session = _knownHostGame ?? nativeOriginSession;
           if (demo || session != null && (session.appId > 0 || session.appUuid?.isNotEmpty == true)) {
-            primary = HostPanelAction('Resume', Icons.play_arrow_rounded, () => unawaited(resumeOriginGame(running)));
+            primary = HostPanelAction('Resume', Icons.play_arrow_rounded,
+              () => unawaited(resumeOriginGame(running)), neutralWhenExpanded: true);
           }
           secondary = HostPanelAction('Close game', Icons.stop_rounded,
             () => unawaited(_requestCloseGame(running)), destructive: true);

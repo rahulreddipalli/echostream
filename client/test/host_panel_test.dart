@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/controller_navigation.dart';
+import 'package:nightshift/echo_material.dart';
 import 'package:nightshift/host_panel.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/models.dart';
@@ -150,7 +151,8 @@ class _FixtureState extends State<_Fixture> {
                                 () => setState(() => pending = false))
                             : running
                                 ? HostPanelAction('Resume', Icons.play_arrow,
-                                    () => resumed = true)
+                                    () => resumed = true,
+                                    neutralWhenExpanded: true)
                                 : selection == null || online
                                     ? null
                                     : HostPanelAction(
@@ -242,6 +244,72 @@ void main() {
         lastLibrarySync(DateTime(2026, 12, 24), now), 'Last synced 4 days ago');
     expect(lastLibrarySync(DateTime(2025, 12, 12), now),
         'Last synced 12 Dec 2025');
+  });
+
+  for (final viewport in [const Size(460, 950), const Size(760, 560)]) {
+    testWidgets('Select a PC keeps both edges while expanding at $viewport',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester
+          .pumpWidget(_Fixture(snapshot: OriginSnapshot(hosts: [saved.first])));
+      final surface = find.byKey(const ValueKey('surface'));
+      final collapsed = tester.getRect(surface);
+      await tester.tap(find.text('Select a PC'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final moving = tester.getRect(surface);
+      await tester.pumpAndSettle();
+      final expanded = tester.getRect(surface);
+      for (final bounds in [moving, expanded]) {
+        expect(bounds.left, collapsed.left);
+        expect(bounds.right, collapsed.right);
+        expect(bounds.bottom, collapsed.bottom);
+      }
+      expect(expanded.height, greaterThan(collapsed.height));
+    });
+  }
+
+  testWidgets('Expanded Resume uses neutral styling for touch and controller',
+      (tester) async {
+    final key = GlobalKey<_FixtureState>();
+    await tester
+        .pumpWidget(_Fixture(key: key, snapshot: const OriginSnapshot()));
+    final state = key.currentState!;
+    state.configure(() {
+      state.running = true;
+      state.online = true;
+      state.selection = saved.first;
+    });
+    await tester.pumpAndSettle();
+    final resume = find.text('Resume');
+    final palette = EchoColors.of(tester.element(resume));
+    expect(tester.widget<Text>(resume).style?.color, palette.green);
+    await tester.tap(find.text('The long title of a running game'));
+    await tester.pumpAndSettle();
+
+    void expectNeutralResume() {
+      expect(tester.widget<Text>(resume).style?.color, palette.foreground);
+      final action = find.byKey(const ValueKey('host-moving-primary'));
+      final background = tester.widget<DecoratedBox>(find
+          .descendant(of: action, matching: find.byType(DecoratedBox))
+          .first);
+      expect(
+          (background.decoration as BoxDecoration).color, Colors.transparent);
+      final touchTarget = tester.widget<InkWell>(
+          find.ancestor(of: resume, matching: find.byType(InkWell)).first);
+      expect(touchTarget.focusColor, Colors.transparent);
+      expect(touchTarget.hoverColor, Colors.transparent);
+    }
+
+    expectNeutralResume();
+    await tester.tap(resume);
+    expect(state.resumed, isTrue);
+    await controller(tester, 'x');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host primary');
+    expectNeutralResume();
   });
 
   for (final (name, devices, headings) in [
