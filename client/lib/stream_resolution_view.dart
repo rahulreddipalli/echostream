@@ -329,7 +329,6 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
               onSelectionChanged: (values) => _select(choice.select(values.single)),
             )),
           ]),
-          const SizedBox(height: SettingsStyle.headingGap),
           ResolutionPresetSlider(
             ratio: selected.ratio,
             resolution: effective ?? selected.manual,
@@ -438,8 +437,10 @@ class ResolutionPresetSlider extends StatelessWidget {
       enabled: enabled, discrete: true, manualField: manualField,
       secondaryManualField: secondaryManualField,
       onAdjust: (delta) => onSelected(ratio.presets[(position.round() + delta).clamp(0, 6)]),
-      builder: (context, trackKey) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      builder: (context, trackKey) => Padding(
+        padding: fields == null ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(vertical: SettingsStyle.headingGap),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (fields != null) fields!,
         if (fields != null) const SizedBox(height: SettingsStyle.descriptionGap),
         Center(
@@ -527,7 +528,7 @@ class ResolutionPresetSlider extends StatelessWidget {
                     ]),
                   ));
             }))),
-      ]));
+      ])));
   }
 }
 
