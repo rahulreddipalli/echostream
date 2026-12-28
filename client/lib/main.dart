@@ -2162,15 +2162,17 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
-  Widget _filterHint(String label, String glyph) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-    const SizedBox(width: 5),
-    Visibility(
-      visible: ControllerNavigation.activeOf(context) && !_hostExpanded,
-      maintainState: true, maintainAnimation: true, maintainSize: true,
-      child: ControllerHint(glyph),
-    ),
-  ]);
+  bool get _showLibraryHints => ControllerNavigation.activeOf(context) && !_hostExpanded;
+
+  Widget _filterHint(String label, String glyph) {
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if (!_showLibraryHints) return text;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: text),
+      const SizedBox(width: 5),
+      ControllerHint(glyph),
+    ]);
+  }
 
   Widget favouritesFilter({bool iconOnly = false}) => iconOnly
       ? IconButton(
@@ -2822,19 +2824,18 @@ class _EchoScreenState extends State<EchoScreen>
       libraryRecent = List.of(recent);
     });
     return _libraryGridEntry(
-      iconOnly
-        ? IconButton(tooltip: 'Sort games', focusNode: _sortFocus,
-            onPressed: changeSort, icon: const Icon(Icons.sort_rounded, size: 18))
-        : ActionChip(
-            tooltip: 'Sort games',
-            focusNode: _sortFocus,
-            avatar: const Icon(Icons.sort_rounded, size: 18),
-            label: IndexedStack(
+      ActionChip(
+        tooltip: 'Sort games',
+        focusNode: _sortFocus,
+        avatar: iconOnly ? null : const Icon(Icons.sort_rounded, size: 18),
+        label: iconOnly
+          ? const Icon(Icons.sort_rounded, size: 18)
+          : IndexedStack(
               index: sort == SortMode.recent ? 0 : 1,
               children: const [Text('Recent'), Text('A–Z')],
             ),
-            onPressed: changeSort,
-          ),
+        onPressed: changeSort,
+      ),
       routes: androidLayout ? {TraversalDirection.left: _favouritesFocus} : const {},
     );
   }
@@ -2877,14 +2878,13 @@ class _EchoScreenState extends State<EchoScreen>
       )),
       if (!androidLayout && demoSession != null && (!demoFullscreen || cinematicFromPreview))
         SliverToBoxAdapter(child: demoPreview(height: 146)),
-      SliverToBoxAdapter(child: Padding(
-        padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 6),
-        child: OverflowBar(
-          alignment: MainAxisAlignment.spaceBetween,
-          overflowAlignment: OverflowBarAlignment.end,
-          spacing: 10,
-          children: [
-            if (androidLayout) Wrap(spacing: 10, runSpacing: 4, children: [
+      if (androidLayout) SliverToBoxAdapter(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+        child: LayoutBuilder(builder: (context, limits) {
+          final compactSort = limits.maxWidth < (_showLibraryHints ? 356 : 312) ||
+              MediaQuery.textScalerOf(context).scale(1) > 1.4;
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Wrap(spacing: 10, runSpacing: 4, children: [
               _libraryGridEntry(ChoiceChip(label: _filterHint('All Games', 'LB'), selected: !favouritesOnly,
                 focusNode: _allGamesFocus, showCheckmark: false,
                 onSelected: (_) => setState(() => favouritesOnly = false)),
@@ -2894,9 +2894,11 @@ class _EchoScreenState extends State<EchoScreen>
                 TraversalDirection.up: searchFocus,
                 TraversalDirection.right: _sortFocus,
               }),
-            ]) else const SizedBox.shrink(),
-          ],
-        ),
+            ])),
+            const SizedBox(width: 8),
+            _librarySortChip(iconOnly: compactSort),
+          ]);
+        }),
       )),
       SliverToBoxAdapter(child: Padding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
@@ -2908,8 +2910,10 @@ class _EchoScreenState extends State<EchoScreen>
               const SizedBox(width: 6),
               const _Tag('DEMO', icon: Icons.science_outlined),
             ],
-            const SizedBox(width: 5),
-            _librarySortChip(iconOnly: compact),
+            if (!androidLayout) ...[
+              const SizedBox(width: 5),
+              _librarySortChip(iconOnly: compact),
+            ],
           ]);
         }),
       )),

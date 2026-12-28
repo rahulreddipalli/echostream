@@ -32,6 +32,62 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(DemoSettingsInventory.initialize);
 
+  testWidgets('Library shortcuts fit beside Sort only in controller mode',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final allGames = find.widgetWithText(ChoiceChip, 'All Games');
+    final favourites = find.widgetWithText(FilterChip, 'Favourites');
+    final sort = find.widgetWithText(ActionChip, 'Recent');
+    final sortChip = find.byType(ActionChip);
+    final host = find.byKey(const ValueKey('origin-bubble'));
+    final pc = find.descendant(
+        of: host, matching: find.byIcon(Icons.desktop_windows_outlined));
+    final touchPcLeft = tester.getTopLeft(pc).dx;
+    final touchWidths = [
+      for (final chip in [allGames, favourites]) tester.getSize(chip).width
+    ];
+
+    expect(sort, findsOneWidget);
+    expect(
+        tester.getCenter(sort).dy, closeTo(tester.getCenter(allGames).dy, 1));
+    expect(find.byType(ControllerHint), findsNothing);
+
+    await _button(tester, 'lb');
+    expect(tester.getSize(allGames).width, greaterThan(touchWidths[0]));
+    expect(tester.getSize(favourites).width, greaterThan(touchWidths[1]));
+    expect(tester.getCenter(sortChip).dy,
+        closeTo(tester.getCenter(allGames).dy, 1));
+    expect(find.widgetWithText(ControllerHint, 'RB'), findsOneWidget);
+    expect(tester.getTopRight(favourites).dx,
+        lessThan(tester.getTopLeft(sortChip).dx));
+    final hostShortcut = find.descendant(
+      of: host,
+      matching: find.widgetWithText(ControllerHint, 'X'),
+    );
+    expect(hostShortcut, findsOneWidget);
+    expect(tester.getTopRight(hostShortcut).dx,
+        lessThan(tester.getTopLeft(pc).dx));
+    expect(tester.getTopLeft(pc).dx, greaterThan(touchPcLeft));
+
+    await tester.tap(allGames);
+    await tester.pumpAndSettle();
+    expect(find.byType(ControllerHint), findsNothing);
+    expect(tester.getTopLeft(pc).dx, touchPcLeft);
+    expect([
+      for (final chip in [allGames, favourites]) tester.getSize(chip).width
+    ], touchWidths);
+  });
+
   for (final size in [const Size(412, 900), const Size(900, 700)]) {
     testWidgets('controller shortcuts, artwork focus and modal Back at $size',
         (tester) async {

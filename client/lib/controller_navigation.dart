@@ -1221,13 +1221,11 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
           onEditingComplete:
               widget.textInputAction == TextInputAction.next ? _editNext : null,
           scrollPadding: widget.scrollPadding,
-          decoration: slider == null && shortcut == 'Y' && decoration.suffixIcon == null
+          decoration: slider == null && shortcut == 'Y' && showHint &&
+                  decoration.suffixIcon == null
               ? decoration.copyWith(
                   suffixIconConstraints: const BoxConstraints.tightFor(width: 38, height: 36),
-                  suffixIcon: Center(child: Visibility(
-                    visible: showHint, maintainSize: true, maintainAnimation: true, maintainState: true,
-                    child: const ControllerHint('Y'),
-                  )),
+                  suffixIcon: const Center(child: ControllerHint('Y')),
                 )
               : decoration,
         ));
