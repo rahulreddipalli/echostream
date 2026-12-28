@@ -181,7 +181,7 @@ void main() {
     expect(find.text('Switch PC'), findsOneWidget);
     expect(find.text('Disconnect'), findsNothing);
     expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('synced') ?? false)), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Cached game'), findsOneWidget,
         reason:
@@ -236,6 +236,10 @@ void main() {
     await tester
         .tap(find.descendant(of: card, matching: find.text('Gaming PC')));
     await tester.pump();
+    final sleep = find.byTooltip('Sleep PC');
+    expect(sleep, findsOneWidget);
+    final sleepButton = find.ancestor(of: sleep, matching: find.byType(InkWell));
+    expect(tester.widget<InkWell>(sleepButton.first).onTap, isNull);
     await tester.tap(find.byTooltip('Disconnect'));
     await flush(tester);
     expect(find.text('Your PCs'), findsOneWidget);

@@ -664,8 +664,9 @@ class _EchoScreenState extends State<EchoScreen>
   void _toggleHost() {
     _cancelLibraryMove();
     final expand = !_hostExpanded;
-    if (expand && ControllerNavigation.activeOf(context)) {
-      _focusBeforeHost = FocusManager.instance.primaryFocus;
+    if (expand) {
+      final focus = FocusManager.instance.primaryFocus;
+      _focusBeforeHost = focus is FocusScopeNode || focus == _hostCardFocus ? null : focus;
     }
     setState(() => _hostExpanded = expand);
     if (expand && embeddedStreaming && !demo && discoveryTimer == null) unawaited(beginDiscovery());
@@ -1078,7 +1079,10 @@ class _EchoScreenState extends State<EchoScreen>
       setState(() {
         _demoHostSelected = true;
         demoPaired = true;
-        _hostExpanded = false;
+        if (host.online) {
+          status = 'Online';
+          _demoSyncedAt = DateTime.now();
+        }
       });
       return;
     }
@@ -2070,6 +2074,61 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  void _scrollLibraryToTop() {
+    if (!libraryScroll.hasClients) return;
+    final position = libraryScroll.position;
+    if (position.hasContentDimensions && position.pixels != position.minScrollExtent) {
+      position.jumpTo(position.minScrollExtent);
+    }
+  }
+
+  void _selectLibraryFilter(bool saved, {bool moveFocus = false}) {
+    _cancelLibraryMove();
+    final ticket = _libraryMoveGeneration;
+    setState(() => favouritesOnly = saved);
+    _scrollLibraryToTop();
+    if (!moveFocus) return;
+    final target = saved ? _favouritesFocus : _allGamesFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ticket != _libraryMoveGeneration || _hostExpanded ||
+          detailGameId != null || settingsOpen) return;
+      if (target.context?.mounted == true && target.canRequestFocus) target.requestFocus();
+    });
+  }
+
+  void _restoreHostLibraryFocus() {
+    final focus = _focusBeforeHost;
+    _focusBeforeHost = null;
+    final ticket = _libraryMoveGeneration;
+    bool canRestore() => mounted && ticket == _libraryMoveGeneration &&
+        !_hostExpanded && detailGameId == null && !settingsOpen &&
+        ControllerNavigation.activeOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!canRestore()) return;
+      final center = _focusCenter(focus);
+      if (center != null) {
+        final render = focus!.context!.findRenderObject();
+        final Object? viewport = RenderAbstractViewport.maybeOf(render);
+        if (viewport is! RenderBox ||
+            (Offset.zero & viewport.size).contains(viewport.globalToLocal(center))) {
+          focus.requestFocus();
+          return;
+        }
+      }
+      final filter = favouritesOnly ? _favouritesFocus : _allGamesFocus;
+      if (!androidLayout) return;
+      _scrollLibraryToTop();
+      if (_focusCenter(filter) != null) {
+        filter.requestFocus();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (canRestore() && _focusCenter(filter) != null) filter.requestFocus();
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    });
+  }
+
   void _controllerCommand(ControllerCommand command) {
     if (!loaded || settingsOpen || launching != null || demoFullscreen || _hostResumeOrigin != null) return;
     if (_hostExpanded) {
@@ -2094,25 +2153,7 @@ class _EchoScreenState extends State<EchoScreen>
         if (!inLibrary) return;
         final saved = command == ControllerCommand.nextSection;
         if (androidLayout) {
-          _cancelLibraryMove();
-          final ticket = _libraryMoveGeneration;
-          setState(() => favouritesOnly = saved);
-          final target = saved ? _favouritesFocus : _allGamesFocus;
-          if (target.context != null && target.canRequestFocus) target.requestFocus();
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || ticket != _libraryMoveGeneration || _hostExpanded ||
-                detailGameId != null || settingsOpen || !target.canRequestFocus) return;
-            if (target.context != null) {
-              target.requestFocus();
-              unawaited(Scrollable.ensureVisible(target.context!));
-            } else if (libraryScroll.hasClients) {
-              libraryScroll.jumpTo(0);
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && ticket == _libraryMoveGeneration && !_hostExpanded &&
-                    detailGameId == null && !settingsOpen && target.context != null) target.requestFocus();
-              });
-            }
-          });
+          _selectLibraryFilter(saved, moveFocus: true);
         } else {
           navigate(saved ? EchoPage.favorites : EchoPage.library);
         }
@@ -2217,7 +2258,7 @@ class _EchoScreenState extends State<EchoScreen>
           isSelected: favouritesOnly,
           icon: const Icon(Icons.favorite_border),
           selectedIcon: Icon(Icons.favorite, color: EchoColors.of(context).accent),
-          onPressed: () => setState(() => favouritesOnly = !favouritesOnly),
+          onPressed: () => _selectLibraryFilter(!favouritesOnly),
         )
       : FilterChip(
           label: _filterHint('Favourites', 'RB'),
@@ -2225,7 +2266,7 @@ class _EchoScreenState extends State<EchoScreen>
           avatar: const Icon(Icons.favorite_border, size: 18),
           showCheckmark: false,
           selected: favouritesOnly,
-          onSelected: (value) => setState(() => favouritesOnly = value),
+          onSelected: _selectLibraryFilter,
         );
 
   Widget buildAndroid(BuildContext context) {
@@ -2644,14 +2685,21 @@ class _EchoScreenState extends State<EchoScreen>
           key: _hostPanel, surfaceKey: const ValueKey('origin-bubble'), geometryKey: _hostPanelKey, collapsedFocus: _hostCardFocus,
           expanded: expanded, viewport: pane, cardHeight: originCardHeight, snapshot: directory,
           title: name, subtitle: subtitle, online: online,
-          syncLabel: showSync ? lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp, compact: pane.width <= 430) : null,
-          onCollapsed: () {
-            final focus = _focusBeforeHost;
-            _focusBeforeHost = null;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_hostExpanded && focus?.context != null && focus!.canRequestFocus) focus.requestFocus();
-            });
+          hostName: androidLayout ? hostName : null,
+          showSleep: androidLayout && online && running == null && secondary != null,
+          hostFacts: {
+            'Connection': online ? 'Online' : 'Offline',
+            if (demo || pc != null) 'Pairing': (demo ? demoPaired : pc!.paired)
+                ? 'Paired' : 'Pairing not confirmed',
+            if (pc case OriginHost(address: final address) when address.isNotEmpty)
+              'Address': address,
+            if (demo || library != null)
+              'Cached games': '${demo ? games.length : library!.games.length}',
+            'Library sync': lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp),
+            if (running != null) 'Current game': catalog.titleFor(running),
           },
+          syncLabel: showSync ? lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp, compact: pane.width <= 430) : null,
+          onCollapsed: _restoreHostLibraryFocus,
           portrait: running == null ? null : GameCover(game: running),
           pending: critical, closing: closing,
           amber: operation == _HostOperation.waking || operation == _HostOperation.reconnecting,
@@ -2970,7 +3018,7 @@ class _EchoScreenState extends State<EchoScreen>
             Expanded(child: Wrap(spacing: 10, runSpacing: 4, children: [
               _libraryGridEntry(ChoiceChip(label: _filterHint('All Games', 'LB'), selected: !favouritesOnly,
                 focusNode: _allGamesFocus, showCheckmark: false,
-                onSelected: (_) => setState(() => favouritesOnly = false)),
+                onSelected: (_) => _selectLibraryFilter(false)),
                 routes: {TraversalDirection.right: _favouritesFocus, TraversalDirection.up: searchFocus}),
               _libraryGridEntry(favouritesFilter(), routes: {
                 TraversalDirection.left: _allGamesFocus,

@@ -320,7 +320,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       }
       return;
     }
-    if (_held.containsKey(source)) return;
+    if (button == 'lt' || button == 'rt' || _held.containsKey(source)) return;
     _setInput(_InputKind.controller);
     final alreadyHeld = _held.containsValue(button);
     _held[source] = button;
@@ -347,7 +347,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   bool _repeats(String button) =>
-      _directions.containsKey(button) || button == 'lt' || button == 'rt';
+      _directions.containsKey(button);
 
   bool _invoke<T extends Intent>(BuildContext? focus, T intent) {
     if (focus == null || !focus.mounted) return false;
@@ -453,9 +453,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
         if (!_invoke(focus, const DismissIntent())) {
           unawaited(widget.navigator.currentState?.maybePop());
         }
-      case 'lt':
-      case 'rt':
-        if (node != null) _scroll(node, button == 'lt' ? -.5 : .5);
     }
   }
 

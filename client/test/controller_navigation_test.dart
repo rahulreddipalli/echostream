@@ -165,6 +165,9 @@ void main() {
 
       final search = find.byType(TextField).first;
       expect(find.byType(ControllerHint).hitTestable(), findsNothing);
+      await _button(tester, 'lt');
+      await _button(tester, 'rt');
+      expect(ControllerNavigation.activeOf(tester.element(search)), isFalse);
       tester
           .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All Games'))
           .focusNode!
@@ -202,7 +205,16 @@ void main() {
       expect(find.text('Disconnect'), findsNothing);
       expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('not synced yet') ?? false)), findsOneWidget);
       await _button(tester, 'up');
-      expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('Host row'));
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host row');
+      await _button(tester, 'a');
+      expect(find.text('Library sync'), findsOneWidget);
+      final detailsFocus = FocusManager.instance.primaryFocus;
+      await _button(tester, 'lt');
+      await _button(tester, 'rt');
+      expect(FocusManager.instance.primaryFocus, same(detailsFocus));
+      await _button(tester, 'b');
+      expect(find.text('Library sync'), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host row');
       await _button(tester, 'x');
       expect(second.hasFocus, isTrue);
       await _button(tester, 'x');
@@ -331,11 +343,18 @@ void main() {
     final first = tester.widget<GameCard>(find.byType(GameCard).first).focusNode!;
     first.requestFocus();
     await tester.pump();
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final scroll = tester.state<ScrollableState>(
+        find.descendant(of: library, matching: find.byType(Scrollable)).first);
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
     await _button(tester, 'rb');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
     expect(find.byType(GameCard), findsNothing);
+    expect(scroll.position.pixels, scroll.position.minScrollExtent);
     await _button(tester, 'lb');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    expect(scroll.position.pixels, scroll.position.minScrollExtent);
     await _button(tester, 'down');
     expect(FocusManager.instance.primaryFocus?.debugLabel, startsWith('Game '));
     await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonMode);
@@ -345,6 +364,39 @@ void main() {
     await _button(tester, 'rb');
     expect(find.text('Switch PC'), findsOneWidget);
     expect(find.byType(GameCard), findsWidgets);
+  });
+
+  testWidgets('Selecting Demo Host stays expanded and X restores library focus',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('origin-bubble'));
+    Finder inPanel(String label) =>
+        find.descendant(of: panel, matching: find.text(label));
+
+    await tester.tap(inPanel('Demo Host'));
+    await tester.pumpAndSettle();
+    await tester.tap(inPanel('Switch PC'));
+    await tester.pumpAndSettle();
+    expect(inPanel('Your PCs'), findsNothing);
+    await tester.tap(inPanel('Demo Host'));
+    await tester.pumpAndSettle();
+    expect(inPanel('Disconnect'), findsOneWidget);
+    expect(inPanel('Sleep PC'), findsOneWidget);
+
+    await _button(tester, 'x');
+    expect(inPanel('Disconnect'), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    await _button(tester, 'down');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, startsWith('Game '));
   });
 
   testWidgets('Sort keeps focus and Down from Sort or Search enters the grid',

@@ -364,6 +364,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(game);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('View game details'));
       await finishGamePageMotion(tester);
     }
 
@@ -431,6 +434,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(portrait);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('View game details'));
     await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
     expect(tester.widget<DemoScene>(scene).motion, same(motion));

@@ -41,6 +41,9 @@ class HostPanel extends StatefulWidget {
     this.primary,
     this.secondary,
     this.onDetails,
+    this.hostName,
+    this.hostFacts = const {},
+    this.showSleep = false,
   });
 
   final Key surfaceKey;
@@ -52,6 +55,9 @@ class HostPanel extends StatefulWidget {
   final OriginSnapshot snapshot;
   final String? title, subtitle, syncLabel, notice, focusedPc;
   final Widget? portrait;
+  final String? hostName;
+  final Map<String, String> hostFacts;
+  final bool showSleep;
   final Animation<double>? resumeMotion;
   final HostPanelAction? primary, secondary;
   final VoidCallback onToggle, onAdd;
@@ -69,7 +75,7 @@ class HostPanelAction {
       {this.destructive = false, this.neutralWhenExpanded = false});
   final String label;
   final IconData icon;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool destructive, neutralWhenExpanded;
 }
 
@@ -78,6 +84,7 @@ const hostAmber = Color(0xffd49443);
 class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   static const _row = 'row', _primary = 'primary', _secondary = 'secondary';
   static const _manage = 'manage', _add = 'add';
+  static const _detailsBack = 'details back', _gameDetails = 'game details';
   final _scope = FocusScopeNode(
       debugLabel: 'Host panel',
       directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop);
@@ -86,12 +93,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   late final _clock = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 2800));
   final _canvas = GlobalKey();
-  final _selectedIcon = GlobalKey(), _selectedName = GlobalKey();
-  final _icons = <String, GlobalKey>{}, _names = <String, GlobalKey>{};
-  late final _travel = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 330));
-  ({String name, Rect icon, Rect text})? _flight;
-
   Rect? _bounds(GlobalKey? key) {
     final box = key?.currentContext?.findRenderObject();
     final surface = _canvas.currentContext?.findRenderObject();
@@ -103,85 +104,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
         !surface.hasSize) return null;
     return box.localToGlobal(Offset.zero, ancestor: surface) & box.size;
   }
-
-  void _selectTile(OriginHost pc) {
-    final icon = _bounds(_icons[pc.uuid]);
-    if (_duration(context) != Duration.zero && icon != null) {
-      final name = _bounds(_names[pc.uuid]);
-      if (name != null) {
-        _flight = (name: pc.name, icon: icon, text: name);
-        _travel.value = 0;
-        unawaited(_travel.forward().then((_) {
-          if (!mounted) return;
-          setState(() => _flight = null);
-          if (widget.expanded && _realSelection) _focusInitial();
-        }));
-      }
-    }
-    widget.onSelect(pc);
-  }
-
-  Widget _selectionTravel() => IgnorePointer(
-        child: ExcludeSemantics(
-            child: AnimatedBuilder(
-          animation: _travel,
-          builder: (context, _) {
-            final flight = _flight;
-            if (flight == null) return const SizedBox.shrink();
-            final destination = _bounds(_selectedIcon),
-                title = _bounds(_selectedName);
-            if (destination == null || title == null)
-              return const SizedBox.shrink();
-            final settle = Curves.easeOutCubic.transform(_travel.value);
-            final first = Curves.easeOutCubic
-                .transform((_travel.value / .45).clamp(0.0, 1.0));
-            final across = Curves.easeInOutCubic
-                .transform(((_travel.value - .22) / .78).clamp(0.0, 1.0));
-            final left =
-                (destination.left - flight.icon.left) * first * (1 - across);
-            final icon = Rect.lerp(
-                flight.icon.shift(Offset(left, 0)), destination, across)!;
-            final text =
-                Rect.lerp(flight.text.shift(Offset(left, 0)), title, across)!;
-            final palette = EchoColors.of(context);
-            return Stack(clipBehavior: Clip.none, children: [
-              Positioned.fromRect(
-                  rect: icon,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: palette.secondaryText
-                          .withValues(alpha: .12 * (1 - settle)),
-                      border: _controller
-                          ? Border.all(
-                              color: palette.foreground
-                                  .withValues(alpha: 1 - settle),
-                              width: 2)
-                          : null,
-                    ),
-                    child: Icon(Icons.desktop_windows_outlined,
-                        size: uiLerp(27, 23, settle),
-                        color: palette.foreground),
-                  )),
-              Positioned.fromRect(
-                  rect: text,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(flight.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: uiLerp(13, 15, settle),
-                            fontWeight: FontWeight.w600,
-                            color: palette.foreground)),
-                  )),
-            ]);
-          },
-        )),
-      );
-
-  double uiLerp(double start, double end, double t) =>
-      start + (end - start) * t;
 
   final _discoveryRingAnchor = GlobalKey();
   late final _ringTravel = AnimationController(
@@ -239,6 +161,8 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   var _focusRequest = 0;
   var _lastAction = _primary;
   bool _managing = false, _controller = false;
+  bool _showDetails = false;
+  bool get _canShowDetails => widget.hostName != null && !widget.pending && !widget.closing;
   String? _held, _touchSource;
   List<String>? _draft;
   String? _localFocusPc;
@@ -265,6 +189,9 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     super.didUpdateWidget(old);
     _morphDiscoveryRing(old);
     _syncClock();
+    if (!widget.expanded || !_canShowDetails || old.hostName != widget.hostName) {
+      _showDetails = false;
+    }
     if (!widget.expanded) {
       _managing = false;
       _clearMove();
@@ -281,7 +208,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
             old.pending != widget.pending ||
             old.closing != widget.closing ||
             old.primary?.label != widget.primary?.label)) {
-      if (_flight == null) _focusInitial();
+      _focusInitial();
     } else if (widget.expanded && _focused != null) {
       final id = _focused!;
       final wasPc = old.snapshot.hosts.any((pc) => pc.uuid == id);
@@ -345,9 +272,14 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   }
 
   void _focusInitial() {
+    if (_showDetails) {
+      _request(_detailsBack);
+      return;
+    }
     if (_realSelection) {
       _lastAction = _primary;
-      _request(widget.primary != null ? _primary : _secondary);
+      _request(widget.primary != null ? _primary
+          : widget.secondary != null ? _secondary : _row);
       return;
     }
     final saved = widget.snapshot.saved;
@@ -368,8 +300,16 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     if (pc != null) widget.onForget(pc);
   }
 
+  void _openDetails() {
+    setState(() => _showDetails = true);
+    _request(_detailsBack);
+  }
+
   void back() {
-    if (_held != null) {
+    if (_showDetails) {
+      setState(() => _showDetails = false);
+      _request(_row);
+    } else if (_held != null) {
       final id = _held!;
       setState(_clearMove);
       _request(id);
@@ -425,7 +365,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   }
 
   bool _navigate(TraversalDirection direction) {
-    if (!widget.expanded) return false;
+    if (!widget.expanded || _showDetails) return false;
     ++_focusRequest;
     final id = _held ?? _focused;
     if (_realSelection) {
@@ -437,7 +377,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                   ? _secondary
                   : _row;
       final next = switch (direction) {
-        TraversalDirection.up => id,
+        TraversalDirection.up when _canShowDetails => _row,
         TraversalDirection.down when id == _row => bottom,
         TraversalDirection.left
             when id == _primary && widget.secondary != null =>
@@ -483,7 +423,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   @override
   void dispose() {
     _clock.dispose();
-    _travel.dispose();
     _ringTravel.dispose();
     _scope.dispose();
     for (final node in _nodes.values) {
@@ -516,7 +455,9 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       {bool iconOnly = false, bool expanded = false}) {
     final palette = EchoColors.of(context);
     final neutral = expanded && action.neutralWhenExpanded;
-    final color = action.destructive
+    final color = action.onTap == null
+        ? Theme.of(context).disabledColor
+        : action.destructive
         ? Theme.of(context).colorScheme.error
         : id == _primary && !neutral
             ? palette.green
@@ -556,6 +497,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           ),
         ),
         ringOnly: neutral,
+        enabled: action.onTap != null,
         onTap: action.onTap);
   }
 
@@ -612,20 +554,17 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                       child: ClipRRect(
                           borderRadius: BorderRadius.circular(5),
                           child: widget.portrait))
-                  : Opacity(
-                      key: _selectedIcon,
-                      opacity: _flight == null ? 1 : 0,
-                      child: HostLoadingRing(
-                          clock: widget.pending ? _clock : null,
-                          size: 44,
-                          amber: widget.amber,
-                          child: Icon(
-                            Icons.desktop_windows_outlined,
-                            color: widget.online
-                                ? palette.green
-                                : palette.secondaryText,
-                            size: 23,
-                          ))),
+                  : HostLoadingRing(
+                      clock: widget.pending ? _clock : null,
+                      size: 44,
+                      amber: widget.amber,
+                      child: Icon(
+                        Icons.desktop_windows_outlined,
+                        color: widget.online
+                            ? palette.green
+                            : palette.secondaryText,
+                        size: 23,
+                      )),
             ),
           )),
       const SizedBox(width: 7),
@@ -636,16 +575,13 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
         children: [
           Row(children: [
             Flexible(
-                child: Opacity(
-                    key: _selectedName,
-                    opacity: _flight == null ? 1 : 0,
-                    child: Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: palette.foreground)))),
+                child: Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.foreground))),
           ]),
           if (subtitle.isNotEmpty)
             Row(children: [
@@ -670,7 +606,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           child: hasTopAction
               ? null
               : Icon(
-                  expanded && widget.onDetails != null
+                  expanded && (_canShowDetails || widget.onDetails != null)
                       ? Icons.chevron_right
                       : expanded
                           ? Icons.expand_more
@@ -684,10 +620,12 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       height: rowHeight,
       child: Padding(
         padding: EdgeInsets.only(right: hasTopAction ? topActionWidth : 0),
-        child: ExcludeFocus(
-          excluding: controller,
-          child: InkWell(focusNode: widget.collapsedFocus,
-              onTap: pendingRow ? null : tap, child: body)),
+        child: expanded && _canShowDetails
+            ? _target(_row, body, onTap: _openDetails)
+            : ExcludeFocus(
+                excluding: controller,
+                child: InkWell(focusNode: widget.collapsedFocus,
+                    onTap: pendingRow ? null : tap, child: body)),
       ),
     );
     // Keep the primary input mounted while it moves between the compact row
@@ -707,7 +645,15 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                     ])
                   : widget.secondary == null
                       ? null
-                      : Align(
+                      : widget.showSleep
+                          ? Row(children: [
+                              Expanded(child: _control(widget.secondary!, _secondary)),
+                              Expanded(child: _control(
+                                const HostPanelAction('Sleep PC', Icons.bedtime_outlined, null),
+                                'sleep',
+                              )),
+                            ])
+                          : Align(
                           alignment: Alignment.centerLeft,
                           child: SizedBox(
                             width: action == null ? width : width / 2,
@@ -755,7 +701,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     final palette = EchoColors.of(context);
     final grabbed = _held == pc.uuid;
     final circle = Container(
-      key: feedback ? null : _icons.putIfAbsent(pc.uuid, GlobalKey.new),
       width: diameter,
       height: diameter,
       decoration: BoxDecoration(
@@ -794,7 +739,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       ]),
       const SizedBox(height: 6),
       Text(pc.name,
-          key: feedback ? null : _names.putIfAbsent(pc.uuid, GlobalKey.new),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
@@ -881,7 +825,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
       } else {
         _localFocusPc = pc.uuid;
         widget.onFocusPc?.call(pc.uuid);
-        _selectTile(pc);
+        widget.onSelect(pc);
       }
     });
     if (_managing && saved && !controller) {
@@ -933,6 +877,40 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           child: tile),
     );
   }
+
+  Widget _hostDetails() => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _target(_detailsBack, Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: Row(children: [
+            const Icon(Icons.arrow_back, semanticLabel: 'Back'),
+            const SizedBox(width: 8),
+            Expanded(child: Text(widget.hostName!,
+                style: Theme.of(context).textTheme.titleMedium)),
+          ]),
+        ), onTap: back),
+        for (final fact in widget.hostFacts.entries)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(fact.key, style: Theme.of(context).textTheme.labelMedium),
+                Text(fact.value),
+              ],
+            ),
+          ),
+        if (widget.onDetails != null)
+          _target(_gameDetails, const Padding(
+            padding: EdgeInsets.all(8),
+            child: Text('View game details'),
+          ), onTap: widget.onDetails),
+      ],
+    ),
+  );
 
   Widget tileFace(OriginHost pc, double diameter) =>
       _pcFace(pc, true, false, diameter, feedback: true);
@@ -1183,12 +1161,15 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                         child: FocusScope(
                           node: _scope,
                           child: SingleChildScrollView(
+                            key: ValueKey(_showDetails),
                             physics: expanded
                                 ? null
                                 : const NeverScrollableScrollPhysics(),
-                            child: directory
-                                ? _directory(liveWidth, controller)
-                                : _identity(liveWidth, controller),
+                            child: _showDetails
+                                ? _hostDetails()
+                                : directory
+                                    ? _directory(liveWidth, controller)
+                                    : _identity(liveWidth, controller),
                           ),
                         ),
                       ),
@@ -1227,8 +1208,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                   }),
                 ),
               ),
-              if (_flight != null && _realSelection)
-                Positioned.fill(child: _selectionTravel()),
             ]));
   }
 }
