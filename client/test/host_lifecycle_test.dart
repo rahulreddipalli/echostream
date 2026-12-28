@@ -200,6 +200,14 @@ void main() {
         reason:
             'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
     expect(find.byTooltip('Wake'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Wake'));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+    expect(find.byTooltip('Disconnect'), findsOneWidget);
+    expect(find.byTooltip('Sleep PC'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -302,7 +310,7 @@ void main() {
     expect(find.byTooltip('Disconnect'), findsNothing);
     await tester.tap(find.byTooltip('Close game'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Close game'));
+    expect(find.byType(AlertDialog), findsNothing);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(closeRequests, 1);

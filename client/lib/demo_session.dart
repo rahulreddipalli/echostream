@@ -506,6 +506,7 @@ class GameLaunchButton extends StatefulWidget {
     required this.compactStyle,
     required this.visibleHeight,
     this.leading,
+    this.retainFocus = false,
   });
 
   final String label;
@@ -514,6 +515,7 @@ class GameLaunchButton extends StatefulWidget {
   final TextStyle compactStyle;
   final double visibleHeight;
   final IconData? leading;
+  final bool retainFocus;
 
   @override
   State<GameLaunchButton> createState() => _GameLaunchButtonState();
@@ -524,6 +526,8 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
   final _artwork = GlobalKey();
   final _states = WidgetStatesController();
   late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 3));
+
+  static void _ignoreActivation() {}
 
   void _updateClock() {
     if (widget.loading && widget.active && TickerMode.of(context) &&
@@ -579,7 +583,7 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
         child: FilledButton(
           autofocus: true,
           statesController: _states,
-          onPressed: widget.onPressed,
+          onPressed: widget.retainFocus ? _ignoreActivation : widget.onPressed,
           style: FilledButton.styleFrom(
             padding: EdgeInsets.zero,
             backgroundColor: Colors.transparent,

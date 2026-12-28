@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/controller_navigation.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/preview_controls.dart';
 import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/refresh_rate_control.dart';
 import 'package:nightshift/settings_view.dart';
@@ -230,6 +231,11 @@ void main() {
       final focus = tester.widget<InkWell>(portrait).focusNode!;
       focus.requestFocus();
       await tester.pumpAndSettle();
+      for (final shortcut in ['x', 'y', 'menu', 'lb', 'rb']) {
+        await _button(tester, shortcut);
+        expect(focus.hasFocus, isTrue);
+        expect(find.byKey(const ValueKey('android-settings-panel')), findsNothing);
+      }
       expect(
           find.descendant(
               of: portrait,
@@ -366,6 +372,121 @@ void main() {
     expect(find.byType(GameCard), findsWidgets);
   });
 
+  testWidgets('Controller launch holds focus while the game starts',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('game-launch-button'));
+    final label = find.descendant(of: button, matching: find.text('Launch'));
+    final launchFocus = Focus.of(tester.element(label));
+    launchFocus.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a', settle: false);
+    expect(find.descendant(of: button, matching: find.textContaining('Waking PC')),
+        findsOneWidget);
+
+    for (final key in ['up', 'right', 'menu', 'x', 'a']) {
+      await _button(tester, key, settle: false);
+      expect(launchFocus.hasPrimaryFocus, isTrue);
+    }
+
+    await _button(tester, 'b', settle: false);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(label, findsOneWidget);
+  });
+
+  testWidgets('Controller enters fullscreen from the preview and returns focus there',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    for (var step = 0; step < 3; step++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    await tester.pump();
+
+    final pill = find.byKey(const ValueKey('gameplay-pill'));
+    final preview = find.byKey(const ValueKey('inline-player-fullscreen'));
+    expect(pill, findsOneWidget);
+    expect(preview, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(pill, findsNothing);
+    final focus = tester.widget<InkWell>(preview).focusNode!;
+    focus.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a', settle: false);
+    expect(pill, findsOneWidget);
+    expect(preview, findsNothing);
+    await _button(tester, 'b', settle: false);
+    await tester.pump();
+    expect(pill, findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('Directional focus reveals the video pill until focus leaves',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final navigator = GlobalKey<NavigatorState>();
+    final settings = FocusNode(debugLabel: 'Game settings');
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      builder: (context, child) =>
+          ControllerNavigation(navigator: navigator, child: child!),
+      home: Scaffold(body: Stack(children: [
+        Positioned.fill(child: PreviewControls(
+          aspectRatio: 2.5,
+          onMinimise: () {},
+        )),
+        Positioned(right: 25, top: 40, child: TextButton(
+          focusNode: settings,
+          onPressed: () {},
+          child: const Text('Game settings'),
+        )),
+      ])),
+    ));
+    settings.requestFocus();
+    await tester.pumpAndSettle();
+
+    final pill = find.byKey(const ValueKey('gameplay-pill'));
+    final fade = find.ancestor(of: pill, matching: find.byType(AnimatedOpacity));
+    double opacity() => tester.widget<AnimatedOpacity>(fade).opacity;
+    expect(opacity(), 0);
+    await _button(tester, 'down', settle: false);
+    expect(settings.hasFocus, isFalse);
+    expect(opacity(), .5);
+    await tester.pump(const Duration(seconds: 4));
+    expect(opacity(), .5);
+
+    await _button(tester, 'up', settle: false);
+    expect(settings.hasFocus, isTrue);
+    expect(opacity(), 0);
+  });
+
   testWidgets('Selecting Demo Host stays expanded and X restores library focus',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -384,9 +505,25 @@ void main() {
 
     await tester.tap(inPanel('Demo Host'));
     await tester.pumpAndSettle();
-    await tester.tap(inPanel('Switch PC'));
+    await tester.tap(find.byTooltip('Wake'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(inPanel('Disconnect'), findsOneWidget);
+    expect(inPanel('Sleep PC'), findsOneWidget);
+    await tester.tap(inPanel('Disconnect'));
     await tester.pumpAndSettle();
     expect(inPanel('Your PCs'), findsNothing);
+    expect(find.byType(GameCard), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Select a PC to browse games'), findsOneWidget);
+    await _button(tester, 'rb');
+    expect(find.byType(GameCard), findsNothing);
+    await _button(tester, 'lb');
+    expect(find.byType(GameCard), findsNothing);
+    await tester.tap(find.text('Choose Host'));
+    await tester.pumpAndSettle();
     await tester.tap(inPanel('Demo Host'));
     await tester.pumpAndSettle();
     expect(inPanel('Disconnect'), findsOneWidget);

@@ -22,7 +22,12 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
     EchoControllerNavigation(Activity activity, BinaryMessenger messenger) {
         channel = new MethodChannel(messenger, "nightshift/controller");
         devices = activity.getSystemService(InputManager.class);
+        channel.setMethodCallHandler((call, result) -> {
+            if ("hasPhysicalController".equals(call.method)) result.success(hasPhysicalController());
+            else result.notImplemented();
+        });
         if (devices != null) devices.registerInputDeviceListener(this, new Handler(activity.getMainLooper()));
+        reportPhysicalController();
     }
 
     private static boolean controller(int source) {
@@ -115,10 +120,32 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
 
     void close() {
         if (devices != null) devices.unregisterInputDeviceListener(this);
+        channel.setMethodCallHandler(null);
         reset();
     }
 
-    @Override public void onInputDeviceAdded(int id) {}
-    @Override public void onInputDeviceChanged(int id) {}
-    @Override public void onInputDeviceRemoved(int id) { reset(); }
+    private boolean hasPhysicalController() {
+        if (devices == null) return false;
+        for (int id : devices.getInputDeviceIds()) {
+            InputDevice device = devices.getInputDevice(id);
+            if (device == null || device.isVirtual()) continue;
+            int sources = device.getSources();
+            if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                ((sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+                 device.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null &&
+                 device.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null)) return true;
+        }
+        return false;
+    }
+
+    private void reportPhysicalController() {
+        channel.invokeMethod("physicalController", hasPhysicalController());
+    }
+
+    @Override public void onInputDeviceAdded(int id) { reportPhysicalController(); }
+    @Override public void onInputDeviceChanged(int id) { reportPhysicalController(); }
+    @Override public void onInputDeviceRemoved(int id) {
+        reset();
+        reportPhysicalController();
+    }
 }

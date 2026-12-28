@@ -183,6 +183,7 @@ class _EchoScreenState extends State<EchoScreen>
   bool _minimizingGame = false;
   bool _returningToLibrary = false;
   final _hostPanelKey = GlobalKey();
+  final _inlinePlayerFocus = FocusNode(debugLabel: 'Play fullscreen');
   FocusNode? _inlineFocusBeforeFullscreen;
   bool detailFromCompactSearch = false;
   HostSettings settings = const HostSettings();
@@ -324,10 +325,14 @@ class _EchoScreenState extends State<EchoScreen>
     unawaited(_writeHosts(() => storage.saveRunningHostGame(session)).catchError((Object _) {}));
   }
 
+  bool get _needsDemoHost => demo && !_demoHostSelected;
+
   List<Game> get games => demo
       ? [for (final appId in demoSteamAppIds)
           Game('steam-$appId', 'Steam game', null, null, steamAppId: appId)]
-      : library?.games ?? [];
+      : embeddedStreaming && (selectedOrigin == null || library?.hostUuid != selectedOrigin)
+          ? const []
+          : library?.games ?? [];
 
   @override
   void initState() {
@@ -440,6 +445,7 @@ class _EchoScreenState extends State<EchoScreen>
     searchFocus.dispose();
     _hostCardFocus.dispose();
     _portraitFocus.dispose();
+    _inlinePlayerFocus.dispose();
     search.dispose();
     final readiness = fullscreenVideoPaint;
     if (readiness != null && !readiness.isCompleted) readiness.complete();
@@ -866,7 +872,12 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Future<bool> _connectSelected({bool wakeAllowed = false, bool reconnect = false, bool refresh = true}) async {
+  Future<bool> _connectSelected({
+    bool wakeAllowed = false,
+    bool reconnect = false,
+    bool refresh = true,
+    bool keepPanelOpen = false,
+  }) async {
     final uuid = selectedOrigin;
     if (uuid == null || demo || _hostOperation != null) return false;
     final epoch = ++_hostEpoch;
@@ -905,7 +916,7 @@ class _EchoScreenState extends State<EchoScreen>
         status = 'Online';
         _hostOperation = null;
         _hostOperationFromGrid = false;
-        if (_hostExpanded) _hostExpanded = false;
+        if (!keepPanelOpen) _hostExpanded = false;
       });
       unawaited(_writeHosts(() => storage.rememberConnectedHost(uuid)).catchError((Object _) {}));
       if (!refresh) return true;
@@ -1275,7 +1286,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Future<void> play(Game game) async {
-    if (busy || _closingHostGame || _resumingHostGame || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured || _companionDisconnected)))) return;
+    if (_needsDemoHost || busy || _closingHostGame || _resumingHostGame || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured || _companionDisconnected)))) return;
     if (!demo && _hostOnline && runningOriginGame?.id == game.id) {
       await resumeOriginGame(game);
       return;
@@ -1490,6 +1501,7 @@ class _EchoScreenState extends State<EchoScreen>
   List<String> get browserRecent => androidLayout ? libraryRecent : recent;
 
   List<Game> filteredGames() {
+    if (_needsDemoHost) return const [];
     final order = browserRecent;
     final query = LibrarySearch(search.text);
     final ranks = <String, int>{};
@@ -1760,6 +1772,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Future<void> detail(Game game, {bool resume = false, bool fromCompactSearch = false}) async {
+    if (_needsDemoHost) return;
     unawaited(catalog.loadGame(game));
     if (androidLayout) {
       if (busy) return;
@@ -2130,7 +2143,8 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void _controllerCommand(ControllerCommand command) {
-    if (!loaded || settingsOpen || launching != null || demoFullscreen || _hostResumeOrigin != null) return;
+    if (!loaded || settingsOpen || launching != null || demoFullscreen ||
+        _hostResumeOrigin != null || (androidLayout && detailGameId != null)) return;
     if (_hostExpanded) {
       if (command == ControllerCommand.hostPanel) _hostPanel.currentState?.shortcut();
       if (command == ControllerCommand.search) _hostPanel.currentState?.forgetShortcut();
@@ -2164,7 +2178,9 @@ class _EchoScreenState extends State<EchoScreen>
 
   @override
   Widget build(BuildContext context) {
-    ControllerNavigation.suspend(context, demoFullscreen || _hostResumeOrigin != null || _nativeResumeFullscreen);
+    ControllerNavigation.suspend(context,
+        (demoFullscreen && !androidLayout) || _hostResumeOrigin != null || _nativeResumeFullscreen);
+    ControllerNavigation.lockNavigation(context, androidLayout && launching != null);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
       actions: {
@@ -2275,7 +2291,7 @@ class _EchoScreenState extends State<EchoScreen>
     final extendDemo = demoFullscreen && display?.hasCutout == true &&
         (resolutionSettings.useCameraCutout || display!.edgeToEdgeCutoutFit);
     return Scaffold(body: Stack(key: launchViewportKey, fit: StackFit.expand, children: [
-      ExcludeFocus(excluding: initialLaunchPhase != null || _hostResumeOrigin != null,
+      ExcludeFocus(excluding: _hostResumeOrigin != null,
         child: SafeArea(
           left: !extendDemo, top: !extendDemo, right: !extendDemo, bottom: !extendDemo,
           child: LayoutBuilder(builder: (context, limits) {
@@ -2624,12 +2640,11 @@ class _EchoScreenState extends State<EchoScreen>
             } else {
               status = 'Online';
               _demoSyncedAt = DateTime.now();
-              _hostExpanded = false;
             }
           });
         }));
       } else if (embeddedStreaming) {
-        unawaited(_connectSelected(wakeAllowed: true));
+        unawaited(_connectSelected(wakeAllowed: true, keepPanelOpen: true));
       } else {
         unawaited(wakeOrigin());
       }
@@ -2837,7 +2852,7 @@ class _EchoScreenState extends State<EchoScreen>
     String nonempty(Iterable<String?> options) =>
         options.whereType<String>().firstWhere((name) => name.trim().isNotEmpty,
           orElse: () => 'No PC selected');
-    final name = demo ? 'Demo Host' : nonempty([
+    final name = demo ? (_needsDemoHost ? 'No PC selected' : 'Demo Host') : nonempty([
       selected?.name, library?.hostName, selected?.address, library?.hostAddress,
       if (settings.configured) Uri.tryParse(settings.url)?.host,
     ]);
@@ -2846,7 +2861,7 @@ class _EchoScreenState extends State<EchoScreen>
         demo || selectedOrigin != null || settings.configured,
       _ => false,
     };
-    final online = demo ? status == 'Online' && !demoDisconnected : embeddedStreaming ? _hostOnline : status == 'Online';
+    final online = demo ? !_needsDemoHost && status == 'Online' && !demoDisconnected : embeddedStreaming ? _hostOnline : status == 'Online';
     final palette = EchoColors.of(context);
     final style = TextStyle(color: palette.secondaryText, fontSize: 12);
     final dot = pending ? (Theme.of(context).brightness == Brightness.dark
@@ -3055,9 +3070,15 @@ class _EchoScreenState extends State<EchoScreen>
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: EchoColors.of(context).secondaryText),
           const SizedBox(height: 14),
-          Text(showingFavourites && (!androidLayout || search.text.isEmpty) ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          Text(
+            _needsDemoHost ? 'Select a PC to browse games'
+              : showingFavourites && (!androidLayout || search.text.isEmpty)
+                  ? 'Save your favourites' : 'No games found',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 9),
-          if (!demo && library == null) FilledButton(onPressed: () => _toggleHost(), child: const Text('Choose Host'))
+          if (_needsDemoHost || (!demo && library == null))
+            FilledButton(onPressed: _toggleHost, child: const Text('Choose Host'))
           else if (showingFavourites && (!androidLayout || search.text.isEmpty)) TextButton(
             onPressed: androidLayout ? () => setState(() => favouritesOnly = false) : () => navigate(EchoPage.library),
             child: const Text('Browse library'),
@@ -3187,6 +3208,9 @@ class _EchoScreenState extends State<EchoScreen>
             final beside = geometry.info.left >= geometry.player.right - .01 ||
                 geometry.info.right <= geometry.player.left + .01;
             final paintLeft = beside ? geometry.info.left : 0.0;
+            final canExpand = !fullscreen && !busy && !_resumingHostGame &&
+                (demo ? live && !demoDisconnected
+                    : _hostOnline && runningOriginGame?.id == game.id);
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: fullscreen,
@@ -3204,14 +3228,33 @@ class _EchoScreenState extends State<EchoScreen>
                 } : null,
               ),
               video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
-              controls: live && !demoDisconnected ? PreviewControls(
-                aspectRatio: format?.aspectRatio ?? 16 / 9,
-                fullscreen: fullscreen,
-                videoBounds: fullscreen ? fullscreenVideo : null,
-                safeInsets: fullscreen && screen?.hasCutout == true
-                    ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
-                onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
-              ) : null,
+              controls: fullscreen && live && !demoDisconnected
+                  ? PreviewControls(
+                      aspectRatio: aspect,
+                      physicalController: ControllerNavigation.physicalControllerOf(context),
+                      videoBounds: fullscreenVideo,
+                      safeInsets: screen?.hasCutout == true
+                          ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
+                      onMinimise: minimizeDemoSession,
+                    )
+                  : canExpand
+                      ? ControllerFocusTarget(
+                          radius: 12,
+                          child: Semantics(
+                            label: 'Play fullscreen',
+                            button: true,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: InkWell(
+                                key: const ValueKey('inline-player-fullscreen'),
+                                focusNode: _inlinePlayerFocus,
+                                onTap: demo ? openInlineFullscreen
+                                    : () => unawaited(resumeOriginGame(game)),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
               detailLayout: geometry,
               details: AmbientSpill(
                 key: ValueKey('ambient-${game.id}'),
@@ -3577,6 +3620,7 @@ class _EchoScreenState extends State<EchoScreen>
           key: const ValueKey('game-launch-button'),
           label: label,
           onPressed: action,
+          retainFocus: pending,
           luminous: !live,
           loading: pending && !cancelled,
           amber: waking,
@@ -3804,9 +3848,6 @@ class _EchoScreenState extends State<EchoScreen>
 
   Future<bool> _requestCloseGame(Game game) async {
     if (_closingHostGame || closingDemoGame || _resumingHostGame || runningOriginGame?.id != game.id) return false;
-    final confirmed = await _confirmHostAction('Close ${catalog.titleFor(game)}?',
-      'Any unsaved progress may be lost.', 'Close game');
-    if (confirmed != true || !mounted || runningOriginGame?.id != game.id) return false;
     return _closeRunningGame();
   }
 
@@ -3848,7 +3889,6 @@ class _EchoScreenState extends State<EchoScreen>
     if (reduceMotion && !coverWithoutMotion) return false;
     final source = artworkBounds(inlineArtworkKey, launchViewportKey);
     initialLaunchBounds = source;
-    FocusManager.instance.primaryFocus?.unfocus();
     if (!reduceMotion && source != null) {
       await animateInitialLaunch(_InitialLaunchPhase.fade, const Duration(milliseconds: 500));
       await animateInitialLaunch(_InitialLaunchPhase.expand, const Duration(milliseconds: 400));
@@ -4061,8 +4101,9 @@ class _EchoScreenState extends State<EchoScreen>
     final previous = _inlineFocusBeforeFullscreen;
     _inlineFocusBeforeFullscreen = null;
     if (demoFullscreen || detailGameId == null || !ControllerNavigation.activeOf(context)) return;
-    final target = previous is! FocusScopeNode && _focusCenter(previous) != null
-        ? previous! : _portraitFocus;
+    final target = _focusCenter(_inlinePlayerFocus) != null ? _inlinePlayerFocus
+        : previous is! FocusScopeNode && _focusCenter(previous) != null
+            ? previous! : _portraitFocus;
     if (target.context?.mounted == true && target.canRequestFocus) target.requestFocus();
   }
 

@@ -459,7 +459,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
         ? Theme.of(context).disabledColor
         : action.destructive
         ? Theme.of(context).colorScheme.error
-        : id == _primary && !neutral
+        : id == _primary
             ? palette.green
             : palette.foreground;
     final control = Tooltip(
@@ -683,9 +683,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           height: 48,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: bottom && !action.neutralWhenExpanded
-                  ? palette.green.withValues(alpha: .07)
-                  : Colors.transparent,
+              color: Colors.transparent,
               borderRadius: BorderRadius.circular(14),
             ),
             child: _control(action, _primary,

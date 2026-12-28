@@ -147,10 +147,8 @@ void main() {
       expect(video.size.aspectRatio, closeTo(width / height, .002));
       expect((video.center - positions.first.center).distance, lessThan(.01));
       expect(positions.first.inflate(.01).intersect(video), video);
-      final controls = find.byKey(const ValueKey('preview-viewport-toggle'));
+      expect(find.byKey(const ValueKey('gameplay-pill')), findsNothing);
       await tester.tapAt(video.center);
-      await tester.pump();
-      await tester.tap(controls);
       await tester.pump();
       await tester.pump(InlineGamePlayer.transitionDuration);
       expect(tester.element(scene), same(session));
@@ -517,11 +515,10 @@ void main() {
     await expectHostResume(rotate: true);
     await expectReturnToDetails(useMinimizeControl: false);
 
+    expect(find.byKey(const ValueKey('gameplay-pill')), findsNothing);
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
-    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isFalse);
-    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
-    await tester.pump();
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
     await tester.binding.handlePopRoute();
@@ -1268,11 +1265,10 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     expect(tester.getSize(player).width, lessThan(820));
+    expect(find.byKey(const ValueKey('gameplay-pill')), findsNothing);
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
-    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isFalse);
-    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
-    await tester.pump();
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
     expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 820, 380));
     await tester.binding.handlePopRoute();
     await tester.pump();

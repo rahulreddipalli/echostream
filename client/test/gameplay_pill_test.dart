@@ -43,21 +43,23 @@ void main() {
                         child: const ColoredBox(color: Color(0xff344961)))),
                 PreviewControls(
                     aspectRatio: aspect,
-                    fullscreen: vertical,
                     physicalController: physical,
-                    onToggle: () {}),
+                    onMinimise: () {}),
               ])),
         )));
         await tester.tapAt(viewport.center(Offset.zero));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 220));
         final pill = find.byKey(const ValueKey('gameplay-pill'));
-        final length = physical ? 216.0 : 288.0;
+        const length = 288.0;
         expect(tester.getSize(pill),
             vertical ? Size(72, length) : Size(length, 72));
         final buttons =
             find.descendant(of: pill, matching: find.byType(IconButton));
-        expect(buttons, findsNWidgets(physical ? 3 : 4));
+        expect(buttons, findsNWidgets(4));
+        final virtual = tester.widget<IconButton>(find.widgetWithIcon(
+            IconButton, Icons.sports_esports_outlined));
+        expect(virtual.onPressed == null, physical);
         for (final button in buttons.evaluate()) {
           final widget = button.widget as IconButton;
           expect(

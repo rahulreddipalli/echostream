@@ -4,13 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'controller_navigation.dart';
+
 /// Simulates input mode and controller controls for the host-free demo.
 class PreviewControls extends StatefulWidget {
   const PreviewControls({
     super.key,
     required this.aspectRatio,
-    required this.fullscreen,
-    required this.onToggle,
+    required this.onMinimise,
     this.physicalController = false,
     this.safeInsets = EdgeInsets.zero,
     this.videoBounds,
@@ -19,8 +20,7 @@ class PreviewControls extends StatefulWidget {
   static const cell = 72.0;
   static const clearance = 4.0;
   final double aspectRatio;
-  final bool fullscreen;
-  final VoidCallback onToggle;
+  final VoidCallback onMinimise;
   final bool physicalController;
   final EdgeInsets safeInsets;
   final Rect Function(Size)? videoBounds;
@@ -31,10 +31,10 @@ class PreviewControls extends StatefulWidget {
 
 class _PreviewControlsState extends State<PreviewControls> {
   final _pointers = <int>{};
-  final _keyboard = FocusNode();
+  final _keyboard = FocusNode(skipTraversal: true);
   final _text = TextEditingController();
   Timer? _hide;
-  bool _visible = false, _gamepad = false;
+  bool _visible = false, _gamepad = false, _pillFocused = false;
   Offset? _dragCenter;
   int _mode = 0;
   Offset _preferred = const Offset(1, 1);
@@ -96,14 +96,17 @@ class _PreviewControlsState extends State<PreviewControls> {
           final safeViewport = widget.safeInsets.deflateRect(viewport);
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
-          final count = widget.physicalController ? 3 : 4;
+          const count = 4;
+          final controllerActive = ControllerNavigation.activeOf(context);
+          final visible = controllerActive ? _pillFocused : _visible;
           final length = count * extent;
           final width =
               math.min(viewport.height * widget.aspectRatio, viewport.width);
-          final video = widget.videoBounds?.call(viewport.size) ?? Rect.fromCenter(
-              center: viewport.center,
-              width: width,
-              height: width / widget.aspectRatio);
+          final video = widget.videoBounds?.call(viewport.size) ??
+              Rect.fromCenter(
+                  center: viewport.center,
+                  width: width,
+                  height: width / widget.aspectRatio);
           final bands = [
             (
               Rect.fromLTRB(video.right, 0, viewport.right, viewport.bottom),
@@ -157,7 +160,7 @@ class _PreviewControlsState extends State<PreviewControls> {
             placement = (_fit(safe, size, target), size);
           }
           final (position, pillSize) = placement;
-          final actions = [
+          final actions = <(String, IconData, VoidCallback?)>[
             (
               ['Touchpad', 'Touchscreen', 'Touch mouse disabled'][_mode],
               [
@@ -175,17 +178,14 @@ class _PreviewControlsState extends State<PreviewControls> {
               Icons.keyboard_outlined,
               () => _keyboard.requestFocus()
             ),
-            if (!widget.physicalController)
-              (
-                'Virtual gamepad',
-                _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
-                () => setState(() => _gamepad = !_gamepad)
-              ),
             (
-              widget.fullscreen ? 'Minimise preview' : 'Maximise preview',
-              widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              widget.onToggle
+              'Virtual gamepad',
+              _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
+              widget.physicalController
+                  ? null
+                  : () => setState(() => _gamepad = !_gamepad),
             ),
+            ('Minimise preview', Icons.fullscreen_exit, widget.onMinimise),
           ];
           return Listener(
             behavior: HitTestBehavior.translucent,
@@ -213,9 +213,9 @@ class _PreviewControlsState extends State<PreviewControls> {
                 left: position.dx,
                 top: position.dy,
                 child: IgnorePointer(
-                  ignoring: !_visible,
+                  ignoring: !visible,
                   child: AnimatedOpacity(
-                    opacity: _visible ? .5 : 0,
+                    opacity: visible ? .5 : 0,
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
                         : const Duration(milliseconds: 200),
@@ -234,40 +234,54 @@ class _PreviewControlsState extends State<PreviewControls> {
                         unawaited(_save());
                       },
                       onPanCancel: () => _dragCenter = null,
-                      child: Material(
-                        key: const ValueKey('gameplay-pill'),
-                        color: const Color(0xff303030),
-                        shape: const StadiumBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: Flex(
-                          direction: vertical ? Axis.vertical : Axis.horizontal,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final (label, icon, callback) in actions)
-                              SizedBox.square(
-                                  dimension: cell,
-                                  child: IconButton(
-                                    key: icon == Icons.fullscreen ||
-                                            icon == Icons.fullscreen_exit
-                                        ? const ValueKey(
-                                            'preview-viewport-toggle')
-                                        : null,
-                                    tooltip: label,
-                                    padding: EdgeInsets.zero,
-                                    onPressed: callback,
-                                    icon: switch (label) {
-                                      'Touchpad' ||
-                                      'Touch mouse disabled' =>
-                                        SizedBox.square(
-                                            dimension: cell / 2,
-                                            child: CustomPaint(
-                                                painter: _MouseIcon(
-                                                    disabled: _mode == 2))),
-                                      _ => Icon(icon,
-                                          color: Colors.white, size: cell / 2),
-                                    },
-                                  )),
-                          ],
+                      child: Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onFocusChange: (focused) =>
+                            setState(() => _pillFocused = focused),
+                        child: Material(
+                          key: const ValueKey('gameplay-pill'),
+                          color: const Color(0xff303030),
+                          shape: const StadiumBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          child: Flex(
+                            direction:
+                                vertical ? Axis.vertical : Axis.horizontal,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final (label, icon, callback) in actions)
+                                SizedBox.square(
+                                    dimension: cell,
+                                    child: ControllerFocusTarget(
+                                        radius: cell / 2,
+                                        child: IconButton(
+                                          key: icon == Icons.fullscreen_exit
+                                              ? const ValueKey(
+                                                  'preview-viewport-toggle')
+                                              : null,
+                                          tooltip: label,
+                                          autofocus: controllerActive &&
+                                              icon == Icons.fullscreen_exit,
+                                          padding: EdgeInsets.zero,
+                                          onPressed: callback,
+                                          icon: switch (label) {
+                                            'Touchpad' ||
+                                            'Touch mouse disabled' =>
+                                              SizedBox.square(
+                                                  dimension: cell / 2,
+                                                  child: CustomPaint(
+                                                      painter: _MouseIcon(
+                                                          disabled:
+                                                              _mode == 2))),
+                                            _ => Icon(icon,
+                                                color: callback == null
+                                                    ? Colors.white38
+                                                    : Colors.white,
+                                                size: cell / 2),
+                                          },
+                                        ))),
+                            ],
+                          ),
                         ),
                       ),
                     ),

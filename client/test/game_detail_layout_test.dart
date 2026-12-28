@@ -107,7 +107,7 @@ void main() {
       GestureDetector(
           behavior: HitTestBehavior.opaque, onTap: () => gameplayTaps++),
       PreviewControls(
-          aspectRatio: 16 / 9, fullscreen: false, onToggle: () => toggles++),
+          aspectRatio: 16 / 9, onMinimise: () => toggles++),
     ]))));
     final button = find.byKey(const ValueKey('preview-viewport-toggle'));
     await tester.pump(const Duration(seconds: 3));

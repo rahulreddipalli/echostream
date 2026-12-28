@@ -273,7 +273,7 @@ void main() {
     });
   }
 
-  testWidgets('Expanded Resume uses neutral styling for touch and controller',
+  testWidgets('Expanded Resume uses green text without a filled background',
       (tester) async {
     final key = GlobalKey<_FixtureState>();
     await tester
@@ -292,7 +292,7 @@ void main() {
     await tester.pumpAndSettle();
 
     void expectNeutralResume() {
-      expect(tester.widget<Text>(resume).style?.color, palette.foreground);
+      expect(tester.widget<Text>(resume).style?.color, palette.green);
       final action = find.byKey(const ValueKey('host-moving-primary'));
       final background = tester.widget<DecoratedBox>(find
           .descendant(of: action, matching: find.byType(DecoratedBox))

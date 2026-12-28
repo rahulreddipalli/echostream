@@ -62,6 +62,13 @@ class ControllerNavigation extends StatefulWidget {
   static ControllerFamily familyOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.family ?? ControllerFamily.xbox;
 
+  static bool physicalControllerOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.physicalController ?? false;
+
+  static void lockNavigation(BuildContext context, bool locked) {
+    context.getInheritedWidgetOfExactType<_ControllerState>()?.setNavigationLocked(locked);
+  }
+
   static const focusMoveDuration = Duration(milliseconds: 115);
 
   static void hideIndicator(BuildContext context, bool hidden) => context
@@ -81,16 +88,22 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   const _ControllerState({
     required ValueNotifier<bool> active,
     required this.family,
+    required this.physicalController,
+    required this.setNavigationLocked,
     required this.setSuspended,
     required this.hideIndicator,
     required super.child,
   }) : super(notifier: active);
 
   final ControllerFamily family;
+  final bool physicalController;
+  final ValueChanged<bool> setNavigationLocked;
 
   @override
   bool updateShouldNotify(_ControllerState oldWidget) =>
-      family != oldWidget.family || super.updateShouldNotify(oldWidget);
+      family != oldWidget.family ||
+      physicalController != oldWidget.physicalController ||
+      super.updateShouldNotify(oldWidget);
 
   final ValueChanged<bool> setSuspended;
   final ValueChanged<bool> hideIndicator;
@@ -138,6 +151,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   bool _keyboardVisible = false;
   _InputKind _input = _InputKind.pointer;
   bool _indicatorHidden = false;
+  bool _physicalController = false, _navigationLocked = false;
   bool _foreground = true, _suspended = false, _retargetPending = false;
 
   @override
@@ -147,6 +161,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     HardwareKeyboard.instance.addHandler(_key);
     FocusManager.instance.addListener(_focusChanged);
     _channel.setMethodCallHandler(_nativeMessage);
+    unawaited(_readPhysicalController());
   }
 
   @override
@@ -288,7 +303,28 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     return true;
   }
 
+  Future<void> _readPhysicalController() async {
+    try {
+      final connected = await _channel.invokeMethod<bool>('hasPhysicalController');
+      if (connected != null) _setPhysicalController(connected);
+    } on MissingPluginException {
+      // Only the Android controller bridge reports physical devices.
+    } on PlatformException {
+      // Keep the last known value if the platform is unavailable.
+    }
+  }
+
+  void _setPhysicalController(bool connected) {
+    if (mounted && connected != _physicalController) {
+      setState(() => _physicalController = connected);
+    }
+  }
+
   Future<void> _nativeMessage(MethodCall call) async {
+    if (call.method == 'physicalController') {
+      _setPhysicalController(call.arguments == true);
+      return;
+    }
     if (call.method == 'reset') {
       _releaseAll();
       return;
@@ -358,7 +394,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   void _press(String button) {
-    if (_suspended || !_foreground) return;
+    if (_suspended || !_foreground || (_navigationLocked && button != 'b')) return;
     final node = FocusManager.instance.primaryFocus;
     final focus = node is FocusScopeNode
         ? node.traversalDescendants.firstOrNull?.context ?? node.context
@@ -512,6 +548,8 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   Widget build(BuildContext context) => _ControllerState(
         active: active,
         family: _family,
+        physicalController: _physicalController,
+        setNavigationLocked: (locked) => _navigationLocked = locked,
         setSuspended: _setSuspended,
         hideIndicator: _hideIndicator,
         child: Listener(
