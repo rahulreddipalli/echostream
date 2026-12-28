@@ -26,10 +26,12 @@ String gameProfileId(String hostId, String gameId) =>
 class Library {
   final String hostName, hostUuid, hostAddress;
   final List<Game> games;
+  final DateTime? syncedAt;
   Library.fromJson(Map<String, dynamic> j)
       : hostName = j['host_name'] as String,
         hostUuid = j['host_uuid'] as String,
         hostAddress = j['host_address'] as String,
+        syncedAt = DateTime.tryParse(j['echo_synced_at'] as String? ?? ''),
         games = (j['games'] as List)
             .map((v) => Game.fromJson(Map<String, dynamic>.from(v as Map)))
             .toList();
@@ -107,8 +109,14 @@ class OriginHost {
     address: j['address'] as String? ?? '', state: j['state'] as String? ?? 'unknown',
     saved: j['saved'] == true, paired: j['paired'] == true, canWake: j['canWake'] == true);
   bool get online => state == 'online';
-  String get connectionLabel => online ? (paired ? 'Connected' : 'Available to pair')
-    : state == 'offline' ? 'Offline' : 'Checking connection';
+  String get connectionLabel => online ? 'Online'
+    : state == 'offline' ? 'Offline' : 'Checking…';
+  OriginHost get lastKnown => OriginHost(uuid: uuid, name: name, address: address,
+    state: 'unknown', saved: saved, paired: false, canWake: canWake);
+  Map<String, dynamic> toJson() => {
+    'uuid': uuid, 'name': name, 'address': address, 'state': state,
+    'saved': saved, 'paired': paired, 'canWake': canWake,
+  };
 }
 
 class OriginSnapshot {
@@ -119,8 +127,25 @@ class OriginSnapshot {
   factory OriginSnapshot.fromJson(Map<String,dynamic> j) => OriginSnapshot(
     hosts: (j['hosts'] as List).map((h) => OriginHost.fromJson(Map<String,dynamic>.from(h as Map))).toList(),
     ready: j['ready'] == true, scanning: j['scanning'] == true, error: j['error'] as String?);
-  List<OriginHost> get saved => hosts.where((h) => h.saved).toList()..sort((a,b) => a.name.compareTo(b.name));
-  List<OriginHost> get discovered => hosts.where((h) => !h.saved && h.online).toList()..sort((a,b) => a.name.compareTo(b.name));
+  List<OriginHost> get saved => {for (final pc in hosts.where((h) => h.saved)) pc.uuid: pc}.values.toList();
+  List<OriginHost> get discovered {
+    final paired = saved.map((h) => h.uuid).toSet();
+    return {for (final pc in hosts.where((h) => !h.saved && h.online && !paired.contains(h.uuid)))
+      pc.uuid: pc}.values.toList();
+  }
+  (String, String) get discoveryMessage {
+    final savedCount = saved.length, nearbyCount = discovered.length;
+    if (savedCount > 0) {
+      if (nearbyCount > 0) return ('Select a PC', '$savedCount saved · $nearbyCount nearby');
+      final count = saved.where((pc) => pc.online).length;
+      final availability = saved.any((pc) => pc.state == 'unknown') ? 'Checking…'
+        : count == 0 ? 'All offline' : savedCount == 1 ? 'Online' : '$count online';
+      return ('Select a PC', '$savedCount saved ${savedCount == 1 ? 'PC' : 'PCs'} · $availability');
+    }
+    if (nearbyCount > 0) return ('Pair a PC', '$nearbyCount nearby ${nearbyCount == 1 ? 'PC' : 'PCs'} found');
+    return ('Find a PC', error ?? (scanning ? 'Searching your network…' : ready ? 'No PCs found' : 'Checking your network…'));
+  }
+
 }
 
 ({String host, int port}) parseOriginAddress(String input) {
@@ -157,4 +182,23 @@ class NativeOriginSession {
     }
     return appId > 0 && appId == game.nativeId;
   }
+}
+
+String lastLibrarySync(DateTime? timestamp, DateTime now, {bool compact = false}) {
+  if (timestamp == null) return compact ? 'Not synced yet' : 'Library not synced yet';
+  final local = timestamp.toLocal(), today = now.toLocal();
+  final elapsed = today.difference(local);
+  final calendarDays = DateTime.utc(today.year, today.month, today.day)
+      .difference(DateTime.utc(local.year, local.month, local.day)).inDays;
+  final prefix = compact ? 'Synced' : 'Last synced';
+  if (elapsed.inMinutes < 1) return '$prefix just now';
+  if (calendarDays == 1 && elapsed.inHours >= 6) return '$prefix yesterday';
+  if (elapsed.inHours < 1) return '$prefix ${elapsed.inMinutes}${compact ? 'm' : ' min'} ago';
+  if (elapsed.inDays < 1) {
+    final hours = elapsed.inHours;
+    return '$prefix $hours${compact ? 'h' : hours == 1 ? ' hour' : ' hours'} ago';
+  }
+  if (calendarDays < 7) return '$prefix $calendarDays days ago';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '$prefix ${local.day} ${months[local.month - 1]}${local.year == today.year ? '' : ' ${local.year}'}';
 }

@@ -61,8 +61,30 @@ def patch_launch(artemis: Path) -> None:
         "        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))\n    " + anchor)
     shortcut.write_text(source)
 
+    connection = java / "nvstream/NvConnection.java"
+    source = connection.read_text()
+    anchor = "    protected boolean quitAndLaunch("
+    source = once(source, anchor, """    private boolean echoResumeOnly;
+
+    public void setEchoResumeOnly(boolean resumeOnly) { echoResumeOnly = resumeOnly; }
+
+    """ + anchor.lstrip())
+    anchor = "        // If there's a game running, resume it"
+    source = once(source, anchor, """        if (echoResumeOnly && (!h.isEchoGameRunning(serverInfo) ||
+                (h.getCurrentGame(serverInfo) != app.getAppId() &&
+                 (app.getAppUUID() == null || !app.getAppUUID().equals(h.getCurrentGameUUID(serverInfo)))))) {
+            context.connListener.displayMessage("The requested game is no longer running");
+            return false;
+        }
+
+""" + anchor)
+    connection.write_text(source)
+
     game = java / "Game.java"
     source = game.read_text()
+    anchor = "        controllerHandler = new ControllerHandler(this, conn, this, prefConfig);"
+    source = once(source, anchor, """        conn.setEchoResumeOnly(getIntent().getBooleanExtra(com.nightshift.gaming.EchoLaunch.RESUME_ONLY, false));
+""" + anchor)
     source = once(source, "        setContentView(R.layout.activity_game);",
         """        setContentView(R.layout.activity_game);
         com.nightshift.gaming.EchoLaunch.coverWindow(this);

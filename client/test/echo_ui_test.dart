@@ -9,7 +9,6 @@ import 'package:nightshift/main.dart';
 import 'package:nightshift/artwork.dart';
 import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
-import 'package:nightshift/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -286,23 +285,32 @@ void main() {
     expect(find.byTooltip('Demo session controls'), findsNothing);
     expect(libraryBack.hitTestable(), findsOneWidget);
 
-    Future<void> simulateInOrigin(String action) async {
+    Future<void> simulateInHostSettings(String action) async {
       await tester.tap(libraryBack);
       await finishGamePageMotion(tester);
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.ensureVisible(find.text('Demo Host controls'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 320));
-      await tester.ensureVisible(find.text(action));
+      await tester.tap(find.text('Demo Host controls'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.text(action));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.binding.handlePopRoute();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 320));
-      await tester.tap(find.byTooltip('Open Cyberpunk 2077 details'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
+      final host = find.byKey(const ValueKey('origin-bubble'));
+      final game = find.descendant(of: host, matching: find.text('Cyberpunk 2077'));
+      await tester.tap(game);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(game);
       await finishGamePageMotion(tester);
     }
 
-    await simulateInOrigin('Simulate disconnect');
+    await simulateInHostSettings('Simulate disconnect');
     expect(find.text('Connection interrupted'), findsOneWidget);
     expect(find.descendant(of: player, matching: find.text('Reconnect')), findsNothing);
     await tester.tap(find.text('Reconnect'));
@@ -331,14 +339,11 @@ void main() {
     await tester.binding.handlePopRoute();
     await finishGamePageMotion(tester);
     final runningCard = find.byKey(const ValueKey('origin-bubble'));
-    expect(find.descendant(of: runningCard, matching: find.text('Running Cyberpunk 2077')), findsOneWidget);
+    expect(find.descendant(of: runningCard, matching: find.text('Cyberpunk 2077')), findsOneWidget);
     expect(find.text('Resume'), findsOneWidget);
     expect(find.descendant(of: runningCard, matching: find.text('Close game')), findsNothing);
-    final portrait = find.byTooltip('Open Cyberpunk 2077 details');
-    final resumeButton = find.ancestor(
-      of: find.text('Resume'),
-      matching: find.byWidgetPredicate((widget) => widget is TextButton),
-    ).first;
+    final portrait = find.descendant(of: runningCard, matching: find.byType(GameCover));
+    final resumeButton = find.descendant(of: runningCard, matching: find.byTooltip('Resume'));
     void expectOriginAlignment(Finder resume) {
       final center = tester.getCenter(runningCard).dy;
       final portraitCenter = tester.getCenter(portrait).dy;
@@ -353,16 +358,21 @@ void main() {
     expect(phoneBounds, const Rect.fromLTWH(20, 818, 390, 72));
     tester.view.physicalSize = const Size(1024, 700);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(tester.getRect(runningCard), const Rect.fromLTWH(544, 618, 460, 72));
     expectOriginAlignment(resumeButton);
     tester.view.physicalSize = const Size(320, 760);
     tester.platformDispatcher.textScaleFactorTestValue = 1.8;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expectOriginAlignment(find.byTooltip('Resume'));
     tester.platformDispatcher.clearTextScaleFactorTestValue();
     tester.view.physicalSize = const Size(430, 900);
     await tester.pump();
+    await tester.tap(portrait);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.tap(portrait);
     await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
@@ -373,12 +383,18 @@ void main() {
     await tester.tap(find.text('Resume'));
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
+    expect(find.byType(InlineGamePlayer), findsNothing);
+    expect(find.text('Cyberpunk 2077 · Demo session'), findsOneWidget);
     expect(launchCover, findsNothing);
     expect(tester.widget<DemoScene>(scene).motion, same(motion));
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
+    await tester.tap(portrait);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(portrait);
+    await finishGamePageMotion(tester);
     expect(tester.getRect(player), inline);
 
     await tester.tapAt(tester.getCenter(player));
@@ -393,7 +409,7 @@ void main() {
     await tester.pump(InlineGamePlayer.transitionDuration);
     expect(immersive, [true, false, true, false, true, false]);
 
-    await simulateInOrigin('Simulate close failure');
+    await simulateInHostSettings('Simulate close failure');
     await tester.tap(find.text('Close game'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 240));
@@ -674,7 +690,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final library = find.byKey(const PageStorageKey('android-library'));
-    final card = find.widgetWithText(ListTile, 'Demo Host');
+    final card = find.byKey(const ValueKey('origin-bubble'));
     expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
     expect(find.text('NIGHTSHIFT'), findsNothing);
     final searchPosition = tester.getTopLeft(find.byType(TextField));
@@ -688,14 +704,14 @@ void main() {
     final origin = find.byKey(const ValueKey('origin-bubble'));
     final expandingHeight = tester.getSize(origin).height;
     await tester.pumpAndSettle();
-    expect(find.text('Hosts'), findsOneWidget);
+    expect(find.text('Disconnect'), findsOneWidget);
     expect(tester.getSize(origin).height, greaterThan(expandingHeight));
     final tabletBounds = tester.getRect(origin);
     expect(tabletBounds.top, greaterThan(0));
     expect(tabletBounds.bottom, lessThan(600));
     expect(tabletBounds.width, lessThan(800));
     expect(tester.element(library), same(libraryState));
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(tester.element(library), same(libraryState));
 
@@ -732,7 +748,7 @@ void main() {
     await tester.pumpAndSettle();
     final library = find.byKey(const PageStorageKey('android-library'));
     final scroll = tester.widget<CustomScrollView>(library).controller!.position;
-    final start = tester.getTopLeft(library) + const Offset(140, 120);
+    final start = tester.getTopLeft(library) + const Offset(8, 180);
 
     final short = await tester.startGesture(start);
     await short.moveBy(const Offset(0, 60));
@@ -899,7 +915,7 @@ void main() {
     expect(collapsed.side, BorderSide.none);
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
     await tester.pumpAndSettle();
-    expect(tester.getRect(origin), const Rect.fromLTRB(16, 12, 414, 784));
+    expect(tester.getRect(origin), const Rect.fromLTRB(20, 667, 410, 790));
     final shape = tester.widget<Material>(origin).shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.circular(22));
     expect(shape.side, BorderSide.none);
@@ -990,15 +1006,15 @@ void main() {
   testWidgets('A wake timeout can be retried or cancelled inside the same game', (tester) async {
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byKey(const ValueKey('origin-bubble')), matching: find.text('Demo Host')));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pair demo Host'));
+    await tester.ensureVisible(find.text('Demo Host controls'));
+    await tester.pump();
+    await tester.tap(find.text('Demo Host controls'));
     await tester.pumpAndSettle();
-    final timeout = find.text('Simulate a wake timeout');
-    await tester.ensureVisible(timeout);
-    await tester.tap(timeout);
+    await tester.tap(find.text('Simulate a wake timeout'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Back to library'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     await tester.tap(find.byType(GameCard).first);
     await tester.pumpAndSettle();
@@ -1183,27 +1199,4 @@ void main() {
 
   });
 
-  testWidgets('Origin directory groups saved and discovered PCs with distinct actions', (tester) async {
-    final snapshot = OriginSnapshot(hosts: const [
-      OriginHost(uuid: 'a', name: 'Saved PC', address: '192.168.1.5', state: 'offline',
-        saved: true, paired: false, canWake: true),
-      OriginHost(uuid: 'b', name: 'New PC', address: '192.168.1.6', state: 'online',
-        saved: false, paired: false, canWake: false),
-    ], ready: true);
-    String? tapped;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: OriginDirectory(
-      snapshot: snapshot, selected: 'a', working: false, message: null,
-      onRefresh: () {}, onAdd: () {}, onSelect: (h) => tapped = h.uuid,
-      onWake: (_) {}, onForget: (_) {},
-    ))));
-    expect(find.text('Saved hosts'), findsOneWidget);
-    expect(find.text('Saved PC'), findsOneWidget);
-    expect(find.text('Offline'), findsOneWidget);
-    await tester.ensureVisible(find.text('Pair'));
-    await tester.pumpAndSettle();
-    expect(find.text('Discovered hosts'), findsOneWidget);
-    expect(find.text('New PC'), findsOneWidget);
-    await tester.tap(find.text('Pair'));
-    expect(tapped, 'b');
-  });
 }

@@ -39,6 +39,7 @@ class EchoSettingsView extends StatefulWidget {
   final String? gameName;
   final SettingsNavigationMemory? navigationMemory;
   final Widget? artworkSettings;
+  final VoidCallback? onDemoControls;
   final Widget Function(ResolutionChoice? legacy, bool inherit)? resolutionPage;
   final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
@@ -47,7 +48,7 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.resolutionPage, this.useToolbar = false});
+    this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.onDemoControls, this.resolutionPage, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -172,6 +173,11 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                 routeTile(_icons[p['id']] ?? Icons.tune, _str(p['title']), _str(p['summary']),
                   () => open(_str(p['id']))),
             ]),
+            if (!loading && widget.gameName == null && widget.demo && widget.onDemoControls != null) ...[
+                const SettingsDivider(),
+                SettingsRow(title: 'Demo Host controls', description: 'Simulate wake and connection events',
+                  onTap: widget.onDemoControls),
+              ],
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Echostream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...settingsSeparated([

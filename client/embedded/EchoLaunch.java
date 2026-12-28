@@ -33,6 +33,7 @@ import io.flutter.plugin.common.MethodChannel;
 
 /** Reports one startup outcome from the native activities to the Flutter launcher. */
 public final class EchoLaunch {
+    public static final String RESUME_ONLY = "com.nightshift.echo.RESUME_ONLY";
     private static final String EXTRA = "com.nightshift.echo.LAUNCH_ATTEMPT";
     private static final String ARTWORK = "com.nightshift.echo.LAUNCH_ARTWORK";
     private static final String CINEMATIC = "com.nightshift.echo.CINEMATIC_LAUNCH";
@@ -212,6 +213,7 @@ public final class EchoLaunch {
         String id = from.getIntent().getStringExtra(EXTRA);
         if (id == null) return;
         to.putExtra(EXTRA, id);
+        to.putExtra(RESUME_ONLY, from.getIntent().getBooleanExtra(RESUME_ONLY, false));
         to.putExtra(EchoDisplay.USE_CUTOUT, usesCameraCutout(from));
         for (String key : new String[] { EchoDisplay.FOLDED_CUTOUT, EchoDisplay.UNFOLDED_CUTOUT }) {
             if (from.getIntent().hasExtra(key))

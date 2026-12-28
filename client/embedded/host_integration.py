@@ -77,5 +77,91 @@ def patch_hosts(artemis: Path) -> None:
     }
 
     void setServerCert(X509Certificate serverCert) {""")
+    s = once(s, "    public String getServerInfo(boolean likelyOnline)", """    public String getEchoServerInfo() throws IOException, XmlPullParserException {
+        requireEchoPinnedCertificate();
+        return openHttpConnectionToString(httpClientShortConnectTimeout, getHttpsUrl(false), "serverinfo");
+    }
+
+    public boolean isEchoGameRunning(String serverInfo) throws IOException, XmlPullParserException {
+        return getXmlString(serverInfo, "state", true).endsWith("_SERVER_BUSY");
+    }
+
+    public String getServerInfo(boolean likelyOnline)""")
     http.write_text(s)
+    patch_host_credentials(java)
     shutil.copyfile(DIR / "EchoHostBridge.java", java / "com/nightshift/gaming/EchoHostBridge.java")
+
+
+def patch_host_credentials(java: Path) -> None:
+    """Keep legacy pairings on their existing identity and isolate new pairings."""
+    crypto = java / "com/limelight/binding/crypto/AndroidCryptoProvider.java"
+    s = crypto.read_text()
+    s = once(s, '''    public AndroidCryptoProvider(Context c) {
+        String dataPath = c.getFilesDir().getAbsolutePath();
+
+        certFile = new File(dataPath + File.separator + "client.crt");
+        keyFile = new File(dataPath + File.separator + "client.key");
+    }''', '''    public AndroidCryptoProvider(Context c) { this(c, "client"); }
+
+    public AndroidCryptoProvider(Context c, String identity) {
+        certFile = new File(c.getFilesDir(), identity + ".crt");
+        keyFile = new File(c.getFilesDir(), identity + ".key");
+    }''')
+    crypto.write_text(s)
+    binding = java / "com/limelight/binding/PlatformBinding.java"
+    s = binding.read_text()
+    s = once(s, "    public static LimelightCryptoProvider getCryptoProvider(Context c) {", '''    private static android.content.SharedPreferences echoIdentities(Context c) {
+        return c.getSharedPreferences("echo-host-identities", Context.MODE_PRIVATE);
+    }
+
+    public static LimelightCryptoProvider getCryptoProvider(Context c, String hostUuid) {
+        String identity = hostUuid == null ? "client" :
+            echoIdentities(c).getString(hostUuid, "client");
+        return new AndroidCryptoProvider(c, identity);
+    }
+
+    public static void beginEchoPairing(Context c, String hostUuid) {
+        forgetEchoPairing(c, hostUuid);
+        String identity = "echo-" + java.util.UUID.randomUUID();
+        if (!echoIdentities(c).edit().putString(hostUuid, identity).commit())
+            throw new IllegalStateException("Couldn't save this PC's pairing identity");
+    }
+
+    public static void forgetEchoPairing(Context c, String hostUuid) {
+        String identity = echoIdentities(c).getString(hostUuid, null);
+        if (identity == null) return;
+        echoIdentities(c).edit().remove(hostUuid).commit();
+        c.deleteFile(identity + ".crt");
+        c.deleteFile(identity + ".key");
+    }
+
+    public static LimelightCryptoProvider getCryptoProvider(Context c) {''')
+    binding.write_text(s)
+    call_sites = {
+        "computers/ComputerManagerService.java": [
+            ("PlatformBinding.getCryptoProvider(ComputerManagerService.this));",
+             ["details.uuid", "computer.uuid"], "ComputerManagerService.this"),
+        ],
+        "Game.java": [
+            ("PlatformBinding.getCryptoProvider(this));", ["getIntent().getStringExtra(EXTRA_PC_UUID)"], "this"),
+            ("PlatformBinding.getCryptoProvider(this), serverCert);", ["getIntent().getStringExtra(EXTRA_PC_UUID)"], "this"),
+        ],
+        "utils/ServerHelper.java": [
+            ("PlatformBinding.getCryptoProvider(parent)", ["computer.uuid"], "parent"),
+        ],
+        "grid/assets/NetworkAssetLoader.java": [
+            ("PlatformBinding.getCryptoProvider(context));", ["tuple.computer.uuid"], "context"),
+        ],
+    }
+    for path, entries in call_sites.items():
+        source = java / "com/limelight" / path
+        s = source.read_text()
+        for anchor, uuids, context in entries:
+            parts = s.split(anchor)
+            if len(parts) != len(uuids) + 1:
+                raise ValueError(f"Unexpected pinned credential call site in {path}")
+            s = parts[0] + "".join(
+                anchor.replace(f"getCryptoProvider({context})", f"getCryptoProvider({context}, {uuid})") + tail
+                for uuid, tail in zip(uuids, parts[1:])
+            )
+        source.write_text(s)

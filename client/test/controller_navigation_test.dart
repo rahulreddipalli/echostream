@@ -52,7 +52,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final search = find.byType(TextField).first;
-      expect(find.byType(ControllerHint), findsNothing);
+      expect(find.byType(ControllerHint).hitTestable(), findsNothing);
       tester
           .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All Games'))
           .focusNode!
@@ -64,7 +64,7 @@ void main() {
       expect(FocusManager.instance.primaryFocus?.debugLabel,
           'Text field navigation');
       expect(ControllerNavigation.activeOf(tester.element(search)), isTrue);
-      expect(find.widgetWithText(ControllerHint, 'Y'), findsNothing);
+      expect(find.widgetWithText(ControllerHint, 'Y').hitTestable(), findsNothing);
       await _button(tester, 'a');
       expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
@@ -86,13 +86,16 @@ void main() {
               .any((node) => node.debugLabel == 'Floating host'),
           isFalse);
       await _button(tester, 'x');
-      expect(find.text('Hosts'), findsOneWidget);
+      expect(find.text('Disconnect'), findsOneWidget);
       await _button(tester, 'b');
-      expect(second.hasFocus, isTrue);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Floating host');
       await _button(tester, 'x');
-      expect(find.text('Hosts'), findsOneWidget);
+      expect(find.text('Disconnect'), findsOneWidget);
       await _button(tester, 'x');
-      expect(second.hasFocus, isTrue);
+      expect(find.text('Disconnect'), findsOneWidget);
+      await _button(tester, 'b');
+      second.requestFocus();
+      await tester.pump();
       await _button(tester, 'a');
 
       final portrait = find.byKey(const ValueKey('game-detail-favourite'));
@@ -118,7 +121,7 @@ void main() {
       await _button(tester, 'menu');
       expect(find.text('Video & display'), findsOneWidget);
       final video = Focus.of(tester.element(find.text('Video & display')));
-      expect(video.hasPrimaryFocus, isTrue);
+      expect(video.hasPrimaryFocus, isTrue, reason: '${FocusManager.instance.primaryFocus}');
       await _button(tester, 'a');
       expect(find.text('Video & display'), findsWidgets);
       expect(find.text('Resolution'), findsOneWidget);
@@ -197,6 +200,36 @@ void main() {
     final host = find.byKey(const ValueKey('origin-bubble'));
     expect(
         tester.getBottomLeft(bottom).dy, lessThan(tester.getTopLeft(host).dy));
+  });
+
+  testWidgets('Shoulders focus their filters and Guide does not open settings', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 840);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    final first = tester.widget<GameCard>(find.byType(GameCard).first).focusNode!;
+    first.requestFocus();
+    await tester.pump();
+    await _button(tester, 'rb');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
+    expect(find.byType(GameCard), findsNothing);
+    await _button(tester, 'lb');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    await _button(tester, 'down');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, startsWith('Game '));
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonMode);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('android-settings-panel')), findsNothing);
+    await _button(tester, 'x');
+    await _button(tester, 'rb');
+    expect(find.text('Disconnect'), findsOneWidget);
+    expect(find.byType(GameCard), findsWidgets);
   });
 
   testWidgets('Sort keeps focus and Down from Sort or Search enters the grid',

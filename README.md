@@ -60,6 +60,8 @@ Pair Echo Android from the Origin page, and pair the Windows desktop streaming c
 
 ## Client
 
+See [Host experience and protocol limits](docs/host-experience.md) for the current PC workflow.
+
 Install the current stable Flutter SDK and tooling (Android SDK / Visual Studio C++ desktop development). From the project root:
 
 ```sh

@@ -97,7 +97,7 @@ class GameDetailLayout {
                 m.iconSize);
     final leftMinimum = 2 * m.padding +
         math.max(m.titleMeasure + m.portraitWidth + m.gap,
-            m.measure('Demo Origin · Sleeping', m.small).$1 + m.controlHeight);
+            m.measure('Demo Host · Sleeping', m.small).$1 + m.controlHeight);
     final infoWidth = math.min(pane.width, 720 + settingsWidth);
     if (infoWidth < leftMinimum + settingsWidth) return existing;
     final required = m.twoColumnHeight;
@@ -154,7 +154,7 @@ class GameDetailMetrics {
           titleMeasure,
           qualityWidth + iconSize + 2 * settingsPadding,
           measure('Back to Library', action).$1 + iconSize + gap,
-          measure('Demo Origin · Sleeping', small).$1 + controlHeight,
+          measure('Demo Host · Sleeping', small).$1 + controlHeight,
         ].reduce(math.max);
     this.portraitWidth = portraitWidth ?? 46 * scale;
     this.headerHeight = headerHeight ?? math.max(portraitHeight, textHeight);

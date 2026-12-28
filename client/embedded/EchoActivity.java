@@ -219,6 +219,7 @@ public class EchoActivity extends FlutterFragmentActivity {
                                 return;
                             }
                             Intent intent = new Intent(this, ShortcutTrampoline.class);
+                            intent.putExtra(EchoLaunch.RESUME_ONLY, Boolean.TRUE.equals(call.argument("resumeOnly")));
                             intent.putExtra(EchoDisplay.USE_CUTOUT,
                                 Boolean.TRUE.equals(call.argument("useCameraCutout")));
                             Boolean foldedCutout = call.argument("useCameraCutoutFolded");

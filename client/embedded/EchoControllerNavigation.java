@@ -48,13 +48,13 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
             case KeyEvent.KEYCODE_BUTTON_R1: button = "rb"; break;
             case KeyEvent.KEYCODE_BUTTON_L2: button = "lt"; break;
             case KeyEvent.KEYCODE_BUTTON_R2: button = "rt"; break;
-            case KeyEvent.KEYCODE_BUTTON_START:
-            case KeyEvent.KEYCODE_BUTTON_MODE: button = "menu"; break;
+            case KeyEvent.KEYCODE_BUTTON_START: button = "menu"; break;
+            case KeyEvent.KEYCODE_BUTTON_MODE: return true;
             default: return false;
         }
         if (event.getRepeatCount() == 0) {
             send("key:" + event.getDeviceId(), button,
-                event.getAction() == KeyEvent.ACTION_DOWN && !event.isCanceled());
+                event.getAction() == KeyEvent.ACTION_DOWN && !event.isCanceled(), family(event.getDevice()));
         }
         return true;
     }
@@ -77,8 +77,8 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
         trigger(after, before, "rt", Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
             event.getAxisValue(MotionEvent.AXIS_GAS)));
         String source = "axes:" + event.getDeviceId();
-        for (String button : before) if (!after.contains(button)) send(source, button, false);
-        for (String button : after) if (!before.contains(button)) send(source, button, true);
+        for (String button : before) if (!after.contains(button)) send(source, button, false, family(event.getDevice()));
+        for (String button : after) if (!before.contains(button)) send(source, button, true, family(event.getDevice()));
         before.clear();
         before.addAll(after);
         return true;
@@ -88,10 +88,22 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
         if (value >= (before.contains(button) ? .32f : .55f)) after.add(button);
     }
 
-    private void send(String source, String button, boolean down) {
+    private static String family(InputDevice device) {
+        if (device == null) return "xbox";
+        int vendor = device.getVendorId();
+        String name = device.getName().toLowerCase(java.util.Locale.ROOT);
+        if (vendor == 0x054c || name.contains("dualsense") || name.contains("dualshock") ||
+                name.contains("playstation")) return "playStation";
+        if (vendor == 0x057e || name.contains("nintendo") || name.contains("joy-con") ||
+                name.contains("switch pro")) return "nintendo";
+        return "xbox";
+    }
+
+    private void send(String source, String button, boolean down, String family) {
         Map<String, Object> data = new HashMap<>();
         data.put("source", source);
         data.put("button", button);
+        data.put("family", family);
         data.put("down", down);
         channel.invokeMethod("button", data);
     }

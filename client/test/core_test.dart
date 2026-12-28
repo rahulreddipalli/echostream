@@ -21,7 +21,7 @@ void main() {
   test('Refuse unencrypted API', () {
     expect(() => const HostSettings(url:'http://pc.local', token:'x').validate(), throwsFormatException);
   });
-  test('Saved Origins remain visible offline; only online unsaved PCs are discovered', () {
+  test('Saved PCs remain visible offline; only online unsaved PCs are discovered', () {
     final snapshot = OriginSnapshot.fromJson({'ready':true, 'scanning':true, 'hosts':[
       {'uuid':'saved','name':'Sleeping PC','address':'192.168.1.50','state':'offline','saved':true,'paired':false,'canWake':true},
       {'uuid':'new','name':'New PC','address':'192.168.1.51','state':'online','saved':false,'paired':false},
@@ -30,7 +30,7 @@ void main() {
     expect(snapshot.saved.single.uuid, 'saved');
     expect(snapshot.saved.single.connectionLabel, 'Offline');
     expect(snapshot.discovered.single.uuid, 'new');
-    expect(snapshot.discovered.single.connectionLabel, 'Available to pair');
+    expect(snapshot.discovered.single.connectionLabel, 'Online');
   });
   test('Manual address accepts host and custom port, rejects unexpected URI components', () {
     expect(parseOriginAddress('192.168.1.50').port, 47989);

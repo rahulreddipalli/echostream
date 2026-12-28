@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 
 enum _InputKind { pointer, keyboard, controller }
 
+enum ControllerFamily { xbox, playStation, nintendo }
+
 enum ControllerCommand {
   search,
   hostPanel,
@@ -55,6 +57,9 @@ class ControllerNavigation extends StatefulWidget {
           ?.value ==
       true;
 
+  static ControllerFamily familyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.family ?? ControllerFamily.xbox;
+
   static const focusMoveDuration = Duration(milliseconds: 115);
 
   static void hideIndicator(BuildContext context, bool hidden) => context
@@ -73,10 +78,17 @@ class ControllerNavigation extends StatefulWidget {
 class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   const _ControllerState({
     required ValueNotifier<bool> active,
+    required this.family,
     required this.setSuspended,
     required this.hideIndicator,
     required super.child,
   }) : super(notifier: active);
+
+  final ControllerFamily family;
+
+  @override
+  bool updateShouldNotify(_ControllerState oldWidget) =>
+      family != oldWidget.family || super.updateShouldNotify(oldWidget);
 
   final ValueChanged<bool> setSuspended;
   final ValueChanged<bool> hideIndicator;
@@ -95,7 +107,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     LogicalKeyboardKey.gameButtonLeft2: 'lt',
     LogicalKeyboardKey.gameButtonRight2: 'rt',
     LogicalKeyboardKey.gameButtonStart: 'menu',
-    LogicalKeyboardKey.gameButtonMode: 'menu',
   };
   static const _directions = {
     'up': TraversalDirection.up,
@@ -112,6 +123,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   };
 
   final active = ValueNotifier(false);
+  var _family = ControllerFamily.xbox;
   final _repaint = ValueNotifier(0);
   final _surface = GlobalKey();
   final _ring = _FocusRing();
@@ -254,6 +266,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   bool _key(KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.gameButtonMode) return true;
     final button = _logical[event.logicalKey];
     if (button == null) {
       if (event is KeyDownEvent) {
@@ -282,6 +295,14 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final arguments = call.arguments;
     if (arguments is! Map || arguments['button'] is! String) return;
     final button = arguments['button'] as String;
+    if (arguments['down'] == true) {
+      final family = switch (arguments['family']) {
+        'playStation' => ControllerFamily.playStation,
+        'nintendo' => ControllerFamily.nintendo,
+        _ => ControllerFamily.xbox,
+      };
+      if (family != _family) setState(() => _family = family);
+    }
     _button(
         '${arguments['source']}:$button', button, arguments['down'] == true);
   }
@@ -491,6 +512,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   @override
   Widget build(BuildContext context) => _ControllerState(
         active: active,
+        family: _family,
         setSuspended: _setSuspended,
         hideIndicator: _hideIndicator,
         child: Listener(
@@ -522,6 +544,7 @@ class ControllerFocusTarget extends StatefulWidget {
       {super.key,
       required this.child,
       this.radius = 8,
+      this.color,
       this.inset = 0,
       this.shape,
       this.encloseRow = false,
@@ -535,6 +558,7 @@ class ControllerFocusTarget extends StatefulWidget {
   final double radius;
   final double inset;
   final OutlinedBorder? shape;
+  final Color? color;
   final bool encloseRow;
   @override
   State<ControllerFocusTarget> createState() => _ControllerFocusTargetState();
@@ -549,6 +573,7 @@ class _ControllerFocusTargetState extends State<ControllerFocusTarget> {
         viewportInsets: widget.viewportInsets,
         occluder: widget.occluder,
         radius: widget.radius,
+        color: widget.color,
         inset: widget.inset,
         shape: widget.shape,
         encloseRow: widget.encloseRow,
@@ -562,6 +587,7 @@ class _FocusGeometry extends InheritedWidget {
       required this.viewportInsets,
       required this.occluder,
       required this.radius,
+      required this.color,
       required this.inset,
       required this.shape,
       required this.encloseRow,
@@ -571,6 +597,7 @@ class _FocusGeometry extends InheritedWidget {
   final GlobalKey? occluder;
   final double radius, inset;
   final OutlinedBorder? shape;
+  final Color? color;
   final bool encloseRow;
 
   @override
@@ -578,6 +605,7 @@ class _FocusGeometry extends InheritedWidget {
       viewportInsets != oldWidget.viewportInsets ||
       occluder != oldWidget.occluder ||
       radius != oldWidget.radius ||
+      color != oldWidget.color ||
       inset != oldWidget.inset ||
       shape != oldWidget.shape ||
       encloseRow != oldWidget.encloseRow;
@@ -869,7 +897,8 @@ class _FocusPainter extends CustomPainter {
     ring.last = contour;
     ring.lastScrollOffset = scrollOffset;
     final line = Path()..addRRect(contour);
-    final color = light ? const Color(0xff273142) : const Color(0xffe9eef9);
+    final color = focused.node.context?.getInheritedWidgetOfExactType<_FocusGeometry>()?.color ??
+        (light ? const Color(0xff273142) : const Color(0xffe9eef9));
     final inset = focused.geometry?.inset ?? 0;
     canvas.save();
     canvas.clipRect(target.clip);
@@ -960,21 +989,39 @@ class ControllerHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final family = ControllerNavigation.familyOf(context);
     final color = Theme.of(context).colorScheme.onSurfaceVariant;
-    return SizedBox.square(
-        dimension: 16,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-              shape: BoxShape.circle, border: Border.all(color: color)),
-          child: Center(
-              child: Text(letter,
-                  textScaler: TextScaler.noScaling,
-                  style: TextStyle(
-                      color: color,
-                      fontSize: 10,
-                      height: 1,
-                      fontWeight: FontWeight.w600))),
-        ));
+    final glyph = switch ((family, letter)) {
+      (ControllerFamily.playStation, 'A') => '×',
+      (ControllerFamily.playStation, 'B') => '○',
+      (ControllerFamily.playStation, 'X') => '□',
+      (ControllerFamily.playStation, 'Y') => '△',
+      (ControllerFamily.playStation, 'LB') => 'L1',
+      (ControllerFamily.playStation, 'RB') => 'R1',
+      (ControllerFamily.nintendo, 'A') => 'B',
+      (ControllerFamily.nintendo, 'B') => 'A',
+      (ControllerFamily.nintendo, 'X') => 'Y',
+      (ControllerFamily.nintendo, 'Y') => 'X',
+      (ControllerFamily.nintendo, 'LB') => 'L',
+      (ControllerFamily.nintendo, 'RB') => 'R',
+      _ => letter,
+    };
+    final shoulder = letter == 'LB' || letter == 'RB';
+    final menu = letter == 'Menu';
+    return ExcludeSemantics(child: SizedBox(
+      height: 16, width: shoulder ? 24 : 16,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(shoulder || menu ? 4 : 8),
+          border: Border.all(color: color),
+        ),
+        child: Center(child: menu
+          ? Icon(family == ControllerFamily.nintendo ? Icons.add : Icons.menu, size: 12, color: color)
+          : Text(glyph, textScaler: TextScaler.noScaling,
+            style: TextStyle(color: color, fontSize: shoulder ? 8 : 11,
+              height: 1, fontWeight: FontWeight.w600))),
+      ),
+    ));
   }
 }
 
@@ -1174,9 +1221,14 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
           onEditingComplete:
               widget.textInputAction == TextInputAction.next ? _editNext : null,
           scrollPadding: widget.scrollPadding,
-          decoration: slider == null && shortcut == 'Y' && showHint && decoration.hint is Text
+          decoration: slider == null && shortcut == 'Y' && decoration.suffixIcon == null
               ? decoration.copyWith(
-                  hint: _SearchShortcutHint((decoration.hint as Text).data!))
+                  suffixIconConstraints: const BoxConstraints.tightFor(width: 38, height: 36),
+                  suffixIcon: Center(child: Visibility(
+                    visible: showHint, maintainSize: true, maintainAnimation: true, maintainState: true,
+                    child: const ControllerHint('Y'),
+                  )),
+                )
               : decoration,
         ));
     return _ControllerFieldScope(
@@ -1238,31 +1290,6 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
       ),
     );
   }
-}
-
-class _SearchShortcutHint extends StatelessWidget {
-  const _SearchShortcutHint(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) =>
-      LayoutBuilder(builder: (context, limits) {
-        final measure = TextPainter(
-          text:
-              TextSpan(text: label, style: DefaultTextStyle.of(context).style),
-          textScaler: MediaQuery.textScalerOf(context),
-          textDirection: Directionality.of(context),
-        )..layout();
-        final fits = measure.width + 22 <= limits.maxWidth;
-        measure.dispose();
-        if (!fits)
-          return Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(label),
-          const SizedBox(width: 5),
-          const ExcludeSemantics(child: ControllerHint('Y')),
-        ]);
-      });
 }
 
 class _ControllerFieldScope extends InheritedWidget {

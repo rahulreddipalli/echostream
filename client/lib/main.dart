@@ -20,6 +20,7 @@ import 'demo.dart';
 import 'artwork.dart';
 import 'game_catalog.dart';
 import 'game_detail_layout.dart';
+import 'host_panel.dart';
 import 'preview_controls.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
@@ -94,8 +95,12 @@ ThemeData echoTheme({bool light = false}) {
 }
 
 class EchoApp extends StatefulWidget {
-  const EchoApp({super.key, this.catalog});
+  const EchoApp({super.key, this.catalog, this.embeddedHostOverride, this.hostStorage});
   final GameCatalog? catalog;
+  @visibleForTesting
+  final bool? embeddedHostOverride;
+  @visibleForTesting
+  final Storage? hostStorage;
 
   @override
   State<EchoApp> createState() => _EchoAppState();
@@ -142,23 +147,28 @@ class _EchoAppState extends State<EchoApp> {
         child: ControllerNavigation(navigator: _navigator, child: child!),
       ),
     ),
-    home: EchoScreen(catalog: widget.catalog),
+    home: EchoScreen(catalog: widget.catalog, embeddedHostOverride: widget.embeddedHostOverride, hostStorage: widget.hostStorage),
   );
 }
 
-enum EchoPage { library, favorites, origin, settings }
+enum EchoPage { library, favorites, settings }
+enum _HostOperation { checking, waking, connecting, reconnecting }
 enum SortMode { alphabetical, recent }
 enum _InitialLaunchPhase { fade, expand, covered, reveal }
 
 class EchoScreen extends StatefulWidget {
-  const EchoScreen({super.key, this.catalog});
+  const EchoScreen({super.key, this.catalog, this.embeddedHostOverride, this.hostStorage});
   final GameCatalog? catalog;
+  @visibleForTesting
+  final bool? embeddedHostOverride;
+  @visibleForTesting
+  final Storage? hostStorage;
   @override
   State<EchoScreen> createState() => _EchoScreenState();
 }
 class _EchoScreenState extends State<EchoScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  final storage = Storage();
+  late final storage = widget.hostStorage ?? Storage();
   late final GameCatalog catalog = widget.catalog ?? GameCatalog();
   bool _catalogStarted = false;
   final search = TextEditingController();
@@ -186,6 +196,7 @@ class _EchoScreenState extends State<EchoScreen>
   String? error;
   Game? launching, demoRetry;
   String? detailGameId;
+  Game? _detailGameSnapshot;
   String? launchError, launchErrorGameId;
   final previewArtworkKey = GlobalKey();
   final launchViewportKey = GlobalKey();
@@ -205,14 +216,11 @@ class _EchoScreenState extends State<EchoScreen>
   Rect? gamePageDestination;
   bool settingsOpen = false;
   FocusNode? returnFocus;
-  final _hostCardFocus = FocusNode(debugLabel: 'Floating host');
-  final _hostScope = FocusScopeNode(debugLabel: 'Floating host actions',
-    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop);
-  FocusNode? _libraryFocusBeforeHost;
-  Offset? _libraryFocusPointBeforeHost;
-  bool _hostControllerActive = false;
+  final _hostCardFocus = FocusNode(debugLabel: 'Floating host', skipTraversal: true);
+  final _hostPanel = GlobalKey<HostPanelState>();
   final _portraitFocus = FocusNode(debugLabel: 'Game portrait');
-  bool _restoreHostCardFocus = false;
+  bool _hostExpanded = false;
+  bool get _hostControllerActive => _hostExpanded;
   Future<StreamFormat>? detailQuality;
   String? qualityGameId;
   final libraryScroll = ScrollController();
@@ -256,6 +264,53 @@ class _EchoScreenState extends State<EchoScreen>
   Timer? discoveryTimer;
   bool readingOrigins = false, originAction = false;
   String? originError;
+  String? _lastFocusedPc;
+  int _hostEpoch = 0;
+  int _discoveryEpoch = 0;
+  int _healthTicks = 0;
+  DateTime? _searchStarted;
+  _HostOperation? _hostOperation;
+  bool _companionDisconnected = false;
+  bool _hostOnline = false, _closingHostGame = false, _resumingHostGame = false;
+  bool _healthProbe = false, _demoHostSelected = true;
+  bool _hostOperationFromGrid = false;
+  OriginHost? _pendingPair;
+  List<OriginHost> _savedHosts = [];
+  Future<void> _hostWrites = Future.value();
+  Future<bool>? _libraryRefresh;
+  int? _libraryRefreshEpoch;
+  NativeOriginSession? _knownHostGame;
+  Game? _lastKnownGame;
+  DateTime? _demoSyncedAt;
+  final _hostClock = ValueNotifier(DateTime.now());
+  Timer? _hostTimeTimer;
+
+  OriginHost? get _selectedPc =>
+      origins.hosts.where((pc) => pc.uuid == selectedOrigin).firstOrNull ??
+      _savedHosts.where((pc) => pc.uuid == selectedOrigin).firstOrNull;
+
+  bool _hostCurrent(int epoch, String? uuid) =>
+      mounted && !demo && _hostEpoch == epoch && selectedOrigin == uuid;
+
+  Future<void> _writeHosts(Future<void> Function() action) {
+    final write = _hostWrites.then((_) => action());
+    _hostWrites = write.catchError((Object _) {});
+    return write;
+  }
+
+  void _setKnownGame(NativeOriginSession? session) {
+    _knownHostGame = session;
+    if (session == null) {
+      nativeOriginSession = null;
+      _lastKnownGame = null;
+    } else {
+      final current = games.where(session.matches).firstOrNull;
+      if (current != null) _lastKnownGame = current;
+      if (_lastKnownGame != null && !session.matches(_lastKnownGame!)) _lastKnownGame = null;
+    }
+    unawaited(_writeHosts(() => storage.saveRunningHostGame(session)).catchError((Object _) {}));
+  }
+
   List<Game> get games => demo
       ? [for (final appId in demoSteamAppIds)
           Game('steam-$appId', 'Steam game', null, null, steamAppId: appId)]
@@ -286,7 +341,7 @@ class _EchoScreenState extends State<EchoScreen>
       }
       setState(() => searchActive = active);
     });
-    if (supportsLiveHost) {
+    if (supportsLiveHost || widget.embeddedHostOverride == true) {
       unawaited(initialize());
     } else {
       // The browser and unsupported desktop platforms are intentionally demo-only.
@@ -371,7 +426,6 @@ class _EchoScreenState extends State<EchoScreen>
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     searchFocus.dispose();
     _hostCardFocus.dispose();
-    _hostScope.dispose();
     _portraitFocus.dispose();
     search.dispose();
     final readiness = fullscreenVideoPaint;
@@ -390,6 +444,8 @@ class _EchoScreenState extends State<EchoScreen>
       node.dispose();
     }
     discoveryTimer?.cancel();
+    _hostTimeTimer?.cancel();
+    _hostClock.dispose();
     unawaited(nativeOriginSessionSubscription?.cancel());
     if (embeddedStreaming) unawaited(stopOriginDiscovery().catchError((Object _) {}));
     generation++;
@@ -407,10 +463,17 @@ class _EchoScreenState extends State<EchoScreen>
           FocusManager.instance.primaryFocus is FocusScopeNode &&
           _searchShortcutReturn == null && !searchFocus.hasFocus &&
           !ControllerTextField.hasNavigationFocus(searchFocus)) restoreGameFocus();
-      if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
-      if (!busy && !demo) unawaited(sync());
+      if (embeddedStreaming && !demo) {
+        unawaited(beginDiscovery());
+        if (_hostOnline) unawaited(_checkHostHealth());
+        else if (selectedOrigin != null && !busy && _hostOperation == null) unawaited(_connectSelected());
+      } else if (!busy && !demo) {
+        unawaited(sync());
+      }
     } else {
       discoveryTimer?.cancel();
+      discoveryTimer = null;
+      _discoveryEpoch++;
     }
   }
   Future<void> loadDemoSettings({bool reload = false}) async {
@@ -488,20 +551,31 @@ class _EchoScreenState extends State<EchoScreen>
 
   Future<void> initialize() async {
     try {
-      final embedded = await hasEmbeddedStreaming();
+      final embedded = widget.embeddedHostOverride ?? await hasEmbeddedStreaming();
       final s = await storage.settings();
       final uuid = embedded ? await storage.selectedOrigin() : null;
       final cached = embedded
           ? (uuid == null ? null : await storage.readOriginCache(uuid))
           : (s.configured ? await storage.readCache(s) : null);
       final preferences = await storage.readPreferences();
+      final saved = embedded ? await storage.savedHosts() : <OriginHost>[];
+      final running = uuid == null ? null : await storage.runningHostGame(uuid);
+      final savedMode = embedded ? await storage.liveHostsEnabled() : null;
+      final liveEnabled = embedded && (savedMode ?? (uuid != null));
+      final focused = embedded ? await storage.focusedHost() : null;
+      final companionDisconnected = !embedded && await storage.companionDisconnected();
       if (!mounted) return;
       setState(() {
         embeddedStreaming = embedded;
         selectedOrigin = uuid;
+        _knownHostGame = running;
+        _lastFocusedPc = focused;
+        _companionDisconnected = companionDisconnected;
+        _savedHosts = saved;
+        origins = OriginSnapshot(hosts: saved);
         settings = s; library = cached; loaded = true;
-        demo = embedded ? uuid == null : !s.configured || !supportsLiveHost;
-        status = demo ? 'Sleeping' : 'Checking connection';
+        demo = embedded ? !liveEnabled : !s.configured || !supportsLiveHost;
+        status = demo ? 'Sleeping' : _companionDisconnected ? 'Offline' : 'Checking connection';
         favourites.addAll(preferences['favourites'] ?? <String>[]);
         recent.addAll(preferences['recent'] ?? <String>[]);
         libraryRecent = List.of(recent);
@@ -510,16 +584,23 @@ class _EchoScreenState extends State<EchoScreen>
         resolutionDisplaySubscription = const EventChannel('nightshift/resolution-display')
             .receiveBroadcastStream().listen((_) => _measureResolutionDisplay(), onError: (Object _) {});
         nativeOriginSessionSubscription = watchNativeOriginSession().listen((session) {
-          if (mounted) setState(() => nativeOriginSession = session);
+          if (mounted) setState(() {
+            nativeOriginSession = session;
+            if (session != null && !demo && session.hostUuid == selectedOrigin) _setKnownGame(session);
+          });
         }, onError: (Object _) {
           if (mounted) setState(() => nativeOriginSession = null);
         });
       }
-      if (embeddedStreaming && page == EchoPage.origin && !demo) unawaited(beginDiscovery());
-      if (!demo) await sync();
+      if (embedded && !demo) {
+        unawaited(beginDiscovery());
+        if (uuid != null) await _connectSelected();
+      } else if (!demo && !_companionDisconnected) {
+        await sync();
+      }
     } catch (_) {
       if (mounted) {
-        final embedded = await hasEmbeddedStreaming();
+        final embedded = widget.embeddedHostOverride ?? await hasEmbeddedStreaming();
         if (mounted) setState(() { embeddedStreaming = embedded; demo = true; loaded = true; status = 'Sleeping'; });
       }
     }
@@ -541,82 +622,99 @@ class _EchoScreenState extends State<EchoScreen>
   }
   void navigate(EchoPage next) {
     if (busy && launching != null) return;
-    if (androidLayout && next == EchoPage.origin) {
-      _restoreHostCardFocus = _hostCardFocus.hasFocus;
-      FocusManager.instance.primaryFocus?.unfocus();
-    }
+    if (_hostExpanded) _toggleHost();
     setState(() {
-      if (androidLayout && next == EchoPage.library && page != EchoPage.library && !_hostControllerActive) {
-        libraryRecent = List.of(recent);
-      }
+      if (androidLayout && next == EchoPage.library && page != EchoPage.library) libraryRecent = List.of(recent);
       page = next;
       if (!androidLayout) search.clear();
     });
-    if (embeddedStreaming) {
-      if (next == EchoPage.origin && !demo) {
-        unawaited(beginDiscovery());
-      } else {
-        discoveryTimer?.cancel();
-        if (!busy && !originAction) unawaited(stopOriginDiscovery().catchError((Object _) {}));
-      }
-    }
   }
+
+  void _toggleHost() {
+    _cancelLibraryMove();
+    final expand = !_hostExpanded;
+    setState(() => _hostExpanded = expand);
+    if (expand && embeddedStreaming && !demo && discoveryTimer == null) unawaited(beginDiscovery());
+  }
+
   void setDemo(bool value) {
-    if (!supportsLiveHost && !value) return;
-    if (!value && demoSession != null) endDemoSession();
-    if (embeddedStreaming && !value && selectedOrigin == null) {
-      setState(() { demo = false; status = 'Not connected'; });
-      navigate(EchoPage.origin);
-      return;
+    if ((!supportsLiveHost && !value) || runningOriginGame != null || _closingHostGame) return;
+    _hostEpoch++;
+    _discoveryEpoch++;
+    discoveryTimer?.cancel();
+    discoveryTimer = null;
+    if (embeddedStreaming) {
+      unawaited(_writeHosts(() => storage.setLiveHostsEnabled(value == false)).catchError((Object _) {}));
+      if (value) unawaited(stopOriginDiscovery().catchError((Object _) {}));
     }
     setState(() {
       generation++; busy = false; demo = value; error = null;
+      _hostOperation = null;
+      _hostOnline = false;
       detailGameId = null; detailQuality = null;
-      status = demo ? 'Sleeping' : 'Not connected';
-      if (page != EchoPage.settings) page = EchoPage.library; search.clear();
+      status = demo ? 'Sleeping' : 'Offline';
+      if (page != EchoPage.settings) page = EchoPage.library;
+      search.clear();
     });
-    if (!demo && (embeddedStreaming ? selectedOrigin != null : settings.configured)) unawaited(sync());
+    if (embeddedStreaming && !demo) {
+      unawaited(beginDiscovery());
+      if (selectedOrigin != null) {
+        final uuid = selectedOrigin!;
+        final epoch = _hostEpoch;
+        unawaited(storage.readOriginCache(uuid).then<void>((cache) async {
+          if (!_hostCurrent(epoch, uuid)) return;
+          setState(() => library = cache);
+          await _connectSelected();
+        }));
+      } else if (!_hostExpanded) {
+        _toggleHost();
+      }
+    } else if (!demo && settings.configured) {
+      unawaited(sync());
+    }
   }
+
   Future<void> sync({bool showError = false}) async {
-    if (demo || busy || (embeddedStreaming ? selectedOrigin == null : !settings.configured)) return;
-    final uuid = selectedOrigin;
+    if (embeddedStreaming && !demo) {
+      if (_hostOnline) await _refreshSelectedLibrary();
+      return;
+    }
+    if (demo || busy || _companionDisconnected || !settings.configured) return;
     final s = settings;
     final op = ++generation;
     setState(() { busy = true; status = 'Syncing library'; error = null; });
     try {
-      final raw = embeddedStreaming ? await nativeLibrary(uuid!) : await HostApi(s).get('/v1/library');
+      final raw = await HostApi(s).get('/v1/library');
+      raw['echo_synced_at'] = DateTime.now().toUtc().toIso8601String();
       final lib = Library.fromJson(raw);
-      if (embeddedStreaming) {
-        await storage.writeOriginCache(uuid!, raw);
-      } else {
-        await storage.writeCache(s, raw);
-      }
+      if (mounted && op == generation) await storage.writeCache(s, raw);
       if (mounted && op == generation) setState(() { library = lib; status = 'Online'; });
     } catch (_) {
       if (mounted && op == generation) setState(() {
-        status = 'Offline or sleeping';
+        status = 'Offline';
         if (showError || library == null) error = embeddedStreaming ? 'Host unavailable. Check pairing and networking.' : 'Host unavailable. Check networking and credentials.';
       });
     } finally {
       if (mounted && op == generation) {
         setState(() => busy = false);
-        if (embeddedStreaming && page != EchoPage.origin && !originAction) {
-          unawaited(stopOriginDiscovery().catchError((Object _) {}));
-        }
       }
     }
   }
   Future<void> editSettings() async {
     if (busy || !supportsLiveHost) return;
-    if (embeddedStreaming) { navigate(EchoPage.origin); return; }
+    if (embeddedStreaming) { _toggleHost(); return; }
     final s = await showDialog<HostSettings>(context: context,
         builder: (_) => SettingsDialog(settings: settings));
     if (s == null || !mounted) return;
     try {
       await storage.saveSettings(s);
+      await storage.setCompanionDisconnected(false);
       final cached = await storage.readCache(s);
       if (!mounted) return;
-      setState(() { settings = s; library = cached; demo = false; status = 'Checking connection'; error = null; page = EchoPage.library; });
+      setState(() {
+        settings = s; library = cached; demo = false; status = 'Checking connection';
+        error = null; page = EchoPage.library; _companionDisconnected = false; _hostExpanded = false;
+      });
       await sync(showError: true);
     } catch (e) {
       if (mounted) setState(() => error = 'Unable to save connection: $e');
@@ -637,7 +735,7 @@ class _EchoScreenState extends State<EchoScreen>
           return;
         } catch (_) { await Future<void>.delayed(const Duration(seconds: 2)); }
       }
-      if (mounted) setState(() { status = 'Offline or sleeping'; error = 'Host did not respond to Wake-on-LAN.'; });
+      if (mounted) setState(() { status = 'Offline'; error = 'Host did not respond to Wake-on-LAN.'; });
     } catch (_) {
       if (mounted) setState(() => error = 'Wake-on-LAN failed.');
     } finally {
@@ -650,154 +748,497 @@ class _EchoScreenState extends State<EchoScreen>
     catch (e) { if (mounted) setState(() => error = 'Could not open streaming client: $e'); }
   }
   Future<void> beginDiscovery() async {
-    if (!embeddedStreaming || page != EchoPage.origin) return;
+    if (!embeddedStreaming || demo || !materialsActive) return;
+    final epoch = ++_discoveryEpoch;
     discoveryTimer?.cancel();
+    discoveryTimer = null;
+    _searchStarted = DateTime.now();
     try {
       await startOriginDiscovery();
-      if (!mounted || page != EchoPage.origin) return;
+      if (!mounted || epoch != _discoveryEpoch || !materialsActive) return;
       await refreshOrigins();
-      if (!mounted || page != EchoPage.origin) return;
-      discoveryTimer?.cancel();
+      if (!mounted || epoch != _discoveryEpoch || !materialsActive) return;
       discoveryTimer = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(refreshOrigins()));
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not start LAN discovery.');
+      if (mounted && epoch == _discoveryEpoch) {
+        setState(() => origins = OriginSnapshot(hosts: _savedHosts, error: 'Discovery unavailable'));
+      }
     }
   }
 
   Future<void> refreshOrigins() async {
-    if (readingOrigins || !embeddedStreaming || page != EchoPage.origin) return;
+    if (readingOrigins || !embeddedStreaming || demo || !materialsActive) return;
     readingOrigins = true;
+    final epoch = _discoveryEpoch;
     try {
       final snapshot = await originSnapshot();
-      if (mounted && page == EchoPage.origin) setState(() => origins = snapshot);
+      if (!mounted || epoch != _discoveryEpoch || demo) return;
+      final previous = _selectedPc;
+      final live = {for (final pc in snapshot.saved) pc.uuid: pc};
+      final merged = [
+        for (final pc in _savedHosts)
+          if (live.remove(pc.uuid) case final current?) current
+          else if (!snapshot.ready) pc.lastKnown,
+        ...live.values,
+      ];
+      final records = merged.map((pc) => pc.lastKnown).toList();
+      if (!listEquals(_savedHosts.map((pc) => (pc.uuid, pc.name, pc.address, pc.canWake)).toList(),
+          records.map((pc) => (pc.uuid, pc.name, pc.address, pc.canWake)).toList())) {
+        _savedHosts = records;
+        unawaited(_writeHosts(() => storage.saveHosts(records)).catchError((Object _) {}));
+      }
+      setState(() => origins = OriginSnapshot(
+        hosts: [...merged, ...snapshot.discovered], ready: snapshot.ready,
+        scanning: snapshot.scanning,
+        error: snapshot.error ?? (!snapshot.ready && _searchStarted != null &&
+            DateTime.now().difference(_searchStarted!) > const Duration(seconds: 12) ? 'Discovery unavailable' : null),
+      ));
+      final observed = _selectedPc;
+      if (selectedOrigin != null && !busy && _hostOperation == null && !_closingHostGame) {
+        if (_hostOnline && observed?.state == 'offline') {
+          unawaited(_connectSelected(reconnect: true));
+        } else if (!_hostOnline && observed?.online == true && previous?.online != true) {
+          unawaited(_connectSelected(reconnect: true));
+        } else if (_hostOnline && ++_healthTicks >= 8) {
+          _healthTicks = 0;
+          unawaited(_checkHostHealth());
+        }
+      }
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not refresh the host list.');
-    } finally { readingOrigins = false; }
+      if (mounted && epoch == _discoveryEpoch) {
+        setState(() => origins = OriginSnapshot(hosts: _savedHosts, error: 'Discovery unavailable'));
+      }
+    } finally {
+      readingOrigins = false;
+    }
   }
 
-  Future<void> chooseOrigin(OriginHost host) async {
-    if (busy || originAction || (!host.saved && !host.paired)) return;
-    setState(() => originAction = true);
+  Future<void> _checkHostHealth() async {
+    final uuid = selectedOrigin, epoch = _hostEpoch;
+    if (_healthProbe || uuid == null || !_hostOnline || _hostOperation != null || busy || _closingHostGame) return;
+    _healthProbe = true;
     try {
-      await storage.saveSelectedOrigin(host.uuid);
-      final cached = await storage.readOriginCache(host.uuid);
-      if (!mounted) return;
-      setState(() {
-        generation++;
-        demoMotion.stop();
-        resetDemoSession();
-        selectedOrigin = host.uuid; demo = false; library = cached;
-        libraryRecent = List.of(recent);
-        detailGameId = null; detailQuality = null;
-        status = host.online ? 'Checking connection' : 'Offline or sleeping';
-        originError = null; error = null; page = EchoPage.library;
-        discoveryTimer?.cancel();
-      });
-      await sync();
+      final running = await probeOrigin(uuid);
+      if (_hostCurrent(epoch, uuid) && !busy && !_closingHostGame) {
+        setState(() => _setKnownGame(running));
+      }
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not select this Host.');
+      if (_hostCurrent(epoch, uuid) && _hostOperation == null && !busy && !_closingHostGame) {
+        unawaited(_connectSelected(reconnect: true));
+      }
     } finally {
-      if (mounted) {
-        setState(() => originAction = false);
-        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      _healthProbe = false;
+    }
+  }
+
+  Future<bool> _connectSelected({bool wakeAllowed = false, bool reconnect = false, bool refresh = true}) async {
+    final uuid = selectedOrigin;
+    if (uuid == null || demo || _hostOperation != null) return false;
+    final epoch = ++_hostEpoch;
+    bool current() => _hostCurrent(epoch, uuid);
+    setState(() {
+      _hostOnline = false;
+      _hostOperation = reconnect ? _HostOperation.reconnecting : _HostOperation.checking;
+      originError = null;
+    });
+    final pc = _selectedPc;
+    try {
+      NativeOriginSession? running;
+      if (pc?.state != 'offline' || !wakeAllowed) {
+        try {
+          running = await probeOrigin(uuid);
+        } on PlatformException catch (failure) {
+          if (failure.message == 'Pairing required') rethrow;
+          if (!current()) return false;
+          if (!wakeAllowed || (pc ?? _selectedPc)?.canWake != true) rethrow;
+          await _wakeSelected(uuid, current);
+          if (!current()) return false;
+          running = await _probeAfterWake(uuid, current);
+        }
+      } else if (pc?.canWake == true) {
+        await _wakeSelected(uuid, current);
+        if (!current()) return false;
+        running = await _probeAfterWake(uuid, current);
+      } else {
+        if (current()) setState(() => originError = 'Wake information is unavailable. Turn on your PC and retry.');
+        return false;
+      }
+      if (!current()) return false;
+      setState(() {
+        _hostOnline = true;
+        _setKnownGame(running);
+        status = 'Online';
+        _hostOperation = null;
+        _hostOperationFromGrid = false;
+        if (_hostExpanded) _hostExpanded = false;
+      });
+      unawaited(_writeHosts(() => storage.rememberConnectedHost(uuid)).catchError((Object _) {}));
+      if (!refresh) return true;
+      final refreshed = await _refreshSelectedLibrary();
+      return current() && refreshed;
+    } catch (failure) {
+      if (current()) {
+        setState(() {
+          status = 'Offline';
+          if (failure is PlatformException && failure.message == 'Pairing required') {
+            originError = 'Pairing required';
+          } else if (_hostOperation == _HostOperation.waking) {
+            originError = "PC didn't respond";
+          } else if (wakeAllowed || (_hostOperationFromGrid && pc?.online == true)) {
+            originError = "Couldn't connect";
+          }
+        });
+      }
+      return false;
+    } finally {
+      if (current() && _hostOperation != null) {
+        setState(() {
+          _hostOperation = null;
+          _hostOperationFromGrid = false;
+        });
       }
     }
   }
 
+  Future<void> _wakeSelected(String uuid, bool Function() current) async {
+    if (!current()) return;
+    setState(() => _hostOperation = _HostOperation.waking);
+    await wakeSavedOrigin(uuid);
+  }
+
+  Future<NativeOriginSession?> _probeAfterWake(String uuid, bool Function() current) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 75));
+    while (current() && DateTime.now().isBefore(deadline)) {
+      try {
+        final snapshot = await originSnapshot();
+        if (!current()) break;
+        if (snapshot.hosts.any((pc) => pc.uuid == uuid && pc.online)) {
+          setState(() => _hostOperation = _HostOperation.connecting);
+          return await probeOrigin(uuid);
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } on PlatformException catch (failure) {
+        if (failure.message == 'Pairing required') rethrow;
+        if (current()) await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+    throw TimeoutException('PC did not respond');
+  }
+
+  Future<bool> _refreshSelectedLibrary() {
+    final current = _libraryRefresh;
+    if (current != null && _libraryRefreshEpoch == _hostEpoch) return current;
+    final uuid = selectedOrigin;
+    if (uuid == null || !_hostOnline || demo) return Future.value(false);
+    final epoch = _hostEpoch;
+    final refresh = _fetchSelectedLibrary(uuid, epoch);
+    _libraryRefresh = refresh;
+    _libraryRefreshEpoch = epoch;
+    unawaited(refresh.whenComplete(() {
+      if (identical(_libraryRefresh, refresh)) {
+        _libraryRefresh = null;
+        _libraryRefreshEpoch = null;
+        if (mounted) setState(() {});
+      }
+    }));
+    if (library == null) setState(() {});
+    return refresh;
+  }
+
+  Future<bool> _fetchSelectedLibrary(String uuid, int epoch) async {
+    bool current() => _hostCurrent(epoch, uuid);
+    try {
+      final raw = await nativeLibrary(uuid);
+      if (!current()) return false;
+      raw['echo_synced_at'] = DateTime.now().toUtc().toIso8601String();
+      final fresh = Library.fromJson(raw);
+      if (fresh.hostUuid != uuid) throw const FormatException('Host identity changed');
+      await _writeHosts(() => storage.writeOriginCache(uuid, raw, isCurrent: current));
+      if (!current()) return false;
+      final visible = filteredGames();
+      final focus = FocusManager.instance.primaryFocus;
+      final focusedIndex = visible.indexWhere((game) => gameFocus[game.id] == focus);
+      setState(() {
+        library = fresh;
+        error = null;
+        if (_knownHostGame case final running?) {
+          _lastKnownGame = fresh.games.where(running.matches).firstOrNull ?? _lastKnownGame;
+        }
+      });
+      if (focusedIndex >= 0 && !fresh.games.any((game) => game.id == visible[focusedIndex].id)) {
+        final remaining = filteredGames();
+        final ticket = _libraryMoveGeneration;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!current() || _hostExpanded || ticket != _libraryMoveGeneration || detailGameId != null || settingsOpen) return;
+          if (remaining.isEmpty) {
+            (showingFavourites ? _favouritesFocus : _allGamesFocus).requestFocus();
+          } else {
+            final index = focusedIndex.clamp(0, remaining.length - 1);
+            unawaited(_focusGridGame(remaining[index].id, index));
+          }
+        });
+      }
+      return true;
+    } catch (_) {
+      if (current()) setState(() => error = "Couldn't load games");
+      return false;
+    }
+  }
+
+  Future<void> chooseOrigin(OriginHost host) async {
+    if (busy || originAction || !host.saved || _hostOperation != null || runningOriginGame != null) return;
+    final epoch = ++_hostEpoch;
+    setState(() {
+      selectedOrigin = host.uuid;
+      _hostOperation = _HostOperation.checking;
+      _hostOperationFromGrid = true;
+      _hostOnline = false;
+      _libraryRefresh = null;
+      library = null;
+      error = null;
+      originError = null;
+      detailGameId = null;
+      _lastFocusedPc = host.uuid;
+    });
+    try {
+      await _writeHosts(() async {
+        await storage.setLiveHostsEnabled(true);
+        await storage.saveSelectedOrigin(host.uuid);
+      });
+      final cached = await storage.readOriginCache(host.uuid);
+      if (!_hostCurrent(epoch, host.uuid) || _hostOperation == null) return;
+      setState(() { library = cached; _hostOperation = null; libraryRecent = List.of(recent); });
+      await _connectSelected(wakeAllowed: true);
+    } catch (_) {
+      if (_hostCurrent(epoch, host.uuid)) setState(() {
+        _hostOperation = null;
+        _hostOperationFromGrid = false;
+        originError = "Couldn't connect";
+      });
+    }
+  }
+
+  void _cancelHostOperation() {
+    if (_hostOperation == null) return;
+    final returnToGrid = _hostOperationFromGrid;
+    _hostEpoch++;
+    setState(() {
+      _hostOperation = null;
+      _hostOperationFromGrid = false;
+      _hostOnline = false;
+      originError = null;
+      if (returnToGrid) {
+        selectedOrigin = null;
+        library = null;
+        _hostExpanded = true;
+      }
+    });
+    if (returnToGrid && !demo) {
+      unawaited(_writeHosts(() => storage.saveSelectedOrigin(null)).catchError((Object _) {}));
+    }
+  }
+
   Future<void> connectOrigin(OriginHost host) async {
-    if (originAction || busy) return;
-    if (host.saved && (host.paired || !host.online)) { await chooseOrigin(host); return; }
+    if (originAction || busy || runningOriginGame != null) return;
+    if (demo) {
+      setState(() {
+        _demoHostSelected = true;
+        demoPaired = true;
+        _hostExpanded = false;
+      });
+      return;
+    }
+    if (!embeddedStreaming && settings.configured) {
+      await storage.setCompanionDisconnected(false);
+      if (!mounted) return;
+      setState(() { _companionDisconnected = false; _hostExpanded = false; });
+      await sync(showError: true);
+      return;
+    }
+    if (host.saved && originError != 'Pairing required' && (host.paired || !host.online)) {
+      await chooseOrigin(host);
+      return;
+    }
     if (!host.online) return;
-    setState(() { originAction = true; originError = null; });
+    setState(() { originAction = true; originError = null; _pendingPair = host; });
+    OriginHost? paired;
     try {
       final pin = await originPin();
       if (!mounted) return;
-      final paired = await showDialog<OriginHost>(context: context, barrierDismissible: false,
+      paired = await showDialog<OriginHost>(context: context, barrierDismissible: false,
         builder: (_) => PairOriginDialog(host: host, pin: pin));
-      if (!mounted) return;
-      await refreshOrigins();
-      if (paired != null && mounted) {
-        setState(() => originAction = false);
-        await chooseOrigin(paired);
+      if (mounted && paired != null) {
+        final pc = paired;
+        final order = [..._savedHosts.where((item) => item.uuid != pc.uuid), pc.lastKnown];
+        if (_savedHosts.any((item) => item.uuid == pc.uuid)) {
+          order
+            ..clear()
+            ..addAll(_savedHosts.map((item) => item.uuid == pc.uuid ? pc.lastKnown : item));
+        }
+        _savedHosts = order;
+        await _writeHosts(() => storage.saveHosts(order));
       }
+      await refreshOrigins();
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not start pairing.');
+      if (mounted) setState(() => originError = 'Pairing failed');
     } finally {
-      if (mounted) {
-        setState(() => originAction = false);
-        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      if (mounted) setState(() { originAction = false; _pendingPair = null; });
+    }
+    if (mounted && paired != null) {
+      if (paired.uuid == selectedOrigin) {
+        await _connectSelected();
+      } else {
+        await chooseOrigin(paired);
       }
     }
   }
 
   Future<void> manualOrigin() async {
     if (originAction || busy) return;
+    if (demo && !embeddedStreaming) {
+      await showDialog<void>(context: context, builder: (dialog) => AlertDialog(
+        title: const Text('Add manually'), content: const Text('PC pairing is available in the Android app. Demo Host is simulated.'),
+        actions: [TextButton(autofocus: true, onPressed: () => Navigator.pop(dialog), child: const Text('Done'))],
+      ));
+      return;
+    }
+    if (!embeddedStreaming) {
+      await editSettings();
+      return;
+    }
+    if (demo) {
+      setDemo(false);
+      return;
+    }
     final address = await showDialog<String>(context: context, builder: (_) => const ManualOriginDialog());
     if (address == null || !mounted) return;
     setState(() { originAction = true; originError = null; });
+    OriginHost? pc;
     try {
-      final host = await addOrigin(address);
-      if (!mounted) return;
+      pc = await addOrigin(address);
       await refreshOrigins();
-      if (!mounted) return;
-      setState(() => originAction = false);
-      await connectOrigin(host);
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not find that PC. Check its address and network.');
+      if (mounted) setState(() => originError = 'No PC found at that address');
     } finally {
-      if (mounted) {
-        setState(() => originAction = false);
-        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
-      }
+      if (mounted) setState(() => originAction = false);
     }
+    if (mounted && pc != null) await connectOrigin(pc);
   }
 
-  Future<void> wakeFromDirectory(OriginHost host) async {
-    if (originAction || busy) return;
-    setState(() { originAction = true; originError = null; });
-    try {
-      await wakeSavedOrigin(host.uuid);
-      if (mounted) setState(() => originError = 'Wake request sent to ${host.name}. Waiting for it to appear online.');
-    } catch (_) {
-      if (mounted) setState(() => originError = 'Could not send Wake-on-LAN to ${host.name}.');
-    } finally {
-      if (mounted) {
-        setState(() => originAction = false);
-        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
-      }
-    }
+  void _orderHosts(List<String> ids) {
+    if (demo) return;
+    final records = {for (final pc in _savedHosts) pc.uuid: pc};
+    final ordered = [for (final id in ids) if (records.remove(id) case final pc?) pc, ...records.values];
+    final live = {for (final pc in origins.saved) pc.uuid: pc};
+    setState(() {
+      _savedHosts = ordered;
+      origins = OriginSnapshot(hosts: [
+        for (final pc in ordered) live[pc.uuid] ?? pc, ...origins.discovered,
+      ], ready: origins.ready, scanning: origins.scanning, error: origins.error);
+    });
+    unawaited(_writeHosts(() => storage.saveHosts(ordered)).catchError((Object _) {
+      if (mounted) setState(() => originError = "Couldn't save PC order");
+    }));
   }
 
   Future<void> removeOrigin(OriginHost host) async {
-    if (originAction || busy) return;
-    final confirmed = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
-      title: Text('Forget ${host.name}?'),
-      content: const Text('Removes this PC and its saved pairing from Echo. You can add it again later.'),
-      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Forget'))]));
-    if (confirmed != true || !mounted) return;
+    if (originAction || busy || host.uuid == selectedOrigin || _closingHostGame) return;
+    final confirmed = await _confirmHostAction(
+      'Forget ${host.name}?',
+      "This will remove the saved PC and its cached library from Echostream. You'll need to pair again to connect.",
+      'Forget PC',
+    );
+    if (confirmed != true || !mounted || originAction || host.uuid == selectedOrigin) return;
+    if (demo) {
+      setState(() => demoPaired = false);
+      saveDemoSetting('paired', 'false');
+      return;
+    }
     setState(() { originAction = true; originError = null; });
     try {
-      await forgetOrigin(host.uuid);
-      await storage.clearOriginCache(host.uuid);
-      if (selectedOrigin == host.uuid) {
-        await storage.saveSelectedOrigin(null);
-        if (mounted) setState(() { selectedOrigin = null; library = null; demo = true; status = 'Sleeping'; });
+      if (!embeddedStreaming) {
+        await storage.forgetCompanion(settings);
+        if (mounted) setState(() {
+          settings = const HostSettings();
+          library = null;
+          _companionDisconnected = false;
+          status = 'Offline';
+        });
+        return;
       }
+      await forgetOrigin(host.uuid);
+      final remaining = _savedHosts.where((pc) => pc.uuid != host.uuid).toList();
+      if (mounted) setState(() {
+        _savedHosts = remaining;
+        origins = OriginSnapshot(hosts: origins.hosts.where((pc) => pc.uuid != host.uuid).toList(),
+          ready: origins.ready, scanning: origins.scanning, error: origins.error);
+      });
+      await _writeHosts(() async {
+        await storage.clearOriginCache(host.uuid);
+        await storage.clearConnectedHost(host.uuid);
+        await storage.saveHosts(remaining);
+      });
       await refreshOrigins();
     } catch (_) {
-      if (mounted) setState(() => originError = 'Could not forget this PC.');
+      if (mounted) setState(() => originError = "Couldn't forget this PC");
     } finally {
-      if (mounted) {
-        setState(() => originAction = false);
-        if (page != EchoPage.origin && !busy) unawaited(stopOriginDiscovery().catchError((Object _) {}));
+      if (mounted) setState(() => originAction = false);
+    }
+  }
+
+  Future<bool?> _confirmHostAction(String title, String body, String action) =>
+      showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+        title: Text(title), content: Text(body),
+        actions: [
+          TextButton(autofocus: true, onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Theme.of(dialog).colorScheme.error),
+            onPressed: () => Navigator.pop(dialog, true), child: Text(action)),
+        ],
+      ));
+
+  Future<void> _disconnectHost() async {
+    if (runningOriginGame != null || _closingHostGame || busy || _hostOperation != null || originAction) return;
+    if (demo) {
+      setState(() => _demoHostSelected = false);
+      return;
+    }
+    if (!embeddedStreaming) {
+      await storage.setCompanionDisconnected(true);
+      if (mounted) setState(() { _companionDisconnected = true; status = 'Offline'; });
+      return;
+    }
+    final uuid = selectedOrigin;
+    if (uuid == null) return;
+    setState(() => originAction = true);
+    try {
+      await _writeHosts(() => storage.saveSelectedOrigin(null));
+      if (!mounted || selectedOrigin != uuid) return;
+      if (runningOriginGame != null) {
+        await _writeHosts(() => storage.saveSelectedOrigin(uuid));
+        return;
       }
+      _hostEpoch++;
+      setState(() {
+        _lastFocusedPc = uuid;
+        selectedOrigin = null;
+        _hostOnline = false;
+        _libraryRefresh = null;
+        library = null;
+        error = null;
+        originError = null;
+        status = 'Offline';
+      });
+    } catch (_) {
+      if (mounted) setState(() => originError = "Couldn't disconnect");
+    } finally {
+      if (mounted) setState(() => originAction = false);
     }
   }
 
   Future<void> play(Game game) async {
-    if (busy || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured)))) return;
-    if (!demo && runningOriginGame?.id == game.id) {
+    if (busy || _closingHostGame || _resumingHostGame || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured || _companionDisconnected)))) return;
+    if (!demo && _hostOnline && runningOriginGame?.id == game.id) {
       await resumeOriginGame(game);
       return;
     }
@@ -835,7 +1276,7 @@ class _EchoScreenState extends State<EchoScreen>
     final mode = demo;
     final timeout = mode && demoWakeTimeout && status != 'Online';
     final s = settings;
-    final original = library;
+    var original = library;
     var nativeLaunchCovered = false;
     setState(() {
       busy = true; launching = game; launchStep = 0;
@@ -886,11 +1327,31 @@ class _EchoScreenState extends State<EchoScreen>
         }
         return;
       }
-      // The embedded native launcher resolves the paired PC and wakes it if needed.
-      // No second Host API, token or certificate is required on Android.
       if (embeddedStreaming) {
-        if (original == null || original.hostUuid != selectedOrigin) {
-          throw StateError('Select a saved Host first.');
+        if (original == null || original.hostUuid != selectedOrigin) throw StateError('Select a saved PC');
+        final wasOnline = _hostOnline;
+        if (!wasOnline && !await _connectSelected(wakeAllowed: true)) {
+          if (mounted && !cancelled) setState(() => showLaunchError(game, originError ?? "Couldn't load games"));
+          return;
+        }
+        if (!mounted || cancelled) return;
+        if (wasOnline && !await _refreshSelectedLibrary()) {
+          if (mounted && !cancelled) setState(() => showLaunchError(game, "Couldn't load games"));
+          return;
+        }
+        if (!mounted || cancelled) return;
+        original = library;
+        final available = original?.games.where((item) => item.id == game.id).firstOrNull;
+        if (available == null) {
+          setState(() => showLaunchError(game, 'This game is no longer available on this PC.'));
+          return;
+        }
+        if (runningOriginGame case final active?) {
+          if (active.id != game.id) {
+            final replace = await _confirmHostAction('Close ${catalog.titleFor(active)}?',
+              'Any unsaved progress may be lost.', 'Close and launch');
+            if (replace != true || !await _closeRunningGame() || !mounted || cancelled) return;
+          }
         }
         setState(() => launchStep = 2);
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -906,7 +1367,7 @@ class _EchoScreenState extends State<EchoScreen>
           await setPlayerFullscreen(true);
           if (!mounted || cancelled) return;
         }
-        final connected = await launchStream(s, original, game,
+        final connected = await launchStream(s, original!, available,
           resolution: (quality.width, quality.height),
           useCameraCutout: resolutionSettings.useCameraCutout,
           cameraCutoutProfiles: resolutionSettings.activePosture == null ? null : (
@@ -914,7 +1375,7 @@ class _EchoScreenState extends State<EchoScreen>
             resolutionSettings.cameraCutoutFor(DisplayPosture.unfolded),
           ),
           artworkPath: artwork, reduceMotion: reduceMotion,
-          cinematicLaunch: handedOffUnderCover);
+          cinematicLaunch: handedOffUnderCover, embeddedClient: true);
         if (mounted) setState(() {
           status = connected ? 'Online' : 'Connection cancelled';
           if (connected) recordPlay(game);
@@ -969,7 +1430,7 @@ class _EchoScreenState extends State<EchoScreen>
           initialLaunchBounds = null;
           busy = false;
           launching = null;
-          if (cancelled) status = demo ? 'Sleeping' : 'Connection cancelled';
+          if (cancelled) status = demo ? 'Sleeping' : _hostOnline ? 'Online' : 'Offline';
         });
         if (!demoFullscreen && detailGameId == null) restoreGameFocus();
       }
@@ -1091,6 +1552,42 @@ class _EchoScreenState extends State<EchoScreen>
     return rows;
   }
 
+  void _openDemoControls() {
+    if (!demo) return;
+    unawaited(showDialog<void>(context: context, builder: (dialog) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: const Text('Demo Host controls'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (demoSession == null) ...[
+            TextButton(onPressed: () {
+              setState(() { demoPaired = true; demoWakeTimeout = true; status = 'Sleeping'; });
+              Navigator.pop(dialog);
+            }, child: const Text('Simulate a wake timeout')),
+            SwitchListTile(
+              title: const Text('Sleep when a session ends'),
+              value: demoAutoSleep,
+              onChanged: (value) {
+                setState(() => demoAutoSleep = value);
+                update(() {});
+                saveDemoSetting('autoSleep', value.toString());
+              },
+            ),
+          ] else ...[
+            TextButton(onPressed: () {
+              toggleDemoConnection();
+              Navigator.pop(dialog);
+            }, child: Text(demoDisconnected ? 'Simulate reconnect' : 'Simulate disconnect')),
+            TextButton(onPressed: () {
+              setState(() => demoCloseFails = true);
+              Navigator.pop(dialog);
+            }, child: const Text('Simulate close failure')),
+          ],
+        ]),
+        actions: [TextButton(autofocus: true, onPressed: () => Navigator.pop(dialog), child: const Text('Done'))],
+      ),
+    )));
+  }
+
   Widget _demoSettingsView({Game? game, ValueChanged<bool>? onDemo, bool useToolbar = true}) {
     final inventory = DemoSettingsInventory(demoSettings, game: game?.id);
     return EchoSettingsView(
@@ -1099,6 +1596,7 @@ class _EchoScreenState extends State<EchoScreen>
       demo: demo,
       demoEnabled: supportsLiveHost && !busy,
       onDemo: onDemo ?? setDemo,
+      onDemoControls: game == null ? _openDemoControls : null,
       load: inventory.snapshot,
       change: (key, value) async {
         final rows = await inventory.change(key, value);
@@ -1195,6 +1693,7 @@ class _EchoScreenState extends State<EchoScreen>
       returnFocus = libraryCoverBounds(id) == null ? null : gameCardFocus(id);
       setState(() {
         detailGameId = null;
+        _detailGameSnapshot = null;
         _minimizingGame = false;
         detailQuality = null;
         gamePageSource = null;
@@ -1235,6 +1734,7 @@ class _EchoScreenState extends State<EchoScreen>
       gamePageAnimation.value = duration == Duration.zero ? 1 : 0;
       setState(() {
         detailGameId = game.id;
+        _detailGameSnapshot = game;
         detailFromCompactSearch = fromCompactSearch;
         detailQuality = null;
         gamePageSource = duration == Duration.zero || fromCompactSearch ? null : libraryCoverBounds(game.id);
@@ -1336,39 +1836,6 @@ class _EchoScreenState extends State<EchoScreen>
     final render = context!.findRenderObject();
     if (render is! RenderBox || !render.attached || !render.hasSize) return null;
     return render.localToGlobal(render.size.center(Offset.zero));
-  }
-
-  void _leaveFloatingHost() {
-    if (!_hostControllerActive) return;
-    final previous = _libraryFocusBeforeHost;
-    final point = _libraryFocusPointBeforeHost;
-    _libraryFocusBeforeHost = null;
-    _libraryFocusPointBeforeHost = null;
-    setState(() => _hostControllerActive = false);
-    if (previous is! FocusScopeNode && _focusCenter(previous) != null) {
-      previous!.requestFocus();
-      return;
-    }
-    FocusNode? nearest;
-    var distance = double.infinity;
-    if (point != null) {
-      for (final game in filteredGames()) {
-        final candidate = gameFocus[game.id];
-        final center = _focusCenter(candidate);
-        if (center == null) continue;
-        final delta = (center - point).distanceSquared;
-        if (delta < distance) {
-          nearest = candidate;
-          distance = delta;
-        }
-      }
-    }
-    if (nearest != null) {
-      nearest.requestFocus();
-      Scrollable.ensureVisible(nearest.context!);
-    } else if (!ControllerTextField.focusForNavigation(searchFocus)) {
-      restoreGameFocus();
-    }
   }
 
   bool get _hideLibraryIndicator => _offscreenGridMove || _minimizingGame || _returningToLibrary ||
@@ -1524,7 +1991,7 @@ class _EchoScreenState extends State<EchoScreen>
     _movingGridFocus = true;
 
     bool isCurrent() => mounted && generation == _libraryMoveGeneration &&
-        ControllerNavigation.activeOf(context) && page != EchoPage.origin &&
+        ControllerNavigation.activeOf(context) && !_hostExpanded &&
         detailGameId == null && !settingsOpen;
     bool focusWhenVisible() {
       if (!isCurrent() || focus.context?.mounted != true || !focus.canRequestFocus) return false;
@@ -1569,17 +2036,20 @@ class _EchoScreenState extends State<EchoScreen>
 
   void _controllerCommand(ControllerCommand command) {
     if (!loaded || settingsOpen || launching != null || demoFullscreen) return;
+    if (_hostExpanded) {
+      if (command == ControllerCommand.hostPanel) _hostPanel.currentState?.shortcut();
+      return;
+    }
     if (command != ControllerCommand.search && _movingGridFocus) _cancelLibraryMove();
-    final inLibrary = detailGameId == null &&
-        (page == EchoPage.library || page == EchoPage.favorites);
+    final inLibrary = detailGameId == null && (page == EchoPage.library || page == EchoPage.favorites);
     switch (command) {
       case ControllerCommand.search:
-        if (inLibrary && !_hostControllerActive) _openControllerSearch();
+        if (inLibrary) _openControllerSearch();
       case ControllerCommand.settings:
-        if (androidLayout && page != EchoPage.origin) {
+        if (androidLayout) {
           final game = games.where((item) => item.id == detailGameId).firstOrNull;
           unawaited(openAndroidSettings(game: game));
-        } else if (!androidLayout) {
+        } else {
           navigate(EchoPage.settings);
         }
       case ControllerCommand.previousSection:
@@ -1587,23 +2057,30 @@ class _EchoScreenState extends State<EchoScreen>
         if (!inLibrary) return;
         final saved = command == ControllerCommand.nextSection;
         if (androidLayout) {
+          _cancelLibraryMove();
+          final ticket = _libraryMoveGeneration;
           setState(() => favouritesOnly = saved);
+          final target = saved ? _favouritesFocus : _allGamesFocus;
+          if (target.context != null && target.canRequestFocus) target.requestFocus();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || ticket != _libraryMoveGeneration || _hostExpanded ||
+                detailGameId != null || settingsOpen || !target.canRequestFocus) return;
+            if (target.context != null) {
+              target.requestFocus();
+              unawaited(Scrollable.ensureVisible(target.context!));
+            } else if (libraryScroll.hasClients) {
+              libraryScroll.jumpTo(0);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && ticket == _libraryMoveGeneration && !_hostExpanded &&
+                    detailGameId == null && !settingsOpen && target.context != null) target.requestFocus();
+              });
+            }
+          });
         } else {
           navigate(saved ? EchoPage.favorites : EchoPage.library);
         }
       case ControllerCommand.hostPanel:
-        if (androidLayout && page == EchoPage.origin) {
-          navigate(EchoPage.library);
-        } else if (inLibrary && androidLayout && _hostCardFocus.context != null) {
-          if (_hostControllerActive) {
-            _leaveFloatingHost();
-          } else {
-            _libraryFocusBeforeHost = FocusManager.instance.primaryFocus;
-            _libraryFocusPointBeforeHost = _focusCenter(_libraryFocusBeforeHost);
-            setState(() => _hostControllerActive = true);
-            navigate(EchoPage.origin);
-          }
-        }
+        if (inLibrary) _toggleHost();
     }
   }
 
@@ -1628,20 +2105,22 @@ class _EchoScreenState extends State<EchoScreen>
     return LayoutBuilder(builder: (context, constraints) {
       final desktop = constraints.maxWidth >= 900;
       return PopScope(
-        canPop: launching == null && !demoFullscreen,
+        canPop: launching == null && !demoFullscreen && !_hostExpanded,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
           if (demoFullscreen) {
             endDemoSession();
           } else if (launching != null) {
             closeLaunch();
+          } else if (_hostExpanded) {
+            _hostPanel.currentState?.back();
           }
         },
         child: Scaffold(
         body: SafeArea(child: Stack(key: desktopViewportKey, children: [
           Offstage(offstage: demoFullscreen, child: ExcludeFocus(
-            excluding: launching != null || demoFullscreen,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            excluding: launching != null || demoFullscreen || _hostExpanded,
+            child: IgnorePointer(ignoring: _hostExpanded, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (desktop) Sidebar(selected: page, demo: demo, status: status, onNavigate: navigate),
             Expanded(child: Column(children: [
               buildTop(desktop),
@@ -1654,12 +2133,15 @@ class _EchoScreenState extends State<EchoScreen>
                   IconButton(tooltip: 'Dismiss', onPressed: () => setState(() { error = null; demoRetry = null; }), icon: const Icon(Icons.close, size: 18)),
                 ])),
               Expanded(child: !loaded ? const Center(child: CircularProgressIndicator()) : switch (page) {
-                EchoPage.library || EchoPage.favorites => libraryBody(desktop),
-                EchoPage.origin => originBody(),
+                EchoPage.library || EchoPage.favorites => libraryBody(desktop,
+                  floatingOriginPadding: originCardHeight + originCardBottom, fullWidthHost: !desktop),
                 EchoPage.settings => settingsBody(),
               }),
             ])),
-          ]))),
+          ])))),
+          if (loaded && page != EchoPage.settings && launching == null && !demoFullscreen)
+            Positioned.fill(child: LayoutBuilder(builder: (context, pane) =>
+              originOverlay(_hostExpanded, Offset.zero & pane.biggest, compact: desktop))),
           if (launching != null) Positioned.fill(child: Actions(
             actions: <Type, Action<Intent>>{
               DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { closeLaunch(); return null; }),
@@ -1673,13 +2155,22 @@ class _EchoScreenState extends State<EchoScreen>
           destinations: const [
             NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Library'),
             NavigationDestination(icon: Icon(Icons.favorite_border), selectedIcon: Icon(Icons.favorite), label: 'Favourites'),
-            NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns_rounded), label: 'Host'),
             NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Settings'),
           ],
         ),
       ));
     });
   }
+
+  Widget _filterHint(String label, String glyph) => Row(mainAxisSize: MainAxisSize.min, children: [
+    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+    const SizedBox(width: 5),
+    Visibility(
+      visible: ControllerNavigation.activeOf(context) && !_hostExpanded,
+      maintainState: true, maintainAnimation: true, maintainSize: true,
+      child: ControllerHint(glyph),
+    ),
+  ]);
 
   Widget favouritesFilter({bool iconOnly = false}) => iconOnly
       ? IconButton(
@@ -1690,7 +2181,7 @@ class _EchoScreenState extends State<EchoScreen>
           onPressed: () => setState(() => favouritesOnly = !favouritesOnly),
         )
       : FilterChip(
-          label: const Text('Favourites'),
+          label: _filterHint('Favourites', 'RB'),
           focusNode: _favouritesFocus,
           avatar: const Icon(Icons.favorite_border, size: 18),
           showCheckmark: false,
@@ -1709,9 +2200,12 @@ class _EchoScreenState extends State<EchoScreen>
           left: !extendDemo, top: !extendDemo, right: !extendDemo, bottom: !extendDemo,
           child: LayoutBuilder(builder: (context, limits) {
       final window = AndroidWindow(limits.biggest, media);
-      final originExpanded = page == EchoPage.origin;
-      final selected = games.where((game) => game.id == detailGameId).firstOrNull;
-      final covered = launching != null || originExpanded || selected != null;
+      final originExpanded = _hostExpanded;
+      final selected = games.where((game) => game.id == detailGameId).firstOrNull ??
+          (_detailGameSnapshot?.id == detailGameId ? _detailGameSnapshot : null);
+      final hostModal = originExpanded &&
+          (_hostOperation == null || ControllerNavigation.activeOf(context));
+      final covered = launching != null || hostModal || selected != null;
       final region = window.trailing;
       final showLaunchOverlay = launching != null && selected == null;
       final keyboardOpen = media.viewInsets.bottom > 0;
@@ -1736,9 +2230,9 @@ class _EchoScreenState extends State<EchoScreen>
         } else if (demoFullscreen) {
           minimizeDemoSession();
         } else if (launching != null) {
-          if (demo) closeLaunch();
+          if (demo || _hostOperation != null) closeLaunch();
         } else if (originExpanded) {
-          navigate(EchoPage.library);
+          _hostPanel.currentState?.back();
         } else if (selected != null) {
           clearDetails();
         } else if (searchInProgress) {
@@ -1779,9 +2273,9 @@ class _EchoScreenState extends State<EchoScreen>
             Positioned.fill(
               key: const ValueKey('origin-pane'),
               child: Offstage(
-                offstage: launching != null || selected != null || compactSearch,
+                offstage: demoFullscreen || launching != null || selected != null || compactSearch,
                 child: ExcludeFocus(
-                  excluding: launching != null || selected != null || compactSearch,
+                  excluding: demoFullscreen || launching != null || selected != null || compactSearch,
                   child: originOverlay(originExpanded, region,
                     compact: window.viewport.width >= 600),
                 ),
@@ -1831,6 +2325,7 @@ class _EchoScreenState extends State<EchoScreen>
                 ]);
               },
             )),
+          if (demoFullscreen && selected == null) Positioned.fill(child: demoPlayer()),
         ])),
       );
       }))),
@@ -1859,7 +2354,8 @@ class _EchoScreenState extends State<EchoScreen>
   Widget androidSettingsButton() => SizedBox.square(
     key: settingsButtonKey,
     dimension: 48,
-    child: IconButton(
+    child: Stack(clipBehavior: Clip.none, children: [
+      Positioned.fill(child: IconButton(
       tooltip: 'Settings',
       focusNode: _librarySettingsFocus,
       onPressed: loaded ? openAndroidSettings : null,
@@ -1868,7 +2364,10 @@ class _EchoScreenState extends State<EchoScreen>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius)),
       ),
       icon: const Icon(Icons.settings_outlined),
-    ),
+      )),
+      if (ControllerNavigation.activeOf(context) && !_hostExpanded)
+        const Positioned(right: -4, bottom: -3, child: IgnorePointer(child: ControllerHint('Menu'))),
+    ]),
   );
 
   bool get canRefreshLibrary =>
@@ -1889,8 +2388,8 @@ class _EchoScreenState extends State<EchoScreen>
   Widget buildTop(bool desktop) => Padding(
     padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 16, desktop ? 32 : 16, 16),
     child: Row(children: [
-      if (page == EchoPage.origin || page == EchoPage.settings)
-        Text(page == EchoPage.origin ? 'Hosts' : 'Settings',
+      if (page == EchoPage.settings)
+        Text('Settings',
           style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
       const Spacer(),
       if (demo) const _Tag('DEMO', icon: Icons.science_outlined),
@@ -1902,7 +2401,7 @@ class _EchoScreenState extends State<EchoScreen>
     ]),
   );
   Future<void> openAndroidSettings({Game? game}) async {
-    if (settingsOpen || page == EchoPage.origin) return;
+    if (settingsOpen || _hostExpanded) return;
     final profile = game == null ? null : gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
     final focus = FocusManager.instance.primaryFocus;
     final triggerKey = game == null ? settingsButtonKey : gameSettingsCardKey;
@@ -1937,7 +2436,7 @@ class _EchoScreenState extends State<EchoScreen>
           }
           return settingsBody(useToolbar: true, onDemo: (value) {
             setDemo(value);
-            if (page == EchoPage.origin) {
+            if (_hostExpanded) {
               Navigator.of(routeContext).pop();
             } else {
               update(() {});
@@ -1958,199 +2457,140 @@ class _EchoScreenState extends State<EchoScreen>
   double get originCardHeight => 72.0 + 28.0 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2);
 
   Widget originOverlay(bool expanded, Rect pane, {required bool compact}) {
-    final active = runningOriginGame;
-    final duration = androidExpandDuration(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: active == null ? 0 : 1),
-      duration: duration,
-      curve: androidExpandCurve,
-      builder: (context, activity, _) {
-        final available = (pane.width - 40).clamp(0.0, pane.width);
-        final width = compact ? (340 + 120 * activity).clamp(0.0, available).toDouble() : available;
-        final collapsed = Rect.fromLTWH(pane.right - 20 - width,
-          pane.bottom - originCardBottom - originCardHeight, width, originCardHeight);
-        return originBubble(expanded, pane, collapsed, active);
-      },
-    );
-  }
+    final running = runningOriginGame;
+    final simulatedPc = OriginHost(uuid: 'demo', name: 'Demo Host', address: '',
+      state: status == 'Online' ? 'online' : 'offline', saved: demoPaired, paired: demoPaired, canWake: true);
+    final companionName = library?.hostName ?? Uri.tryParse(settings.url)?.host ?? 'PC';
+    final directory = demo ? OriginSnapshot(hosts: [
+      if (demoPaired) simulatedPc else const OriginHost(uuid: 'demo', name: 'Demo Host',
+        address: '', state: 'online', saved: false, paired: false, canWake: false),
+    ], ready: true) : !embeddedStreaming && settings.configured
+        ? OriginSnapshot(ready: true, hosts: [
+            OriginHost(uuid: settings.cacheKey, name: companionName, address: '',
+              state: 'unknown', saved: true, paired: true, canWake: settings.mac.isNotEmpty),
+          ])
+        : origins;
+    final pc = _selectedPc;
+    final pcName = demo ? (_demoHostSelected ? 'Demo Host' : null)
+        : selectedOrigin != null ? pc?.name ?? library?.hostName ?? 'PC'
+        : !embeddedStreaming && settings.configured && !_companionDisconnected ? companionName : null;
+    final hostName = _pendingPair?.name ?? pcName;
+    final online = demo ? status == 'Online' && !demoDisconnected
+        : embeddedStreaming ? _hostOnline : status == 'Online';
+    final operation = _hostOperation;
+    final closing = _closingHostGame || closingDemoGame;
+    final critical = operation != null || _pendingPair != null || _resumingHostGame;
+    final wakeAvailable = demo || (embeddedStreaming ? pc?.canWake == true : settings.mac.isNotEmpty);
+    final pendingStatus = switch (operation) {
+      _HostOperation.checking || _HostOperation.connecting => 'Connecting…',
+      _HostOperation.waking => 'Waking PC…',
+      _HostOperation.reconnecting => 'Reconnecting…',
+      null => _pendingPair != null ? 'Pairing…' : _resumingHostGame ? 'Resuming…' : null,
+    };
 
-  Widget originBubble(bool expanded, Rect pane, Rect collapsed, Game? active) =>
-    TweenAnimationBuilder<double>(
-      tween: Tween(end: expanded ? 1 : 0),
-      duration: androidExpandDuration(context),
-      curve: androidExpandCurve,
-      onEnd: () {
-        if (!expanded && (_hostControllerActive || _restoreHostCardFocus) && _hostCardFocus.context != null) {
-          _restoreHostCardFocus = false;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || page != EchoPage.library) return;
-            if (_hostControllerActive) _leaveFloatingHost();
-            else _hostCardFocus.requestFocus();
-          });
+    void wakeOrRetry() {
+      if (demo) {
+        if (demoDisconnected) {
+          toggleDemoConnection();
+          return;
         }
-      },
-      builder: (context, progress, _) {
-        final target = androidBubbleBounds(pane);
-        final bounds = Rect.lerp(collapsed, target, progress)!;
-        return Stack(children: [
-          if (expanded || progress > 0) Positioned.fill(child: IgnorePointer(
-            ignoring: !expanded,
-            child: GestureDetector(
-              excludeFromSemantics: true,
-              onTap: () => navigate(EchoPage.library),
-              child: ColoredBox(color: Colors.black.withValues(alpha: .42 * progress)),
-            ),
-          )),
-          Positioned.fromRect(
-            key: _hostPanelKey,
-            rect: bounds,
-            child: ClipRRect(
-              key: const ValueKey('origin-transition-clip'),
-              borderRadius: BorderRadius.circular(androidBubbleRadius),
-              child: Material(
-                key: const ValueKey('origin-bubble'),
-                color: Colors.transparent,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(androidBubbleRadius),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(fit: StackFit.expand, children: [
-                  Positioned.fill(child: OriginMaterial(
-                    active: materialsActive && !demoFullscreen && !settingsOpen,
-                  )),
-                  if (progress < .5) ExcludeSemantics(excluding: expanded, child: IgnorePointer(
-                    ignoring: expanded,
-                    child: Opacity(opacity: 1 - 2 * progress,
-                      child: Align(alignment: Alignment.topCenter,
-                        child: SizedBox(height: originCardHeight, child: originStatusCard(active, collapsed.width))))),
-                  ),
-                  if (progress >= .5) IgnorePointer(
-                    ignoring: !expanded,
-                    child: Opacity(opacity: 2 * progress - 1, child: Column(children: [
-                      AppBar(
-                        primary: false,
-                        backgroundColor: Colors.transparent,
-                        surfaceTintColor: Colors.transparent,
-                        scrolledUnderElevation: 0,
-                        title: const Text('Hosts'),
-                        leading: IconButton(
-                          tooltip: 'Back to library',
-                          autofocus: expanded && _hostControllerActive,
-                          icon: const BackButtonIcon(),
-                          onPressed: () => navigate(EchoPage.library),
-                        ),
-                      ),
-                      Expanded(child: originBody()),
-                    ])),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-        ]);
-      },
-    );
-
-  Widget originStatusCard(Game? active, double width) {
-    String? hostName;
-    for (final host in origins.hosts) {
-      if (host.uuid == selectedOrigin) {
-        hostName = host.name;
-        break;
+        if (_hostOperation != null) return;
+        final epoch = ++_hostEpoch;
+        setState(() { _hostOperation = _HostOperation.waking; originError = null; });
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 800), () {
+          if (!mounted || epoch != _hostEpoch || !demo) return;
+          setState(() {
+            _hostOperation = null;
+            if (demoWakeTimeout) {
+              demoWakeTimeout = false;
+              originError = "PC didn't respond";
+            } else {
+              status = 'Online';
+              _demoSyncedAt = DateTime.now();
+              _hostExpanded = false;
+            }
+          });
+        }));
+      } else if (embeddedStreaming) {
+        unawaited(_connectSelected(wakeAllowed: true));
+      } else {
+        unawaited(wakeOrigin());
       }
     }
-    final hasOrigin = demo || selectedOrigin != null || settings.configured;
-    final connected = active != null && !demo || (hasOrigin && status == 'Online');
-    final name = demo
-        ? 'Demo Host'
-        : library?.hostName ?? hostName ?? (hasOrigin ? 'Host' : 'No Host selected');
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius));
-    return FocusTraversalGroup(
-      descendantsAreTraversable: _hostControllerActive,
-      child: Actions(
-        actions: {
-          if (_hostControllerActive) DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) {
-            _leaveFloatingHost();
-            return null;
-          }),
-        },
-        child: FocusScope(
-          node: _hostScope,
-          onFocusChange: (focused) {
-            if (!focused && _hostControllerActive && page == EchoPage.library && _hostCardFocus.context != null) {
-              setState(() => _hostControllerActive = false);
-              _libraryFocusBeforeHost = null;
-              _libraryFocusPointBeforeHost = null;
-            }
+
+    HostPanelAction? primary, secondary;
+    if (operation != null) {
+      primary = HostPanelAction('Cancel', Icons.close, _cancelHostOperation);
+    } else if (!critical && !closing && hostName != null) {
+      if (running != null) {
+        if (online) {
+          final session = _knownHostGame ?? nativeOriginSession;
+          if (demo || session != null && (session.appId > 0 || session.appUuid?.isNotEmpty == true)) {
+            primary = HostPanelAction('Resume', Icons.play_arrow_rounded, () => unawaited(resumeOriginGame(running)));
+          }
+          secondary = HostPanelAction('Close game', Icons.stop_rounded,
+            () => unawaited(_requestCloseGame(running)), destructive: true);
+        } else {
+          primary = HostPanelAction('Retry', Icons.refresh, wakeOrRetry);
+        }
+      } else {
+        secondary = HostPanelAction('Disconnect', Icons.link_off, () => unawaited(_disconnectHost()));
+        if (!online) {
+          if (originError == 'Pairing required' && pc != null) {
+            primary = HostPanelAction('Retry', Icons.refresh, () => unawaited(connectOrigin(pc)));
+          } else if (originError != null && (wakeAvailable || originError == "Couldn't connect")) {
+            primary = HostPanelAction('Retry', Icons.refresh, wakeOrRetry);
+          } else if (wakeAvailable) {
+            primary = HostPanelAction('Wake', Icons.power_settings_new, wakeOrRetry);
+          }
+        }
+      }
+    }
+
+    final showSync = hostName != null && !online && !critical && running == null;
+    if (showSync && _hostTimeTimer == null) {
+      _hostTimeTimer = Timer.periodic(const Duration(minutes: 1), (_) => _hostClock.value = DateTime.now());
+    } else if (!showSync && _hostTimeTimer != null) {
+      _hostTimeTimer?.cancel();
+      _hostTimeTimer = null;
+    }
+
+    return ValueListenableBuilder(
+      valueListenable: _hostClock,
+      builder: (context, timestamp, _) {
+        final name = running == null ? hostName : catalog.titleFor(running);
+        final subtitle = running != null
+          ? '${hostName ?? 'PC'}${pendingStatus != null ? ' · $pendingStatus' : online ? '' : ' · Offline'}'
+          : pendingStatus ?? (online ? (_libraryRefresh != null && library == null ? 'Loading games…' : 'Online')
+            : originError ?? 'Offline · ${lastLibrarySync(demo ? _demoSyncedAt : library?.syncedAt, timestamp, compact: pane.width <= 430)}');
+        return HostPanel(
+          key: _hostPanel, surfaceKey: const ValueKey('origin-bubble'), geometryKey: _hostPanelKey, collapsedFocus: _hostCardFocus,
+          expanded: expanded, viewport: pane, cardHeight: originCardHeight, snapshot: directory,
+          title: name, subtitle: subtitle, online: online,
+          portrait: running == null ? null : GameCover(game: running),
+          pending: critical, closing: closing,
+          amber: operation == _HostOperation.waking || operation == _HostOperation.reconnecting,
+          active: materialsActive && !demoFullscreen && !settingsOpen && detailGameId == null,
+          prolonged: _searchStarted != null && DateTime.now().difference(_searchStarted!) > const Duration(seconds: 12),
+          notice: running != null ? demoCloseError ?? originError
+            : hostName == null || originError?.startsWith('Wake information') == true ? originError : null,
+          primary: primary, secondary: secondary,
+          onDetails: running == null ? null : () {
+            if (closing) return;
+            if (_hostExpanded) _toggleHost();
+            unawaited(detail(running));
           },
-          child: ControllerFocusTarget(radius: androidBubbleRadius, child: Material(
-      type: MaterialType.transparency,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        focusNode: _hostCardFocus,
-        shape: shape,
-        splashColor: Colors.white12,
-        minTileHeight: active == null ? null : originCardHeight,
-        titleAlignment: active == null ? null : ListTileTitleAlignment.center,
-        leading: Icon(connected ? Icons.dns_rounded : Icons.dns_outlined, color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
-        title: _FloatingHostName(name,
-          showShortcut: ControllerNavigation.activeOf(context) && page == EchoPage.library && !settingsOpen),
-        subtitle: Text(active == null
-            ? (hasOrigin ? status : 'Find or pair a PC')
-            : 'Running ${catalog.titleFor(active)}',
-          maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: AnimatedSwitcher(
-          duration: androidExpandDuration(context),
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: SizeTransition(
-              sizeFactor: animation,
-              axis: Axis.horizontal,
-              fixedCrossAxisSizeFactor: child.key == const ValueKey('origin-idle-arrow') ? null : 1,
-              child: child,
-            ),
-          ),
-          layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.centerRight,
-            children: [
-              for (final child in previous) IgnorePointer(child: ExcludeSemantics(child: child)),
-              if (current != null) current,
-            ],
-          ),
-          child: active == null
-              ? const Icon(Icons.chevron_right, key: ValueKey('origin-idle-arrow'))
-              : Row(
-                  key: ValueKey(active.id),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Tooltip(
-                      message: 'Open ${catalog.titleFor(active)} details',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => detail(active),
-                        child: SizedBox(width: 40, height: 48,
-                          child: Center(child: SizedBox(width: 32, height: 48, child: GameCover(game: active)))),
-                      ),
-                    ),
-                    if (width < 310 || MediaQuery.textScalerOf(context).scale(1) > 1.4)
-                      IconButton(
-                        tooltip: 'Resume',
-                        onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
-                        icon: const Icon(Icons.play_arrow_rounded),
-                      )
-                    else
-                      TextButton.icon(
-                        onPressed: demo && demoDisconnected ? null : () => detail(active, resume: true),
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: const Text('Resume'),
-                      ),
-                  ],
-                ),
-        ),
-        onTap: () => navigate(EchoPage.origin),
-      ),
-    )))));
+          focusedPc: _lastFocusedPc,
+          onFocusPc: (id) {
+            if (_lastFocusedPc == id) return;
+            _lastFocusedPc = id;
+            if (!demo) unawaited(_writeHosts(() => storage.saveFocusedHost(id)).catchError((Object _) {}));
+          },
+          onToggle: _toggleHost, onSelect: (pc) => unawaited(connectOrigin(pc)),
+          onAdd: () => unawaited(manualOrigin()), onForget: (pc) => unawaited(removeOrigin(pc)), onOrder: _orderHosts,
+        );
+      },
+    );
   }
 
   void backFromSearch(bool keyboardOpen) {
@@ -2262,17 +2702,17 @@ class _EchoScreenState extends State<EchoScreen>
     final selected = origins.hosts.where((host) => host.uuid == selectedOrigin).firstOrNull;
     String nonempty(Iterable<String?> options) =>
         options.whereType<String>().firstWhere((name) => name.trim().isNotEmpty,
-          orElse: () => 'No host selected');
+          orElse: () => 'No PC selected');
     final name = demo ? 'Demo Host' : nonempty([
       selected?.name, library?.hostName, selected?.address, library?.hostAddress,
       if (settings.configured) Uri.tryParse(settings.url)?.host,
     ]);
-    final pending = switch (status) {
+    final pending = _hostOperation == _HostOperation.waking || _hostOperation == _HostOperation.reconnecting || switch (status) {
       'Waking Host' || 'Sending wake request' || 'Connecting stream' || 'Checking connection' =>
         demo || selectedOrigin != null || settings.configured,
       _ => false,
     };
-    final online = demo ? status == 'Online' : selected?.online ?? (status == 'Online');
+    final online = demo ? status == 'Online' && !demoDisconnected : embeddedStreaming ? _hostOnline : status == 'Online';
     final palette = EchoColors.of(context);
     final style = TextStyle(color: palette.secondaryText, fontSize: 12);
     final dot = pending ? (Theme.of(context).brightness == Brightness.dark
@@ -2367,7 +2807,7 @@ class _EchoScreenState extends State<EchoScreen>
             searchBox.localToGlobal(Offset(0, searchBox.size.height)).dy;
       if (!visible) await _scrollLibraryTo(position, position.minScrollExtent);
       if (mounted && generation == _libraryMoveGeneration &&
-          ControllerNavigation.activeOf(context) && page != EchoPage.origin &&
+          ControllerNavigation.activeOf(context) && !_hostExpanded &&
           detailGameId == null && !settingsOpen &&
           FocusManager.instance.primaryFocus == source) focus();
     } finally {
@@ -2375,19 +2815,28 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Widget _librarySortChip() => _libraryGridEntry(ActionChip(
-    tooltip: 'Sort games',
-    focusNode: _sortFocus,
-    avatar: const Icon(Icons.sort_rounded, size: 18),
-    label: IndexedStack(
-      index: sort == SortMode.recent ? 0 : 1,
-      children: const [Text('Recent'), Text('A–Z')],
-    ),
-    onPressed: () => setState(() {
+  Widget _librarySortChip({bool iconOnly = false}) {
+    void changeSort() => setState(() {
       sort = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
       libraryRecent = List.of(recent);
-    }),
-  ), routes: androidLayout ? {TraversalDirection.left: _favouritesFocus} : const {});
+    });
+    return _libraryGridEntry(
+      iconOnly
+        ? IconButton(tooltip: 'Sort games', focusNode: _sortFocus,
+            onPressed: changeSort, icon: const Icon(Icons.sort_rounded, size: 18))
+        : ActionChip(
+            tooltip: 'Sort games',
+            focusNode: _sortFocus,
+            avatar: const Icon(Icons.sort_rounded, size: 18),
+            label: IndexedStack(
+              index: sort == SortMode.recent ? 0 : 1,
+              children: const [Text('Recent'), Text('A–Z')],
+            ),
+            onPressed: changeSort,
+          ),
+      routes: androidLayout ? {TraversalDirection.left: _favouritesFocus} : const {},
+    );
+  }
 
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0, bool fullWidthHost = true,
     bool showSearchField = true, List<Game>? results}) {
@@ -2411,6 +2860,8 @@ class _EchoScreenState extends State<EchoScreen>
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
             Expanded(child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            if (!demo && error == "Couldn't load games" && _hostOnline)
+              TextButton(onPressed: refreshLibrary, child: const Text('Retry')),
             if (demo && demoRetry != null)
               TextButton(onPressed: () => play(demoRetry!), child: const Text('Retry')),
             IconButton(tooltip: 'Dismiss', onPressed: () => setState(() {
@@ -2433,7 +2884,7 @@ class _EchoScreenState extends State<EchoScreen>
           spacing: 10,
           children: [
             if (androidLayout) Wrap(spacing: 10, runSpacing: 4, children: [
-              _libraryGridEntry(ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
+              _libraryGridEntry(ChoiceChip(label: _filterHint('All Games', 'LB'), selected: !favouritesOnly,
                 focusNode: _allGamesFocus, showCheckmark: false,
                 onSelected: (_) => setState(() => favouritesOnly = false)),
                 routes: {TraversalDirection.right: _favouritesFocus, TraversalDirection.up: searchFocus}),
@@ -2443,25 +2894,34 @@ class _EchoScreenState extends State<EchoScreen>
                 TraversalDirection.right: _sortFocus,
               }),
             ]) else const SizedBox.shrink(),
-            _librarySortChip(),
           ],
         ),
       )),
       SliverToBoxAdapter(child: Padding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
-        child: Row(children: [
-          Expanded(child: libraryHostMetadata(filtered.length)),
-          if (androidLayout && demo) const _Tag('DEMO', icon: Icons.science_outlined),
-        ]),
+        child: LayoutBuilder(builder: (context, limits) {
+          final compact = limits.maxWidth < 260 || MediaQuery.textScalerOf(context).scale(1) > 1.4;
+          return Row(children: [
+            Expanded(child: libraryHostMetadata(filtered.length)),
+            if (androidLayout && demo && !compact) ...[
+              const SizedBox(width: 6),
+              const _Tag('DEMO', icon: Icons.science_outlined),
+            ],
+            const SizedBox(width: 5),
+            _librarySortChip(iconOnly: compact),
+          ]);
+        }),
       )),
-      if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
+      if (filtered.isEmpty && !demo && library == null && _libraryRefresh != null)
+        const SliverFillRemaining(hasScrollBody: false, child: Center(child: _HostProgressRing()))
+      else if (filtered.isEmpty) SliverFillRemaining(hasScrollBody: false, child: Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(showingFavourites ? Icons.favorite_border : Icons.sports_esports_outlined, size: 46, color: EchoColors.of(context).secondaryText),
           const SizedBox(height: 14),
           Text(showingFavourites && (!androidLayout || search.text.isEmpty) ? 'Save your favourites' : 'No games found', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 9),
-          if (!demo && library == null) FilledButton(onPressed: () => navigate(EchoPage.origin), child: const Text('Choose Host'))
+          if (!demo && library == null) FilledButton(onPressed: () => _toggleHost(), child: const Text('Choose Host'))
           else if (showingFavourites && (!androidLayout || search.text.isEmpty)) TextButton(
             onPressed: androidLayout ? () => setState(() => favouritesOnly = false) : () => navigate(EchoPage.library),
             child: const Text('Browse library'),
@@ -2514,86 +2974,6 @@ class _EchoScreenState extends State<EchoScreen>
     ]);
   }
 
-  Widget originBody() => embeddedStreaming && !demo ? OriginDirectory(
-    snapshot: origins, selected: selectedOrigin, working: originAction || busy,
-    message: originError, onRefresh: beginDiscovery, onAdd: manualOrigin,
-    onSelect: connectOrigin, onWake: wakeFromDirectory, onForget: removeOrigin,
-  ) : legacyOriginBody();
-
-  Widget legacyOriginBody() => PanelPage(children: [
-    Text(demo ? 'Demo Host' : library?.hostName ?? 'Host', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 34, letterSpacing: -1.4)),
-    const SizedBox(height: 8),
-    Text(demo ? 'Your demo server is simulated. No network commands will be sent.' : 'Your personal gaming PC.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
-    if (demo && embeddedStreaming) TextButton.icon(
-      onPressed: () => setDemo(false),
-      icon: const Icon(Icons.computer),
-      label: const Text('Find a real PC'),
-    ),
-    const SizedBox(height: 24),
-    Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Container(width: 52, height: 52, decoration: BoxDecoration(color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.dns_outlined, color: EchoColors.of(context).accent, size: 28)),
-        const SizedBox(width: 13),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Host', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-          Text(status, style: TextStyle(color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText)),
-        ])),
-        Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
-      ]),
-      const SizedBox(height: 24),
-      _InfoRow('Library', '${games.length} games'),
-      _InfoRow('Connection', demo ? 'Simulated' : settings.configured ? 'Encrypted · Paired API' : 'Not configured'),
-      _InfoRow(demo ? 'Pairing' : 'Address', demo ? (demoPaired ? 'Paired' : 'Ready to pair') : settings.configured ? Uri.tryParse(settings.url)?.host ?? settings.url : 'Not set'),
-      const SizedBox(height: 20),
-      Wrap(spacing: 10, runSpacing: 10, children: [
-        FilledButton.icon(onPressed: busy ? null : demo ? () => setState(() => status = status == 'Online' ? 'Sleeping' : 'Online') : settings.configured ? wakeOrigin : editSettings,
-            icon: Icon(demo && status == 'Online' ? Icons.bedtime : Icons.power_settings_new),
-            label: Text(demo && status == 'Online' ? 'Simulate sleep' : 'Wake Host')),
-        if (demo && !demoPaired) OutlinedButton.icon(
-          onPressed: () {
-            setState(() => demoPaired = true);
-            saveDemoSetting('paired', 'true');
-          },
-          icon: const Icon(Icons.link),
-          label: const Text('Pair demo Host'),
-        ),
-        if (!demo && supportsLiveHost) OutlinedButton.icon(onPressed: busy ? null : editSettings, icon: const Icon(Icons.link), label: const Text('Connection')),
-        if (!demo) OutlinedButton.icon(onPressed: busy ? null : () => sync(showError: true), icon: const Icon(Icons.sync), label: const Text('Sync library')),
-      ]),
-    ])),
-    if (demo && androidLayout && demoSession != null) ...[
-      const SizedBox(height: 20),
-      Text('Demo session', style: Theme.of(context).textTheme.titleLarge),
-      Wrap(spacing: 10, runSpacing: 8, children: [
-        OutlinedButton(
-          onPressed: closingDemoGame ? null : toggleDemoConnection,
-          child: Text(demoDisconnected ? 'Simulate reconnect' : 'Simulate disconnect'),
-        ),
-        OutlinedButton(
-          onPressed: demoCloseFails || closingDemoGame
-              ? null : () => setState(() => demoCloseFails = true),
-          child: const Text('Simulate close failure'),
-        ),
-      ]),
-    ],
-    if (demo && demoPaired) ...[
-      SwitchListTile(
-        title: const Text('Sleep when a session ends'),
-        value: demoAutoSleep,
-        onChanged: (value) {
-          setState(() => demoAutoSleep = value);
-          saveDemoSetting('autoSleep', value.toString());
-        },
-      ),
-      SwitchListTile(
-        title: const Text('Simulate a wake timeout'),
-        subtitle: const Text('Applies to the next launch while Host is asleep.'),
-        value: demoWakeTimeout,
-        onChanged: (value) => setState(() => demoWakeTimeout = value),
-      ),
-    ],
-  ]);
-
   Widget settingsBody({ValueChanged<bool>? onDemo, bool useToolbar = false}) {
     if (embeddedStreaming) {
       return EchoSettingsView(
@@ -2601,6 +2981,7 @@ class _EchoScreenState extends State<EchoScreen>
         demo: demo,
         demoEnabled: supportsLiveHost && !busy,
         onDemo: onDemo ?? setDemo,
+        onDemoControls: _openDemoControls,
         load: streamSettingsSnapshot,
         change: changeStreamSetting,
         action: invokeStreamSetting,
@@ -2967,31 +3348,31 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget androidGameActions(Game game, GameDetailMetrics metrics) {
-    final live = demoSession?.id == game.id;
+    final live = runningOriginGame?.id == game.id;
     final pending = launching?.id == game.id;
-    final disconnected = live && demoDisconnected;
+    final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
     final failure = launchErrorGameId == game.id ? launchError : null;
-    final notice = failure ?? (live ? demoCloseError : null) ??
+    final notice = failure ?? (live ? demoCloseError ?? originError : null) ??
         (disconnected ? 'Connection interrupted' : null);
     final label = pending
         ? (cancelled ? 'Cancelling…' : demo && launchStep >= 2 ? 'Loading stream…' : 'Connecting…')
-        : closingDemoGame && live ? 'Closing…'
+        : (closingDemoGame || _closingHostGame) && live ? 'Closing game…'
         : disconnected ? 'Reconnect'
         : live ? 'Close game'
         : failure != null ? 'Retry' : 'Launch';
-    final VoidCallback? action = pending || busy || closingDemoGame
+    final VoidCallback? action = pending || busy || closingDemoGame || _closingHostGame
         ? null
-        : disconnected ? toggleDemoConnection
-        : live ? () => unawaited(closeDemoGame())
+        : disconnected ? demo ? toggleDemoConnection : () => unawaited(_connectSelected(wakeAllowed: true))
+        : live ? () => unawaited(demo ? closeDemoGame() : _requestCloseGame(game))
         : () => unawaited(play(game));
 
     final originStatus = demo
-        ? 'Demo Host · $status'
+        ? 'Demo Host · ${status == 'Sleeping' ? 'Offline' : status}'
         : pending
             ? status
             : status == 'Online' ? 'Host online' : 'Host · $status';
 
-    final supplementalAction = pending && demo ? 'Cancel' : disconnected ? 'Close game' : null;
+    final supplementalAction = pending && (demo || _hostOperation != null) ? 'Cancel' : disconnected && demo ? 'Close game' : null;
     return Column(children: [
       originDetailStatus(metrics, notice ?? originStatus,
         error: notice != null,
@@ -3018,27 +3399,88 @@ class _EchoScreenState extends State<EchoScreen>
 
   Game? get runningOriginGame {
     if (demo) return demoSession;
-    final session = nativeOriginSession;
-    if (session == null || session.hostUuid != selectedOrigin ||
-        library?.hostUuid != session.hostUuid) return null;
-    return games.where(session.matches).firstOrNull;
+    final session = _knownHostGame ?? nativeOriginSession;
+    if (session == null || session.hostUuid != selectedOrigin) return null;
+    return games.where(session.matches).firstOrNull ?? _lastKnownGame ??
+      Game('${session.hostUuid}:${session.appUuid ?? session.appId}', 'Running game', session.appUuid, null,
+          nativeId: session.appId);
   }
 
   Future<void> resumeOriginGame(Game game) async {
-    if (runningOriginGame?.id != game.id) return;
+    if (runningOriginGame?.id != game.id || busy || _closingHostGame ||
+        closingDemoGame || _resumingHostGame || (demo ? demoDisconnected : !_hostOnline)) return;
+    if (_hostExpanded) _toggleHost();
     if (demo) {
-      openInlineFullscreen();
+      if (androidLayout) openInlineFullscreen();
+      else openDemoFullscreen(null);
       return;
     }
-    final session = nativeOriginSession!;
+    final session = _knownHostGame ?? nativeOriginSession;
+    final original = library;
+    if (session == null) return;
+    setState(() { _resumingHostGame = true; originError = null; });
     try {
       if (await resumeNativeOriginSession(session)) return;
-    } on PlatformException {
-      // The player may have exited while this card was visible.
+      final confirmed = await probeOrigin(session.hostUuid);
+      if (!mounted || selectedOrigin != session.hostUuid) return;
+      setState(() => _setKnownGame(confirmed));
+      if (confirmed == null || !confirmed.matches(game)) throw StateError('Game is no longer running');
+      if (original == null) throw StateError('Library unavailable');
+      final quality = await effectiveStreamFormat(game);
+      if (!mounted || selectedOrigin != session.hostUuid) return;
+      final connected = await launchStream(settings, original, game,
+        resolution: (quality.width, quality.height),
+        useCameraCutout: resolutionSettings.useCameraCutout,
+        cameraCutoutProfiles: resolutionSettings.activePosture == null ? null : (
+          resolutionSettings.cameraCutoutFor(DisplayPosture.folded),
+          resolutionSettings.cameraCutoutFor(DisplayPosture.unfolded),
+        ),
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+        resumeOnly: true, embeddedClient: true,
+      );
+      if (!connected) throw StateError("Couldn't resume");
+    } catch (_) {
+      if (mounted && selectedOrigin == session.hostUuid) setState(() {
+        originError = "Couldn't resume";
+        if (detailGameId == game.id) showLaunchError(game, "Couldn't resume");
+      });
+    } finally {
+      if (mounted) setState(() => _resumingHostGame = false);
     }
-    if (mounted && detailGameId == game.id) setState(() {
-      showLaunchError(game, 'The streaming session is no longer available.');
-    });
+  }
+
+  Future<bool> _requestCloseGame(Game game) async {
+    if (_closingHostGame || closingDemoGame || _resumingHostGame || runningOriginGame?.id != game.id) return false;
+    final confirmed = await _confirmHostAction('Close ${catalog.titleFor(game)}?',
+      'Any unsaved progress may be lost.', 'Close game');
+    if (confirmed != true || !mounted || runningOriginGame?.id != game.id) return false;
+    return _closeRunningGame();
+  }
+
+  Future<bool> _closeRunningGame() async {
+    if (demo) {
+      final expanded = _hostExpanded;
+      final success = await closeDemoGame();
+      if (mounted && success && expanded) setState(() { _hostExpanded = true; status = 'Online'; });
+      return success;
+    }
+    final session = _knownHostGame ?? nativeOriginSession;
+    if (session == null || _closingHostGame || !_hostOnline) return false;
+    setState(() { _closingHostGame = true; originError = null; });
+    try {
+      await closeOriginGame(session);
+      if (!mounted || selectedOrigin != session.hostUuid) return false;
+      setState(() {
+        _setKnownGame(null);
+        nativeOriginSession = null;
+      });
+      return true;
+    } catch (_) {
+      if (mounted && selectedOrigin == session.hostUuid) setState(() => originError = "Couldn't close game");
+      return false;
+    } finally {
+      if (mounted) setState(() => _closingHostGame = false);
+    }
   }
 
   Future<void> animateInitialLaunch(_InitialLaunchPhase phase, Duration duration) async {
@@ -3140,7 +3582,7 @@ class _EchoScreenState extends State<EchoScreen>
   );
 
   void openInlineFullscreen() {
-    if (demoSession == null || demoSession?.id != detailGameId || demoDisconnected) return;
+    if (demoSession == null || (detailGameId != null && demoSession!.id != detailGameId) || demoDisconnected) return;
     _inlineFocusBeforeFullscreen = ControllerNavigation.activeOf(context)
         ? FocusManager.instance.primaryFocus : null;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -3205,6 +3647,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   void closeLaunch() {
     if (cancelled) return;
+    if (_hostOperation != null && !demo) _cancelHostOperation();
     setState(() { cancelled = true; status = 'Cancelling'; });
     initialLaunchAnimation.stop();
     final ready = fullscreenVideoPaint;
@@ -3369,7 +3812,7 @@ class _EchoScreenState extends State<EchoScreen>
         const SizedBox(height: 12),
         Text(launchStep == 0 ? 'Waking PC…' : 'Connecting…'),
         const SizedBox(height: 16),
-        const CircularProgressIndicator(),
+        const _HostProgressRing(),
         const SizedBox(height: 12),
         TextButton(autofocus: true, onPressed: cancelled ? null : closeLaunch,
           child: Text(cancelled ? 'Cancelling…' : 'Cancel')),
@@ -3417,22 +3860,12 @@ class Sidebar extends StatelessWidget {
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.dns_outlined, Icons.settings_outlined][i], color: selected.index == i ? EchoColors.of(context).accent : EchoColors.of(context).secondaryText),
-            title: Text(const ['Library', 'Favourites', 'Host', 'Settings'][i], style: TextStyle(color: selected.index == i ? EchoColors.of(context).foreground : EchoColors.of(context).secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
+            leading: Icon(const [Icons.grid_view_rounded, Icons.favorite_border, Icons.settings_outlined][i], color: selected.index == i ? EchoColors.of(context).accent : EchoColors.of(context).secondaryText),
+            title: Text(const ['Library', 'Favourites', 'Settings'][i], style: TextStyle(color: selected.index == i ? EchoColors.of(context).foreground : EchoColors.of(context).secondaryText, fontWeight: selected.index == i ? FontWeight.w700 : FontWeight.w500)),
             onTap: () => onNavigate(EchoPage.values[i]),
           ),
         )),
-      const Spacer(),
-      InkWell(onTap: () => onNavigate(EchoPage.origin), borderRadius: BorderRadius.circular(10),
-        child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: EchoColors.of(context).surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: EchoColors.of(context).edge)),
-          child: Row(children: [
-            Icon(status == 'Online' ? Icons.wifi : Icons.bedtime_outlined, color: status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
-            const SizedBox(width: 10),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(demo ? 'Demo Host' : 'Host', style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(status, style: TextStyle(color: EchoColors.of(context).secondaryText, fontSize: 12), overflow: TextOverflow.ellipsis),
-            ])),
-          ]))),
+
     ]),
   );
 }
@@ -3513,30 +3946,6 @@ class _GameCardState extends State<GameCard> with AutomaticKeepAliveClientMixin<
   }
 }
 
-class _FloatingHostName extends StatelessWidget {
-  const _FloatingHostName(this.name, {required this.showShortcut});
-  final String name;
-  final bool showShortcut;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, bounds) {
-    if (showShortcut) {
-      final label = TextPainter(
-        text: TextSpan(text: name, style: DefaultTextStyle.of(context).style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout();
-      final fits = label.width + 22 <= bounds.maxWidth;
-      label.dispose();
-      if (fits) return Row(mainAxisSize: MainAxisSize.min, children: [
-        Text(name), const SizedBox(width: 6),
-        const ExcludeSemantics(child: ControllerHint('X')),
-      ]);
-    }
-    return Text(name, maxLines: 1, overflow: TextOverflow.ellipsis);
-  });
-}
-
 class _HostStatusDot extends StatefulWidget {
   const _HostStatusDot({required this.color, required this.pulsing});
   final Color color;
@@ -3604,16 +4013,6 @@ class PanelPage extends StatelessWidget {
     child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 700),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children))));
 }
-class _InfoRow extends StatelessWidget {
-  final String label, value;
-  const _InfoRow(this.label, this.value);
-  @override
-  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.symmetric(vertical: 9), child: Row(children: [
-    Text(label, style: TextStyle(color: EchoColors.of(context).secondaryText)), const SizedBox(width: 30),
-    Expanded(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
-  ]));
-}
-
 class SettingsDialog extends StatefulWidget {
   final HostSettings settings;
   const SettingsDialog({super.key, required this.settings});
@@ -3660,98 +4059,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
 }
 
-class OriginDirectory extends StatelessWidget {
-  final OriginSnapshot snapshot;
-  final String? selected, message;
-  final bool working;
-  final VoidCallback onRefresh, onAdd;
-  final ValueChanged<OriginHost> onSelect, onWake, onForget;
-  const OriginDirectory({super.key, required this.snapshot, required this.selected,
-    required this.working, required this.message, required this.onRefresh, required this.onAdd,
-    required this.onSelect, required this.onWake, required this.onForget});
-
-  Widget hostCard(BuildContext context, OriginHost host) {
-    final active = host.uuid == selected;
-    final connected = host.online && host.paired;
-    return Padding(padding: const EdgeInsets.only(bottom: 12), child: Panel(child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Container(width: 48, height: 48, decoration: BoxDecoration(
-            color: EchoColors.of(context).raised, borderRadius: BorderRadius.circular(12)),
-            child: Icon(Icons.dns_outlined, color: EchoColors.of(context).accent, size: 26)),
-          const SizedBox(width: 13),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(host.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-            if (host.address.isNotEmpty)
-              Text(host.address, style: TextStyle(color: EchoColors.of(context).secondaryText)),
-          ])),
-          if (host.saved) PopupMenuButton<String>(
-            tooltip: 'Manage ${host.name}', enabled: !working,
-            onSelected: (value) { if (value == 'forget') onForget(host); },
-            itemBuilder: (_) => const [PopupMenuItem(value: 'forget', child: Text('Forget PC'))],
-          ) else Icon(Icons.wifi, color: EchoColors.of(context).accent),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Icon(connected ? Icons.circle : Icons.circle_outlined, size: 12,
-            color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText),
-          Text(host.connectionLabel, style: TextStyle(color: connected ? EchoColors.of(context).green : EchoColors.of(context).secondaryText)),
-          if (active) Text('Selected', style: TextStyle(color: EchoColors.of(context).accent, fontWeight: FontWeight.w600)),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.icon(
-            onPressed: working || (!host.saved && !host.online) ? null : () => onSelect(host),
-            icon: Icon(host.saved && (host.paired || !host.online) ? Icons.grid_view_rounded : Icons.link),
-            label: Text(host.saved && (host.paired || !host.online) ? 'Open library' : 'Pair')),
-          if (host.saved && !host.online && host.canWake)
-            OutlinedButton.icon(onPressed: working ? null : () => onWake(host),
-              icon: const Icon(Icons.power_settings_new), label: const Text('Wake')),
-        ]),
-      ],
-    )));
-  }
-
-  @override
-  Widget build(BuildContext context) => PanelPage(children: [
-    Row(children: [
-      const Expanded(child: Text('Hosts', style: TextStyle(fontWeight: FontWeight.w800,
-          fontSize: 34, letterSpacing: -1.4))),
-      IconButton(onPressed: working ? null : onRefresh, tooltip: 'Refresh discovery', icon: const Icon(Icons.refresh)),
-      IconButton(onPressed: working ? null : onAdd, tooltip: 'Add PC manually', icon: const Icon(Icons.add)),
-    ]),
-    const SizedBox(height: 6),
-    Text('Your gaming PCs, in one place.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
-    if (message != null) ...[const SizedBox(height: 14), Text(message!, style: TextStyle(color: EchoColors.of(context).accent))],
-    const SizedBox(height: 28),
-    const Text('Saved hosts', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
-    const SizedBox(height: 12),
-    if (snapshot.saved.isEmpty) Panel(child: Text('No saved PCs yet. Pair a PC from the list below.',
-      style: TextStyle(color: EchoColors.of(context).secondaryText)))
-    else ...snapshot.saved.map((host) => hostCard(context, host)),
-    const SizedBox(height: 28),
-    Row(children: [
-      const Expanded(child: Text('Discovered hosts', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700))),
-      if (snapshot.scanning || (!snapshot.ready && snapshot.error == null)) const SizedBox(width: 18, height: 18,
-        child: CircularProgressIndicator(strokeWidth: 2)),
-    ]),
-    const SizedBox(height: 8),
-    Text(snapshot.error ?? (snapshot.scanning ? 'Searching your local network' : snapshot.ready ? 'Discovery paused' : 'Starting discovery…'),
-      style: TextStyle(color: EchoColors.of(context).secondaryText)),
-    const SizedBox(height: 12),
-    if (snapshot.discovered.isEmpty) Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('No new PCs found', style: TextStyle(fontWeight: FontWeight.w700)),
-      const SizedBox(height: 7),
-      Text('Make sure your PC is awake and its streaming server is running on the same network.',
-        style: TextStyle(color: EchoColors.of(context).secondaryText)),
-      const SizedBox(height: 12),
-      OutlinedButton.icon(onPressed: working ? null : onAdd,
-        icon: const Icon(Icons.add), label: const Text('Add by address')),
-    ])) else ...snapshot.discovered.map((host) => hostCard(context, host)),
-  ]);
-}
-
 class ManualOriginDialog extends StatefulWidget {
   const ManualOriginDialog({super.key});
   @override State<ManualOriginDialog> createState() => _ManualOriginDialogState();
@@ -3790,9 +4097,11 @@ class _PairOriginDialogState extends State<PairOriginDialog> {
   Future<void> attempt() async {
     try {
       final host = await pairOrigin(widget.host.uuid, widget.pin);
-      if (mounted) Navigator.pop(context, host);
+      if (mounted) Navigator.pop(context, cancelling ? null : host);
     } catch (_) {
-      if (mounted) setState(() { waiting = false; error = cancelling ? 'Pairing cancelled.' : 'Pairing was not completed. Check the PIN on your PC and try again.'; });
+      if (!mounted) return;
+      if (cancelling) { Navigator.pop(context); return; }
+      setState(() { waiting = false; error = 'Pairing failed'; });
     }
   }
   Future<void> cancel() async {
@@ -3802,19 +4111,43 @@ class _PairOriginDialogState extends State<PairOriginDialog> {
   }
   @override Widget build(BuildContext context) => PopScope(
     canPop: !waiting,
+    onPopInvokedWithResult: (didPop, _) { if (!didPop && !cancelling) unawaited(cancel()); },
     child: AlertDialog(
       title: Text('Pair ${widget.host.name}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Enter this PIN in the streaming server interface on your PC.'),
+        const Text('Enter this PIN on your PC'),
         const SizedBox(height: 16),
         Text(widget.pin, style: TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: EchoColors.of(context).accent)),
         const SizedBox(height: 18),
         if (waiting) ...[
-          const CircularProgressIndicator(),
+          const _HostProgressRing(),
           const SizedBox(height: 10),
-          Text(cancelling ? 'Cancelling…' : 'Waiting for pairing confirmation'),
+          Text(cancelling ? 'Cancelling…' : 'Waiting for confirmation…'),
         ] else Text(error ?? 'Pairing was not completed.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
       ]),
-      actions: [TextButton(onPressed: cancelling && waiting ? null : cancel, child: Text(waiting ? 'Cancel' : 'Close'))],
+      actions: [TextButton(autofocus: true, onPressed: cancelling && waiting ? null : cancel, child: Text(waiting ? 'Cancel' : 'Close'))],
     ));
+}
+
+class _HostProgressRing extends StatefulWidget {
+  const _HostProgressRing();
+  @override
+  State<_HostProgressRing> createState() => _HostProgressRingState();
+}
+
+class _HostProgressRingState extends State<_HostProgressRing> with SingleTickerProviderStateMixin {
+  late final clock = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800));
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      clock.stop();
+    } else if (!clock.isAnimating) {
+      clock.repeat();
+    }
+  }
+  @override
+  void dispose() { clock.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => HostLoadingRing(clock: clock, size: 21);
 }

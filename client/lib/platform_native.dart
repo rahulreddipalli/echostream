@@ -38,6 +38,16 @@ Future<OriginHost> addOrigin(String address) async {
 }
 Future<void> wakeSavedOrigin(String uuid) => _originChannel.invokeMethod<void>('originWake', {'uuid': uuid});
 Future<void> forgetOrigin(String uuid) => _originChannel.invokeMethod<void>('originForget', {'uuid': uuid});
+Future<NativeOriginSession?> probeOrigin(String uuid) async {
+  final result = await _originChannel.invokeMapMethod<String, Object?>('originProbe', {'uuid': uuid});
+  return result == null ? null : NativeOriginSession.fromJson(result);
+}
+
+Future<void> closeOriginGame(NativeOriginSession session) =>
+    _originChannel.invokeMethod<void>('originCloseGame', {
+      'uuid': session.hostUuid, 'appId': session.appId, 'appUuid': session.appUuid,
+    });
+
 Future<Map<String,dynamic>> nativeLibrary(String uuid) async => Map<String,dynamic>.from(
     (await _originChannel.invokeMethod<Map>('originLibrary', {'uuid': uuid}))!);
 
@@ -92,6 +102,45 @@ class Storage {
   Future<void> saveSelectedOrigin(String? uuid) => uuid == null
       ? _secure.delete(key: 'selected-origin-v1')
       : _secure.write(key: 'selected-origin-v1', value: uuid);
+  Future<bool> companionDisconnected() async =>
+      await _secure.read(key: 'companion-disconnected-v1') == 'true';
+  Future<void> setCompanionDisconnected(bool value) =>
+      _secure.write(key: 'companion-disconnected-v1', value: value.toString());
+  Future<bool?> liveHostsEnabled() async {
+    final stored = await _secure.read(key: 'live-hosts-v1');
+    return stored == null ? null : stored == 'true';
+  }
+  Future<void> setLiveHostsEnabled(bool value) =>
+      _secure.write(key: 'live-hosts-v1', value: value.toString());
+  Future<String?> focusedHost() => _secure.read(key: 'focused-host-v1');
+  Future<void> saveFocusedHost(String uuid) => _secure.write(key: 'focused-host-v1', value: uuid);
+  Future<NativeOriginSession?> runningHostGame(String uuid) async {
+    final raw = await _secure.read(key: 'running-host-game-v1');
+    if (raw == null) return null;
+    final session = NativeOriginSession.fromJson(jsonDecode(raw) as Map);
+    return session.hostUuid == uuid ? session : null;
+  }
+  Future<void> saveRunningHostGame(NativeOriginSession? session) => session == null
+      ? _secure.delete(key: 'running-host-game-v1')
+      : _secure.write(key: 'running-host-game-v1', value: jsonEncode({
+          'hostUuid': session.hostUuid, 'appId': session.appId, 'appUuid': session.appUuid,
+        }));
+  Future<List<OriginHost>> savedHosts() async {
+    final raw = await _secure.read(key: 'saved-hosts-v1');
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).map((item) =>
+        OriginHost.fromJson(Map<String, dynamic>.from(item as Map)).lastKnown).toList();
+  }
+  Future<void> saveHosts(List<OriginHost> hosts) =>
+      _secure.write(key: 'saved-hosts-v1', value: jsonEncode(hosts.map((pc) => pc.lastKnown.toJson()).toList()));
+  Future<void> rememberConnectedHost(String uuid) =>
+      _secure.write(key: 'last-connected-host-v1', value: uuid);
+  Future<void> clearConnectedHost(String uuid) async {
+    if (await _secure.read(key: 'last-connected-host-v1') == uuid) {
+      await _secure.delete(key: 'last-connected-host-v1');
+    }
+  }
+
   Future<File> _originCache(String uuid) async {
     final dir = await getApplicationSupportDirectory();
     await dir.create(recursive: true);
@@ -105,11 +154,15 @@ class Storage {
       return lib.hostUuid == uuid ? lib : null;
     } catch (_) { return null; }
   }
-  Future<void> writeOriginCache(String uuid, Map<String,dynamic> data) async {
+  Future<void> writeOriginCache(String uuid, Map<String,dynamic> data, {bool Function()? isCurrent}) async {
     if (data['host_uuid'] != uuid) throw const FormatException('Host identity changed.');
     final file = await _originCache(uuid);
     final temp = File('${file.path}.tmp');
     await temp.writeAsString(jsonEncode(data), flush: true);
+    if (isCurrent?.call() == false) {
+      await temp.delete();
+      return;
+    }
     await temp.rename(file.path);
   }
   Future<void> clearOriginCache(String uuid) async {
@@ -129,6 +182,12 @@ class Storage {
     } catch (_) {
       return null;
     }
+  }
+  Future<void> forgetCompanion(HostSettings settings) async {
+    final file = await _cache(settings);
+    if (await file.exists()) await file.delete();
+    await _secure.delete(key: 'host-v1');
+    await _secure.delete(key: 'companion-disconnected-v1');
   }
   Future<void> writeCache(HostSettings s, Map<String, dynamic> data) async {
     final f = await _cache(s);
@@ -176,11 +235,13 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
   String? artworkPath,
   bool reduceMotion = false,
   bool cinematicLaunch = false,
+  bool resumeOnly = false,
+  bool embeddedClient = false,
   (int, int)? resolution,
   bool useCameraCutout = false,
   (bool, bool)? cameraCutoutProfiles,
 }) async {
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || embeddedClient) {
     final outcome = await const MethodChannel('nightshift/stream').invokeMethod<String>('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
       'gameName': game.name, 'gameUuid': game.uuid, 'gameId': game.nativeId, 'hdr': game.hdr,
@@ -188,6 +249,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
       if (artworkPath != null) 'artworkPath': artworkPath,
       'reduceMotion': reduceMotion,
       'cinematicLaunch': cinematicLaunch,
+      'resumeOnly': resumeOnly,
       if (useCameraCutout) 'useCameraCutout': true,
       if (cameraCutoutProfiles case (final folded, final unfolded)) ...{
         'useCameraCutoutFolded': folded,

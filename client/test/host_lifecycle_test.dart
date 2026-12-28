@@ -1,0 +1,297 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nightshift/main.dart';
+import 'package:nightshift/core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'catalog_fixture.dart';
+
+const stream = MethodChannel('nightshift/stream');
+
+Map<String, dynamic> library(String title) => {
+      'host_uuid': 'pc',
+      'host_name': 'Gaming PC',
+      'host_address': '192.168.1.20',
+      'echo_synced_at': '2026-12-27T18:00:00Z',
+      'games': [
+        {'id': 'pc:1', 'name': title, 'app_id': 1},
+      ],
+    };
+
+Map<String, Object?> snapshot({bool online = false}) => {
+      'ready': true,
+      'scanning': false,
+      'hosts': [
+        {
+          'uuid': 'pc',
+          'name': 'Gaming PC',
+          'address': '192.168.1.20',
+          'state': online ? 'online' : 'offline',
+          'saved': true,
+          'paired': online,
+          'canWake': true,
+        },
+      ],
+    };
+
+class TestStorage extends Storage {
+  Map<String, dynamic>? cached = library('Cached game');
+
+  String? selected = 'pc';
+
+  @override
+  Future<String?> selectedOrigin() async => selected;
+  @override
+  Future<void> saveSelectedOrigin(String? uuid) async => selected = uuid;
+  @override
+  Future<bool?> liveHostsEnabled() async => true;
+
+  @override
+  Future<Library?> readOriginCache(String uuid) async =>
+      cached == null ? null : Library.fromJson(cached!);
+
+  @override
+  Future<void> writeOriginCache(String uuid, Map<String, dynamic> data,
+      {bool Function()? isCurrent}) async {
+    if (isCurrent?.call() != false) cached = data;
+  }
+}
+
+TestStorage setup(WidgetTester tester) {
+  SharedPreferences.setMockInitialValues({});
+  FlutterSecureStorage.setMockInitialValues({
+    'live-hosts-v1': 'true',
+    'selected-origin-v1': 'pc',
+  });
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(420, 840);
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+      const MethodChannel('nightshift/playback'), (_) async => null);
+  messenger.setMockMethodCallHandler(
+      const MethodChannel('nightshift/resolution-display'), (_) async => null);
+  return TestStorage();
+}
+
+Future<void> flush(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+    await tester.pump();
+  }
+}
+
+void main() {
+  testWidgets(
+      'Startup restores cache without waking, then commits a fresh library only on success',
+      (tester) async {
+    final storage = setup(tester);
+    final probe = Completer<Map<String, Object?>?>();
+    final refresh = Completer<Map<String, dynamic>>();
+    var woke = 0, requests = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot();
+        case 'originProbe':
+          return probe.future;
+        case 'originWake':
+          woke++;
+          return null;
+        case 'originLibrary':
+          requests++;
+          return refresh.future;
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    expect(find.text('Cached game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    expect(woke, 0);
+    expect(requests, 0);
+    probe.complete(null);
+    await flush(tester);
+    expect(requests, 1);
+    expect(find.text('Cached game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    refresh.completeError(PlatformException(code: 'library'));
+    await flush(tester);
+    expect(find.text("Couldn't load games"), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Cached game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    final preserved =
+        await tester.runAsync(() => storage.readOriginCache('pc'));
+    expect(preserved?.syncedAt, DateTime.utc(2026, 12, 27, 18));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'Offline Wake can be cancelled and cannot refresh after a stale probe',
+      (tester) async {
+    final storage = setup(tester);
+    var probes = 0, woke = 0, refreshes = 0;
+    final stale = Completer<Map<String, Object?>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: woke > 0);
+        case 'originProbe':
+          if (++probes == 1) throw PlatformException(code: 'offline');
+          return stale.future;
+        case 'originWake':
+          woke++;
+          return null;
+        case 'originLibrary':
+          refreshes++;
+          return library('Fresh game');
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    expect(woke, 0);
+    expect(find.text('Cached game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    await tester.tap(find.byTooltip('Wake'));
+    await tester.pump();
+    await flush(tester);
+    expect(woke, 1);
+    expect(find.byTooltip('Cancel'), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pump();
+    stale.complete(null);
+    await flush(tester);
+    expect(refreshes, 0);
+    expect(find.text('Cached game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    expect(find.byTooltip('Wake'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'Intentional Disconnect persists without deleting the cached library',
+      (tester) async {
+    final storage = setup(tester);
+    var probes = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: true);
+        case 'originProbe':
+          probes++;
+          return null;
+        case 'originLibrary':
+          return library('Fresh game');
+        default:
+          return null;
+      }
+    });
+    Widget app() => EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage);
+    await tester.pumpWidget(app());
+    await flush(tester);
+    expect(find.text('Fresh game'), findsOneWidget,
+        reason:
+            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
+    expect(probes, 1);
+    final card = find.byKey(const ValueKey('origin-bubble'));
+    await tester
+        .tap(find.descendant(of: card, matching: find.text('Gaming PC')));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Disconnect'));
+    await flush(tester);
+    expect(find.text('Your PCs'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(app());
+    await flush(tester);
+    expect(find.text('Select a PC'), findsOneWidget);
+    expect(probes, 1);
+    final cache = await tester.runAsync(() => storage.readOriginCache('pc'));
+    expect(cache?.games.single.name, 'Fresh game');
+    expect(cache?.syncedAt?.isAfter(DateTime.utc(2026, 12, 27)), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+      'Running game resumes through the native channel and blocks disconnection until close succeeds',
+      (tester) async {
+    final storage = setup(tester);
+    final close = Completer<void>();
+    var resumeRequests = 0, closeRequests = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: true);
+        case 'originProbe':
+          return {'hostUuid': 'pc', 'appId': 1};
+        case 'originLibrary':
+          return library('Fresh game');
+        case 'resumeActiveStream':
+          resumeRequests++;
+          return true;
+        case 'originCloseGame':
+          closeRequests++;
+          await close.future;
+          return null;
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    final card = find.byKey(const ValueKey('origin-bubble'));
+    await tester.tap(find.byTooltip('Resume'));
+    await flush(tester);
+    expect(resumeRequests, 1);
+    expect(find.byTooltip('Edit game settings'), findsNothing);
+    await tester
+        .tap(find.descendant(of: card, matching: find.text('Fresh game')));
+    await tester.pump();
+    expect(find.byTooltip('Disconnect'), findsNothing);
+    await tester.tap(find.byTooltip('Close game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Close game'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(closeRequests, 1);
+    expect(find.text('Closing game…'), findsOneWidget);
+    expect(find.byTooltip('Disconnect'), findsNothing);
+    close.complete();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Resume'), findsNothing);
+    expect(find.byTooltip('Disconnect'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

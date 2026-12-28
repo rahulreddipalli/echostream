@@ -40,6 +40,8 @@ final class EchoHostBridge {
     private volatile boolean pairCancelled;
     private volatile NvHTTP pairingHttp;
     private String discoveryError;
+    private final Map<String, Long> observed = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long OBSERVATION_MS = 15000;
     private Thread readiness;
 
     EchoHostBridge(Activity activity) { this.activity = activity; }
@@ -77,14 +79,25 @@ final class EchoHostBridge {
     }
 
     private void startIfNeeded() {
+        if (requested && foreground) {
+            android.net.ConnectivityManager network = activity.getSystemService(android.net.ConnectivityManager.class);
+            if (network != null && network.getActiveNetwork() == null) {
+                stopPolling();
+                discoveryError = "No network connection";
+                return;
+            }
+        }
         if (ready && binder != null && requested && foreground && !polling && !pairing && !destroyed) {
             try {
-                binder.startPolling(details -> { /* Snapshots are read from the service database. */ });
+                binder.startPolling(details -> {
+                    if (details.uuid != null && details.state == ComputerDetails.State.ONLINE)
+                        observed.put(details.uuid, android.os.SystemClock.elapsedRealtime());
+                });
                 polling = true;
                 discoveryError = null;
             } catch (RuntimeException ex) {
                 polling = false;
-                discoveryError = "LAN discovery unavailable. Check your network permissions.";
+                discoveryError = "Discovery unavailable";
             }
         }
     }
@@ -92,6 +105,7 @@ final class EchoHostBridge {
     private void stopPolling() {
         if (polling && binder != null) binder.stopPolling();
         polling = false;
+        observed.clear();
     }
 
     void resume() { foreground = true; startIfNeeded(); }
@@ -130,15 +144,20 @@ final class EchoHostBridge {
         ComputerDetails.AddressTuple addr = pc.activeAddress != null ? pc.activeAddress :
             pc.localAddress != null ? pc.localAddress : pc.manualAddress;
         row.put("address", addr == null ? "" : addr.address);
-        row.put("state", pc.state.name().toLowerCase(java.util.Locale.ROOT));
+        boolean recent = polling && android.os.SystemClock.elapsedRealtime() -
+            observed.getOrDefault(pc.uuid, -OBSERVATION_MS) < OBSERVATION_MS;
+        row.put("state", pc.state == ComputerDetails.State.ONLINE && !recent
+            ? "unknown" : pc.state.name().toLowerCase(java.util.Locale.ROOT));
         // A pinned server certificate is the durable trust relationship, including when offline.
         row.put("saved", pc.serverCert != null);
         row.put("paired", pc.serverCert != null && pc.pairState == PairingManager.PairState.PAIRED);
-        row.put("canWake", pc.macAddress != null && !pc.macAddress.isEmpty());
+        row.put("canWake", pc.macAddress != null && pc.macAddress.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}") &&
+            (pc.localAddress != null || pc.manualAddress != null || pc.remoteAddress != null || pc.ipv6Address != null));
         return row;
     }
 
     private Map<String,Object> snapshot() {
+        startIfNeeded();
         Map<String,Object> result = new HashMap<>();
         List<Map<String,Object>> hosts = new ArrayList<>();
         ComputerManagerService.ComputerManagerBinder local = binder;
@@ -192,16 +211,46 @@ final class EchoHostBridge {
 
     private NvHTTP http(ComputerManagerService.ComputerManagerBinder local, ComputerDetails pc) throws IOException {
         return new NvHTTP(ServerHelper.getCurrentAddressFromComputer(pc), pc.httpsPort,
-            local.getUniqueId(), pc.serverCert, PlatformBinding.getCryptoProvider(activity));
+            local.getUniqueId(), pc.serverCert, PlatformBinding.getCryptoProvider(activity, pc.uuid));
+    }
+
+    private NvHTTP authenticated(ComputerManagerService.ComputerManagerBinder local, ComputerDetails pc)
+            throws Exception {
+        if (pc.serverCert == null) throw new IllegalStateException("Pairing required");
+        NvHTTP conn = http(local, pc);
+        conn.requireEchoPinnedCertificate();
+        return conn;
+    }
+
+    private Map<String, Object> runningGame(NvHTTP conn, String uuid) throws Exception {
+        String info = conn.getEchoServerInfo();
+        if (conn.getPairState(info) != PairingManager.PairState.PAIRED)
+            throw new IllegalStateException("Pairing required");
+        if (!conn.isEchoGameRunning(info)) return null;
+        int id = conn.getCurrentGame(info);
+        Map<String, Object> session = new HashMap<>();
+        session.put("hostUuid", uuid);
+        session.put("appId", id);
+        session.put("appUuid", conn.getCurrentGameUUID(info));
+        return session;
+    }
+
+    private Object closeGame(String uuid, Integer id, String appUuid) throws Exception {
+        ComputerManagerService.ComputerManagerBinder local = waitBinder();
+        NvHTTP conn = authenticated(local, awaitComputer(local, uuid, true));
+        Map<String, Object> running = runningGame(conn, uuid);
+        if (running == null) return null;
+        boolean same = appUuid != null && !appUuid.isEmpty() && running.get("appUuid") != null
+            ? appUuid.equals(running.get("appUuid")) : java.util.Objects.equals(id, running.get("appId"));
+        if (!same || !conn.quitApp() || runningGame(conn, uuid) != null)
+            throw new IllegalStateException("Couldn't close game");
+        return null;
     }
 
     private Map<String,Object> library(String uuid) throws Exception {
         ComputerManagerService.ComputerManagerBinder local = waitBinder();
         ComputerDetails pc = awaitComputer(local, uuid, true);
-        if (pc.serverCert == null || pc.pairState != PairingManager.PairState.PAIRED)
-            throw new IllegalStateException("Pair this PC before loading its library.");
-        NvHTTP conn = http(local, pc);
-        conn.requireEchoPinnedCertificate();
+        NvHTTP conn = authenticated(local, pc);
         List<Map<String,Object>> games = new ArrayList<>();
         for (NvApp app : conn.getAppList()) {
             if (app.getAppName() == null || app.getAppName().isEmpty() || app.getAppId() <= 0) continue;
@@ -250,6 +299,7 @@ final class EchoHostBridge {
             try {
                 local.waitForPollingStopped();
                 if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
+                if (pc.serverCert == null) PlatformBinding.beginEchoPairing(activity, pc.uuid);
                 NvHTTP conn = http(local, pc);
                 pairingHttp = conn;
                 if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
@@ -266,7 +316,10 @@ final class EchoHostBridge {
                     local.echoSavePairing(pc.uuid, pm.getPairedCert());
                 }
                 host = hostMap(local.getComputer(uuid));
-            } catch (Exception e) { failure = pairCancelled ? "Pairing cancelled." : safeMessage(e); }
+            } catch (Exception e) {
+                if (pc.serverCert == null) PlatformBinding.forgetEchoPairing(activity, pc.uuid);
+                failure = pairCancelled ? "Pairing cancelled." : safeMessage(e);
+            }
             finally { pairingHttp = null; }
             final String error = failure;
             final Map<String,Object> value = host;
@@ -305,6 +358,18 @@ final class EchoHostBridge {
                 });
                 return true;
             case "originLibrary": discover(); async(result, () -> library(uuid)); return true;
+            case "originProbe":
+                discover();
+                async(result, () -> {
+                    ComputerManagerService.ComputerManagerBinder local = waitBinder();
+                    ComputerDetails pc = awaitComputer(local, uuid, true);
+                    return runningGame(authenticated(local, pc), uuid);
+                });
+                return true;
+            case "originCloseGame":
+                discover();
+                async(result, () -> closeGame(uuid, call.argument("appId"), call.argument("appUuid")));
+                return true;
             case "originWake":
                 discover();
                 async(result, () -> {
@@ -318,7 +383,18 @@ final class EchoHostBridge {
                 async(result, () -> {
                     ComputerManagerService.ComputerManagerBinder local = waitBinder();
                     ComputerDetails pc = awaitComputer(local, uuid, false);
+                    try {
+                        if (pc.state == ComputerDetails.State.ONLINE && pc.activeAddress != null) {
+                            NvHTTP conn = authenticated(local, pc);
+                            conn.getEchoServerInfo();
+                            conn.unpair();
+                        }
+                    } catch (Exception ignored) {
+                        // The Host may be offline or decline remote revocation.
+                    }
                     local.removeComputer(pc);
+                    PlatformBinding.forgetEchoPairing(activity, uuid);
+                    observed.remove(uuid);
                     return null;
                 });
                 return true;
