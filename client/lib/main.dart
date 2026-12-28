@@ -2205,6 +2205,7 @@ class _EchoScreenState extends State<EchoScreen>
       final originExpanded = _hostExpanded;
       final selected = games.where((game) => game.id == detailGameId).firstOrNull ??
           (_detailGameSnapshot?.id == detailGameId ? _detailGameSnapshot : null);
+      final fullscreenGame = demoFullscreen && selected == null ? demoSession : null;
       final hostModal = originExpanded &&
           (_hostOperation == null || ControllerNavigation.activeOf(context));
       final covered = launching != null || hostModal || selected != null;
@@ -2327,7 +2328,11 @@ class _EchoScreenState extends State<EchoScreen>
                 ]);
               },
             )),
-          if (demoFullscreen && selected == null) Positioned.fill(child: demoPlayer()),
+          if (fullscreenGame != null)
+            Positioned.fromRect(
+              rect: window.viewport,
+              child: androidGamePage(fullscreenGame, null, window.primary, fullscreenOnly: true),
+            ),
         ])),
       );
       }))),
@@ -3031,7 +3036,9 @@ class _EchoScreenState extends State<EchoScreen>
         : content;
   }
 
-  Widget androidGamePage(Game game, Future<StreamFormat> quality, Rect inlinePane) {
+  Widget androidGamePage(Game game, Future<StreamFormat>? quality, Rect inlinePane, {
+    bool fullscreenOnly = false,
+  }) {
     final live = demoSession?.id == game.id;
     return FocusScope(
       key: ValueKey('android-game-page-${game.id}'),
@@ -3067,7 +3074,7 @@ class _EchoScreenState extends State<EchoScreen>
                 });
               } : null,
               fullscreenVideoBounds: fullscreen ? fullscreenVideo : null,
-              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
+              artwork: fullscreenOnly ? null : GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,
@@ -3082,7 +3089,7 @@ class _EchoScreenState extends State<EchoScreen>
                 onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
               ) : null,
               detailLayout: geometry,
-              details: AmbientSpill(
+              details: fullscreenOnly ? const SizedBox.shrink() : AmbientSpill(
                 key: ValueKey('ambient-${game.id}'),
                 gameId: game.id,
                 artwork: displayedArtwork,
@@ -3100,7 +3107,7 @@ class _EchoScreenState extends State<EchoScreen>
               keepArtworkSize: true,
               inlinePane: inlinePane,
               artworkBoundsKey: inlineArtworkKey,
-              instantFullscreen: initialLaunchPhase != null,
+              instantFullscreen: fullscreenOnly || initialLaunchPhase != null,
               onVideoPainted: initialLaunchPhase == _InitialLaunchPhase.covered
                   ? () {
                       final ready = fullscreenVideoPaint;

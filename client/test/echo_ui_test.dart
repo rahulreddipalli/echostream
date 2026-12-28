@@ -269,6 +269,7 @@ void main() {
     expect(immersive, [true]);
 
     final scene = find.byType(DemoScene);
+    final fullscreenVideo = tester.getRect(scene);
     final sceneElement = tester.element(scene);
     final motion = tester.widget<DemoScene>(scene).motion;
     await tester.binding.handlePopRoute();
@@ -380,16 +381,36 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await finishGamePageMotion(tester);
-    await tester.tap(find.text('Resume'));
+    Future<void> expectHostResume() async {
+      await tester.tap(find.text('Resume'));
+      await tester.pump();
+      expect(tester.widget<InlineGamePlayer>(page).fullscreen, isTrue);
+      expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
+      expect(tester.getRect(scene), fullscreenVideo);
+      expect(find.descendant(of: player, matching: find.byKey(const ValueKey('preview-viewport-toggle'))), findsOneWidget);
+      expect(find.text('Cyberpunk 2077 · Demo session'), findsNothing);
+      expect(libraryBack, findsNothing);
+      expect(launchCover, findsNothing);
+      expect(tester.widget<DemoScene>(scene).motion, same(motion));
+    }
+
+    await expectHostResume();
+    await tester.tapAt(tester.getCenter(player));
     await tester.pump();
-    await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(find.byType(InlineGamePlayer), findsNothing);
-    expect(find.text('Cyberpunk 2077 · Demo session'), findsOneWidget);
-    expect(launchCover, findsNothing);
-    expect(tester.widget<DemoScene>(scene).motion, same(motion));
+    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
+    await tester.pump();
+    expect(page, findsNothing);
+    expect(runningCard.hitTestable(), findsOneWidget);
+
+    await tester.tap(portrait);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Close game'), findsOneWidget);
+    await expectHostResume();
     await tester.binding.handlePopRoute();
     await tester.pump();
-    await tester.pump(InlineGamePlayer.transitionDuration);
+    expect(page, findsNothing);
+    expect(runningCard.hitTestable(), findsOneWidget);
     await tester.tap(portrait);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -407,7 +428,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump(InlineGamePlayer.transitionDuration);
-    expect(immersive, [true, false, true, false, true, false]);
+    expect(immersive, [true, false, true, false, true, false, true, false]);
 
     await simulateInHostSettings('Simulate close failure');
     await tester.tap(find.text('Close game'));
