@@ -1,6 +1,5 @@
 import 'controller_navigation.dart';
 import 'settings_components.dart';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -163,13 +162,13 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
           return Directionality(
               textDirection: TextDirection.ltr,
               child: SizedBox(
-                height: math.max(48, 36 + labels.height),
+                height: SettingsStyle.touch + labels.height,
                 child: Stack(children: [
                   Positioned(
                       left: 0,
                       right: 0,
                       top: 0,
-                      height: 48,
+                      height: SettingsStyle.touch,
                       child: SliderTheme(
                         data: SliderTheme.of(context).copyWith(
                           trackHeight: 3,
@@ -201,7 +200,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                   for (var i = 0; i < refreshRatePresets.length; i++) ...[
                     Positioned(
                         left: track.stop(limits.maxWidth, i, intervals: 3) - 2,
-                        top: 22,
+                        top: SettingsStyle.touch / 2 - 2,
                         width: 4,
                         height: 4,
                         child: IgnorePointer(
@@ -216,7 +215,7 @@ class _RefreshRateControlState extends State<RefreshRateControl> {
                     Positioned(
                         left: track.stop(limits.maxWidth, i, intervals: 3) -
                             cell / 2,
-                        top: 36,
+                        top: SettingsStyle.touch,
                         width: cell,
                         height: labels.height,
                         child: IgnorePointer(

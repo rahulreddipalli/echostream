@@ -70,6 +70,8 @@ void main() {
       expect(tester.testTextInput.isVisible, isTrue);
       await _button(tester, 'b');
       expect(tester.testTextInput.isVisible, isFalse);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Text field navigation');
+      await _button(tester, 'b');
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
 
       final cards = find.byType(GameCard);
@@ -151,6 +153,13 @@ void main() {
           isTrue);
       await _button(tester, 'b');
       expect(find.text('Video & display'), findsNothing);
+      await _button(tester, 'menu');
+      await _button(tester, 'a');
+      final reopened = Scrollable.of(tester.element(find.text('Landscape'))).position;
+      expect(reopened.pixels, reopened.minScrollExtent);
+      expect(Focus.of(tester.element(find.text('Advanced settings'))).hasPrimaryFocus, isFalse);
+      await _button(tester, 'b');
+      await _button(tester, 'b');
       await tester.tap(search);
       await tester.pumpAndSettle();
       expect(ControllerNavigation.activeOf(tester.element(search)), isFalse);
@@ -243,6 +252,8 @@ void main() {
     await _button(tester, 'a');
     expect(tester.testTextInput.isVisible, isTrue);
     await _button(tester, 'b');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Text field navigation');
+    await _button(tester, 'b');
     expect(lastGame.focusNode!.hasPrimaryFocus, isTrue);
     expect(scroll.offset, savedScroll);
     expect(tester.testTextInput.isVisible, isFalse);
@@ -304,6 +315,14 @@ void main() {
     var rate = '60';
     var bitrate = 10;
     var resolution = (1280, 720);
+    final width = FocusNode();
+    final height = FocusNode();
+    final widthText = TextEditingController(text: '1280');
+    final heightText = TextEditingController(text: '720');
+    addTearDown(width.dispose);
+    addTearDown(height.dispose);
+    addTearDown(widthText.dispose);
+    addTearDown(heightText.dispose);
     const entry = ValueKey('refresh-rate-entry');
     const rateSlider = ValueKey('refresh-rate-slider');
     const resolutionSlider = ValueKey('resolution-preset-track');
@@ -341,6 +360,14 @@ void main() {
                   ),
                   ResolutionPresetSlider(
                       ratio: StreamRatio.wide,
+                      manualField: width,
+                      secondaryManualField: height,
+                      fields: Row(children: [
+                        Expanded(child: ControllerTextField(fieldKey: const ValueKey('width'),
+                          shortcut: 'X', controller: widthText, focusNode: width)),
+                        Expanded(child: ControllerTextField(fieldKey: const ValueKey('height'),
+                          shortcut: 'Y', controller: heightText, focusNode: height)),
+                      ]),
                       resolution: resolution,
                       enabled: true,
                       onSelected: (value) => update(() => resolution = value)),
@@ -382,9 +409,6 @@ void main() {
     await _button(tester, 'b');
     expect(rate, '72');
     expect(tester.testTextInput.isVisible, isFalse);
-    expect(FocusManager.instance.primaryFocus!.debugLabel,
-        'Text field navigation');
-    await _button(tester, 'b');
     expect(refresh.hasPrimaryFocus, isTrue);
 
     await _button(tester, 'x');
@@ -399,7 +423,8 @@ void main() {
     await dialog;
     expect(tester.testTextInput.isVisible, isFalse);
     expect(find.text('Controller modal'), findsNothing);
-    await _button(tester, 'b');
+    refresh.requestFocus();
+    await tester.pump();
 
     await _button(tester, 'x');
     await _button(tester, 'a');
@@ -408,7 +433,7 @@ void main() {
     expect(rate, '72');
     expect(find.textContaining('Enter 30'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(entry)).controller!.text, '72');
-    await _button(tester, 'b');
+    expect(refresh.hasPrimaryFocus, isTrue);
 
     final bitrateRow = row(find.byKey(bitrateEntry));
     bitrateRow.requestFocus();
@@ -428,5 +453,23 @@ void main() {
     await _button(tester, 'a');
     await _button(tester, 'right');
     expect(resolution, (1600, 900));
+    await _button(tester, 'b');
+    expect(find.widgetWithText(ControllerHint, 'Y'), findsOneWidget);
+    expect(presets.enclosingScope!.traversalDescendants.where((node) =>
+      node.debugLabel == 'Text field navigation'), isEmpty);
+
+    await _button(tester, 'y');
+    expect(ControllerTextField.hasNavigationFocus(height), isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await _button(tester, 'a');
+    expect(height.hasPrimaryFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(presets.hasPrimaryFocus, isTrue);
+    await _button(tester, 'x');
+    expect(ControllerTextField.hasNavigationFocus(width), isTrue);
+    await _button(tester, 'b');
+    expect(presets.hasPrimaryFocus, isTrue);
   });
 }

@@ -161,7 +161,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
       Expanded(
           child: ControllerTextField(
         fieldKey: ValueKey('stream-resolution-$label'),
-        shortcut: width ? 'X' : null,
+        shortcut: width ? 'X' : 'Y',
         controller: controller,
         focusNode: focus,
         enabled: enabled,
@@ -171,7 +171,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
           FilteringTextInputFormatter.digitsOnly,
           LengthLimitingTextInputFormatter(8)
         ],
-        textInputAction: width ? TextInputAction.next : TextInputAction.done,
+        textInputAction: TextInputAction.done,
         onSubmitted: (_) => _commit(width),
         decoration: InputDecoration(labelText: label),
       ));
@@ -330,30 +330,27 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             )),
           ]),
           const SizedBox(height: SettingsStyle.headingGap),
-          Row(children: [
-            _field('Width', _width, _widthFocus, !selected.native, true),
-            const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                child: Text('×', semanticsLabel: 'by')),
-            _field('Height', _height, _heightFocus, !selected.native, false),
-          ]),
-          const SizedBox(height: 8),
-          SettingsSwitch(
-            title: 'Native resolution',
-            value: selected.native,
-            onChanged: (value) {
-              FocusScope.of(context).unfocus();
-              _select(choice.withNative(value));
-            },
-          ),
           ResolutionPresetSlider(
             ratio: selected.ratio,
             resolution: effective ?? selected.manual,
             enabled: !selected.native,
             manualField: _widthFocus,
+            secondaryManualField: _heightFocus,
+            fields: Row(children: [
+              _field('Width', _width, _widthFocus, !selected.native, true),
+              const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text('×', semanticsLabel: 'by')),
+              _field('Height', _height, _heightFocus, !selected.native, false),
+            ]),
             onSelected: (preset) {
               if (choice.manual != preset) _select(choice.withManual(preset));
             },
+          ),
+          SettingsSwitch(
+            title: 'Native resolution',
+            value: selected.native,
+            onChanged: (value) => _select(choice.withNative(value)),
           ),
           if (settings.hasCameraCutout)
             SettingsSwitch(
@@ -418,12 +415,15 @@ class ResolutionPresetSlider extends StatelessWidget {
     required this.enabled,
     required this.onSelected,
     this.manualField,
+    this.secondaryManualField,
+    this.fields,
   });
 
   final StreamRatio ratio;
   final Dimensions resolution;
   final bool enabled;
-  final FocusNode? manualField;
+  final FocusNode? manualField, secondaryManualField;
+  final Widget? fields;
   final ValueChanged<Dimensions> onSelected;
 
   @override
@@ -436,18 +436,23 @@ class ResolutionPresetSlider extends StatelessWidget {
 
     return ControllerSlider(
       enabled: enabled, discrete: true, manualField: manualField,
+      secondaryManualField: secondaryManualField,
       onAdjust: (delta) => onSelected(ratio.presets[(position.round() + delta).clamp(0, 6)]),
-      builder: (context, trackKey) => Center(
+      builder: (context, trackKey) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (fields != null) fields!,
+        if (fields != null) const SizedBox(height: SettingsStyle.descriptionGap),
+        Center(
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: LayoutBuilder(builder: (context, limits) {
               final cell = resolutionPresetLabelCell(labels, limits.maxWidth);
               final track = ResolutionTrackShape.preset(cell);
-              const height = 48.0;
+              const height = SettingsStyle.touch;
               return Directionality(
                   textDirection: TextDirection.ltr,
                   child: SizedBox(
-                    height: math.max(height, 36 + labels.height),
+                    height: height + labels.height,
                     child: Stack(clipBehavior: Clip.none, children: [
                       Positioned(
                           left: 0,
@@ -502,7 +507,7 @@ class ResolutionPresetSlider extends StatelessWidget {
                       for (final stop in const [0, 2, 4, 6])
                         Positioned(
                           left: track.stop(limits.maxWidth, stop) - cell / 2,
-                          top: 36,
+                          top: height,
                           width: cell,
                           height: labels.height,
                           child: IgnorePointer(
@@ -521,7 +526,8 @@ class ResolutionPresetSlider extends StatelessWidget {
                         ),
                     ]),
                   ));
-            }))));
+            }))),
+      ]));
   }
 }
 

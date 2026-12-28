@@ -1,3 +1,4 @@
+import 'dart:ui' show ClipOp;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -54,12 +55,6 @@ class ControllerNavigation extends StatefulWidget {
           ?.value ==
       true;
 
-  static ValueChanged<FocusNode?>? followGridScroll(BuildContext context,
-          ScrollPosition position, double destination, Offset itemDelta) =>
-      context
-          .getInheritedWidgetOfExactType<_ControllerState>()
-          ?.followGridScroll(position, destination, itemDelta);
-
   static const focusMoveDuration = Duration(milliseconds: 115);
 
   static void hideIndicator(BuildContext context, bool hidden) => context
@@ -80,14 +75,11 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
     required ValueNotifier<bool> active,
     required this.setSuspended,
     required this.hideIndicator,
-    required this.followGridScroll,
     required super.child,
   }) : super(notifier: active);
 
   final ValueChanged<bool> setSuspended;
   final ValueChanged<bool> hideIndicator;
-  final ValueChanged<FocusNode?>? Function(ScrollPosition, double, Offset)
-      followGridScroll;
 }
 
 class _ControllerNavigationState extends State<ControllerNavigation>
@@ -348,11 +340,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final focus = node is FocusScopeNode
         ? node.traversalDescendants.firstOrNull?.context ?? node.context
         : node?.context;
-    if (button == 'b' &&
-        focus != null &&
-        Actions.maybeFind<ControllerSearchReturnIntent>(focus) != null &&
-        Actions.invoke(focus, const ControllerSearchReturnIntent()) == true)
-      return;
     final field = _ControllerFieldScope.of(node?.context);
     final slider = _ControllerSliderScope.of(node?.context);
     if (field?.editing.hasPrimaryFocus == true) {
@@ -360,13 +347,14 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       return;
     }
     if (button == 'b' && field?.navigation.hasPrimaryFocus == true) {
-      final parentSlider = _ControllerSliderState._byEditor[field!.editing];
-      if (parentSlider != null &&
-          parentSlider.mounted &&
-          parentSlider.row.canRequestFocus) {
-        parentSlider.row.requestFocus();
-        return;
-      }
+      final parent = _ControllerSliderState._byEditor[field!.editing];
+      if (parent?.restoreRow() == true) return;
+    }
+    if (button == 'b' &&
+        focus != null &&
+        Actions.maybeFind<ControllerSearchReturnIntent>(focus) != null &&
+        Actions.invoke(focus, const ControllerSearchReturnIntent()) == true) {
+      return;
     }
     if (_adjusting case final adjusting?) {
       if (!adjusting.mounted || !adjusting.row.hasPrimaryFocus) {
@@ -387,7 +375,8 @@ class _ControllerNavigationState extends State<ControllerNavigation>
             _endAdjustment();
             return;
           case 'x':
-            if (adjusting.focusManualField()) _endAdjustment();
+          case 'y':
+            if (adjusting.focusManualField(button)) _endAdjustment();
             return;
           case 'up':
           case 'down':
@@ -403,7 +392,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
         _focusChanged();
         return;
       }
-      if (button == 'x' && slider.focusManualField()) return;
+      if ((button == 'x' || button == 'y') && slider.focusManualField(button)) return;
     }
     if (_directions[button] case final direction?) {
       final move = ControllerGridMoveIntent(direction);
@@ -473,28 +462,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     });
   }
 
-  ValueChanged<FocusNode?>? _followGridScroll(
-      ScrollPosition position, double destination, Offset itemDelta) {
-    final surface = _surface.currentContext?.findRenderObject();
-    final node = FocusManager.instance.primaryFocus;
-    if (surface is! RenderBox || node == null) return null;
-    final target = _FocusTarget.of(node);
-    final start = target?.bounds(surface);
-    if (start == null || target == null) return null;
-    final motion = _GridRingMotion(
-        position, destination, itemDelta, start.contour, start.clip);
-    _ring.target = target;
-    _ring.gridMotion = motion;
-    _syncTicker();
-    _repaint.value++;
-    return (destinationFocus) {
-      if (!mounted || _ring.gridMotion != motion) return;
-      motion.finished = true;
-      motion.destinationFocus = destinationFocus;
-      _focusChanged();
-    };
-  }
-
   void _focusChanged() {
     if (!active.value || _indicatorHidden || _retargetPending) return;
     _retargetPending = true;
@@ -512,24 +479,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       final next = node == null || node is FocusScopeNode || editing
           ? null
           : _FocusTarget.of(node, track: _adjusting?.track);
-      final motion = _ring.gridMotion;
-      if (motion?.finished == true &&
-          (motion!.destinationFocus == null ||
-              node == motion.destinationFocus ||
-              node != _ring.target?.node)) {
-        _ring.gridMotion = null;
-        _ring.last = motion.contour;
-        if (next != null &&
-            next.node != _ring.target?.node &&
-            next.route == _ring.target?.route) {
-          _ring.target = next;
-          _ring.from = _ring.last;
-          _ring.fade = false;
-          _ring.transitionStart =
-              (_clock.lastElapsedDuration ?? Duration.zero) -
-                  ControllerNavigation.focusMoveDuration;
-        }
-      }
       _ring.retarget(next, surface is RenderBox ? surface : null,
           reduced: MediaQuery.disableAnimationsOf(context),
           now: _clock.lastElapsedDuration ?? Duration.zero);
@@ -544,7 +493,6 @@ class _ControllerNavigationState extends State<ControllerNavigation>
         active: active,
         setSuspended: _setSuspended,
         hideIndicator: _hideIndicator,
-        followGridScroll: _followGridScroll,
         child: Listener(
           onPointerDown: (_) => _setInput(_InputKind.pointer),
           onPointerHover: (_) => _setInput(_InputKind.pointer),
@@ -578,10 +526,12 @@ class ControllerFocusTarget extends StatefulWidget {
       this.shape,
       this.encloseRow = false,
       this.anchor,
+      this.occluder,
       this.viewportInsets = EdgeInsets.zero});
   final Widget child;
   final GlobalKey? anchor;
   final EdgeInsets viewportInsets;
+  final GlobalKey? occluder;
   final double radius;
   final double inset;
   final OutlinedBorder? shape;
@@ -597,6 +547,7 @@ class _ControllerFocusTargetState extends State<ControllerFocusTarget> {
   Widget build(BuildContext context) => _FocusGeometry(
         bounds: widget.anchor ?? bounds,
         viewportInsets: widget.viewportInsets,
+        occluder: widget.occluder,
         radius: widget.radius,
         inset: widget.inset,
         shape: widget.shape,
@@ -609,6 +560,7 @@ class _FocusGeometry extends InheritedWidget {
   const _FocusGeometry(
       {required this.bounds,
       required this.viewportInsets,
+      required this.occluder,
       required this.radius,
       required this.inset,
       required this.shape,
@@ -616,6 +568,7 @@ class _FocusGeometry extends InheritedWidget {
       required super.child});
   final GlobalKey bounds;
   final EdgeInsets viewportInsets;
+  final GlobalKey? occluder;
   final double radius, inset;
   final OutlinedBorder? shape;
   final bool encloseRow;
@@ -623,6 +576,7 @@ class _FocusGeometry extends InheritedWidget {
   @override
   bool updateShouldNotify(_FocusGeometry oldWidget) =>
       viewportInsets != oldWidget.viewportInsets ||
+      occluder != oldWidget.occluder ||
       radius != oldWidget.radius ||
       inset != oldWidget.inset ||
       shape != oldWidget.shape ||
@@ -646,13 +600,14 @@ RRect controllerComponentContour(
 
 class _FocusTarget {
   const _FocusTarget(this.node, this.geometry, this.shape, this.route,
-      this.region, this.viewport, this.direction, this.isTrack);
+      this.region, this.viewport, this.scrollPosition, this.direction, this.isTrack);
   final FocusNode node;
   final _FocusGeometry? geometry;
   final OutlinedBorder shape;
   final ModalRoute<dynamic>? route;
   final RenderBox region;
   final RenderBox? viewport;
+  final ScrollPosition? scrollPosition;
   final TextDirection direction;
   final bool isTrack;
 
@@ -699,7 +654,8 @@ class _FocusTarget {
     final region = surface ??
         (track?.currentContext ?? geometry?.bounds.currentContext ?? context)
             .findRenderObject();
-    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+    final scrollable = Scrollable.maybeOf(context, axis: Axis.vertical);
+    final viewport = scrollable?.context.findRenderObject();
     return region is RenderBox
         ? _FocusTarget(
             node,
@@ -708,6 +664,7 @@ class _FocusTarget {
             ModalRoute.of(context),
             region,
             viewport is RenderBox ? viewport : null,
+            scrollable?.position,
             Directionality.of(context),
             track != null)
         : null;
@@ -764,35 +721,14 @@ class _FocusTarget {
   }
 }
 
-class _GridRingMotion {
-  _GridRingMotion(
-      this.position, this.destination, this.itemDelta, this.start, this.clip)
-      : scrollStart = position.pixels;
-  final ScrollPosition position;
-  bool finished = false;
-  FocusNode? destinationFocus;
-  final double scrollStart, destination;
-  final Offset itemDelta;
-  final RRect start;
-  final Rect clip;
-
-  RRect get contour {
-    final scrollDelta = position.pixels - scrollStart;
-    final progress =
-        (scrollDelta / (destination - scrollStart)).clamp(0.0, 1.0);
-    return start.shift(itemDelta * progress - Offset(0, scrollDelta));
-  }
-}
-
 class _FocusRing {
   _FocusTarget? target;
   RRect? last, from;
-  _GridRingMotion? gridMotion;
+  double? lastScrollOffset, fromScrollOffset;
   bool fade = false, reduced = false;
   Duration transitionStart = Duration.zero;
 
   void clear() {
-    gridMotion = null;
     target = null;
     last = null;
     from = null;
@@ -806,10 +742,13 @@ class _FocusRing {
     final bounds =
         surface != null && surface.hasSize ? next?.bounds(surface) : null;
     from = last;
+    fromScrollOffset = previous?.scrollPosition == next?.scrollPosition
+        ? lastScrollOffset : null;
     fade = previous?.route != next?.route ||
         from == null ||
         bounds == null ||
-        (from!.center - bounds.contour.center).distance > 220;
+        (previous?.viewport != next?.viewport &&
+            (from!.center - bounds.contour.center).distance > 220);
     target = next;
     if (next == null) last = null;
     transitionStart = now;
@@ -829,14 +768,13 @@ class _FocusPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final overlay = surface();
     if (overlay == null || !overlay.attached) return;
-    final motion = ring.gridMotion;
-    final target = motion != null
-        ? (contour: motion.contour, clip: motion.clip)
-        : ring.target?.bounds(overlay);
-    if (target == null) return;
+    final focused = ring.target;
+    final target = focused?.bounds(overlay);
+    if (focused == null || target == null) return;
+    final scrollOffset = focused.scrollPosition?.pixels;
     var contour = target.contour;
     var alpha = 1.0;
-    if (!ring.reduced && motion == null) {
+    if (!ring.reduced) {
       final now = clock.lastElapsedDuration ?? ring.transitionStart;
       final t = ((now - ring.transitionStart).inMicroseconds /
               ControllerNavigation.focusMoveDuration.inMicroseconds)
@@ -853,15 +791,28 @@ class _FocusPainter extends CustomPainter {
         }
       } else {
         final move = Curves.easeOutCubic.transform(t);
-        contour = RRect.lerp(ring.from, contour, move)!;
+        var from = ring.from!;
+        if (scrollOffset != null && ring.fromScrollOffset != null) {
+          // Interpolate in scroll content coordinates, then paint in the viewport.
+          from = from.shift(Offset(0, ring.fromScrollOffset! - scrollOffset));
+        }
+        contour = RRect.lerp(from, contour, move)!;
       }
     }
     ring.last = contour;
+    ring.lastScrollOffset = scrollOffset;
     final line = Path()..addRRect(contour);
     final color = light ? const Color(0xff273142) : const Color(0xffe9eef9);
-    final inset = ring.target!.geometry?.inset ?? 0;
+    final inset = focused.geometry?.inset ?? 0;
     canvas.save();
     canvas.clipRect(target.clip);
+    final block = focused.geometry?.occluder?.currentContext?.findRenderObject();
+    if (block is RenderBox && block.attached && block.hasSize) {
+      canvas.clipRect(
+        overlay.globalToLocal(block.localToGlobal(Offset.zero)) & block.size,
+        clipOp: ClipOp.difference,
+      );
+    }
     if (inset > 0)
       canvas.drawPath(
           line, Paint()..color = color.withValues(alpha: alpha * .06));
@@ -1081,7 +1032,8 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
   void finishEditing() {
     widget.onControllerDismiss?.call();
     editing.unfocus();
-    if (navigation.canRequestFocus) navigation.requestFocus();
+    if (_ControllerSliderState._byEditor[editing]?.restoreRow() != true &&
+        navigation.canRequestFocus) navigation.requestFocus();
     unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
   }
 
@@ -1099,8 +1051,8 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
     final shortcut = widget.shortcut;
     final showHint =
         active && !navigation.hasFocus && !editing.hasFocus && widget.enabled;
-    final sliderRow =
-        shortcut == 'X' ? _ControllerSliderState._byEditor[editing]?.row : null;
+    final slider = _ControllerSliderState._byEditor[editing];
+    final sliderRow = slider?.row;
     final decoration = widget.decoration;
     final border = decoration.enabledBorder ??
         decoration.border ??
@@ -1123,11 +1075,17 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
           inputFormatters: widget.inputFormatters,
           textInputAction: widget.textInputAction,
           onChanged: widget.onChanged,
-          onSubmitted: widget.onSubmitted,
+          onSubmitted: (value) {
+            widget.onSubmitted?.call(value);
+            if (active && (_controllerEditing || _needsActivation) &&
+                slider?.restoreRow() == true) {
+              unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+            }
+          },
           onEditingComplete:
               widget.textInputAction == TextInputAction.next ? _editNext : null,
           scrollPadding: widget.scrollPadding,
-          decoration: shortcut == 'Y' && showHint && decoration.hint is Text
+          decoration: slider == null && shortcut == 'Y' && showHint && decoration.hint is Text
               ? decoration.copyWith(
                   hint: _SearchShortcutHint((decoration.hint as Text).data!))
               : decoration,
@@ -1149,12 +1107,10 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
           child: Focus(
             focusNode: navigation,
             canRequestFocus: widget.enabled ||
-                (shortcut == 'X' &&
-                    navigation.hasPrimaryFocus &&
-                    _ControllerSliderState._byEditor[editing]?.widget.enabled ==
-                        true),
+                (slider?.widget.enabled == true && navigation.hasPrimaryFocus),
+            skipTraversal: active && slider != null,
             onFocusChange: (_) => _update(),
-            child: shortcut == 'X'
+            child: slider != null && shortcut != null
                 ? LayoutBuilder(builder: (context, limits) {
                     return ListenableBuilder(
                       listenable:
@@ -1178,11 +1134,11 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
                               if (fits &&
                                   showHint &&
                                   sliderRow?.hasPrimaryFocus == true)
-                                const PositionedDirectional(
+                                PositionedDirectional(
                                     end: 8,
                                     child: IgnorePointer(
                                         child: ExcludeSemantics(
-                                            child: ControllerHint('X')))),
+                                            child: ControllerHint(shortcut)))),
                             ]);
                       },
                     );
@@ -1246,11 +1202,12 @@ class ControllerSlider extends StatefulWidget {
       required this.onAdjust,
       required this.builder,
       this.manualField,
+      this.secondaryManualField,
       this.discrete = false});
   final bool enabled, discrete;
   final ValueChanged<int> onAdjust;
   final Widget Function(BuildContext context, GlobalKey track) builder;
-  final FocusNode? manualField;
+  final FocusNode? manualField, secondaryManualField;
 
   @override
   State<ControllerSlider> createState() => _ControllerSliderState();
@@ -1265,28 +1222,41 @@ class _ControllerSliderState extends State<ControllerSlider> {
   @override
   void initState() {
     super.initState();
-    if (widget.manualField case final field?) _byEditor[field] = this;
+    _registerEditors();
   }
 
   @override
   void didUpdateWidget(ControllerSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.manualField == widget.manualField) return;
     _removeEditor(oldWidget.manualField);
+    _removeEditor(oldWidget.secondaryManualField);
+    _registerEditors();
+  }
+
+  void _registerEditors() {
     if (widget.manualField case final field?) _byEditor[field] = this;
+    if (widget.secondaryManualField case final field?) _byEditor[field] = this;
   }
 
   void _removeEditor(FocusNode? field) {
     if (field != null && _byEditor[field] == this) _byEditor[field] = null;
   }
 
-  bool focusManualField() =>
-      widget.manualField != null &&
-      ControllerTextField.focusForNavigation(widget.manualField!);
+  bool restoreRow() {
+    if (!mounted || !row.canRequestFocus) return false;
+    row.requestFocus();
+    return true;
+  }
+
+  bool focusManualField(String button) {
+    final field = button == 'y' ? widget.secondaryManualField : widget.manualField;
+    return field != null && ControllerTextField.focusForNavigation(field);
+  }
 
   @override
   void dispose() {
     _removeEditor(widget.manualField);
+    _removeEditor(widget.secondaryManualField);
     row.dispose();
     super.dispose();
   }
