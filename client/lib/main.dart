@@ -1140,7 +1140,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   void restoreGameFocus({bool scrollIntoView = true, bool fromDetails = false}) {
     final focus = returnFocus;
-    if (focus == null || launching != null) return;
+    if (launching != null || (focus == null && !fromDetails)) return;
     final source = FocusManager.instance.primaryFocus;
     final generation = _libraryMoveGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1149,8 +1149,9 @@ class _EchoScreenState extends State<EchoScreen>
           searchFocus.hasFocus || ControllerTextField.hasNavigationFocus(searchFocus) ||
           (!fromDetails && FocusManager.instance.primaryFocus != source &&
            FocusManager.instance.primaryFocus is! FocusScopeNode)) return;
-      final focusContext = focus.context;
-      if (focusContext != null && focus.canRequestFocus) {
+      final available = focus != null && filteredGames().any((game) => gameFocus[game.id] == focus);
+      final focusContext = available ? focus.context : null;
+      if (focusContext != null && focus!.canRequestFocus) {
         focus.requestFocus();
         if (scrollIntoView) Scrollable.ensureVisible(focusContext, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
       } else if (fromDetails && ControllerNavigation.activeOf(context)) {
@@ -1191,7 +1192,7 @@ class _EchoScreenState extends State<EchoScreen>
     final duration = androidExpandDuration(context);
     void finish() {
       if (!mounted || detailGameId != id) return;
-      returnFocus = gameCardFocus(id);
+      returnFocus = libraryCoverBounds(id) == null ? null : gameCardFocus(id);
       setState(() {
         detailGameId = null;
         _minimizingGame = false;
