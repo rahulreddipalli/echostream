@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/core.dart';
+import 'package:nightshift/demo_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -278,7 +279,11 @@ void main() {
     await tester.tap(find.byTooltip('Resume'));
     await flush(tester);
     expect(resumeRequests, 1);
-    expect(find.byTooltip('Edit game settings'), findsNothing);
+    final back = find.byKey(const ValueKey('game-back-to-library'));
+    expect(back.hitTestable(), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).data, 'Fresh game');
+    await tester.tap(back);
+    await tester.pump();
     await tester
         .tap(find.descendant(of: card, matching: find.text('Fresh game')));
     await tester.pump();
@@ -355,5 +360,56 @@ void main() {
     expect(tester.getRect(card).height, greaterThanOrEqualTo(start.height));
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final activePlayer in [true, false]) {
+    testWidgets('Native Host Resume returns to the matching detail page (active player: $activePlayer)',
+        (tester) async {
+      final storage = setup(tester);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(stream, (call) async {
+        return switch (call.method) {
+          'originSnapshot' => snapshot(online: true),
+          'originProbe' => {'hostUuid': 'pc', 'appId': 1},
+          'originLibrary' => library('Fresh game'),
+          'resumeActiveStream' => activePlayer,
+          'launch' => 'connected',
+          'settingsLaunchQuality' => {'width': 1280, 'height': 720, 'fps': 60, 'bitrate': 10000},
+          _ => null,
+        };
+      });
+      await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture(),
+        embeddedHostOverride: true, hostStorage: storage));
+      await flush(tester);
+      await tester.tap(find.byTooltip('Resume'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 460));
+      await flush(tester);
+      final player = find.byKey(const ValueKey('game-player'));
+      final page = find.byType(InlineGamePlayer);
+      final fullscreen = tester.getRect(player);
+      expect(fullscreen.size, const Size(420, 840));
+      expect(tester.widget<InlineGamePlayer>(page).fullscreen, isTrue);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(InlineGamePlayer.transitionDuration ~/ 2);
+      final shrinking = tester.getRect(player);
+      expect(shrinking.height, lessThan(fullscreen.height));
+      await tester.pump(InlineGamePlayer.transitionDuration);
+      expect(tester.getRect(player).height, lessThan(shrinking.height));
+      expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).data, 'Fresh game');
+      expect(find.byKey(const ValueKey('game-back-to-library')).hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(page, findsNothing);
+      expect(find.byTooltip('Resume').hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
 }

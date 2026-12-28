@@ -132,9 +132,14 @@ void main() {
       reason: 'Transition pending: ${find.byKey(const ValueKey('host-resume-surface')).evaluate().isNotEmpty}');
     expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
     expect(find.byKey(const ValueKey('host-resume-surface')), findsNothing);
-    expect(find.byKey(const ValueKey('game-detail-info')), findsNothing);
+    final back = find.byKey(const ValueKey('game-back-to-library'));
+    expect(back, findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pump();
+    await tester.pump();
+    expect(back.hitTestable(), findsOneWidget);
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isFalse);
+    await _button(tester, 'b', settle: false);
     await tester.pump();
     expect(find.byTooltip('Resume').hitTestable(), findsOneWidget);
   });

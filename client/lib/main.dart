@@ -213,6 +213,9 @@ class _EchoScreenState extends State<EchoScreen>
   );
   Rect? _hostResumeOrigin, _hostResumeFocus;
   Completer<void>? _resumeVideoPaint, _resumeForeground;
+  bool _nativeResumeHandoff = false;
+  bool _nativeResumeReturned = false;
+  bool _nativeResumeFullscreen = false;
   Completer<void>? fullscreenVideoPaint;
   final desktopViewportKey = GlobalKey();
   final androidViewportKey = GlobalKey();
@@ -469,8 +472,17 @@ class _EchoScreenState extends State<EchoScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     final active = state == AppLifecycleState.resumed;
+    final returned = active && !materialsActive;
     if (materialsActive != active) setState(() => materialsActive = active);
     if (active) {
+      if (returned && _nativeResumeHandoff) _nativeResumeReturned = true;
+      if (returned && _nativeResumeFullscreen) {
+        // Flutter may have stopped painting while the native Activity was in
+        // front. Paint the fullscreen starting frame before shrinking it.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && materialsActive) _finishNativeResumeReturn();
+        });
+      }
       _resumeForeground?.complete();
       _resumeForeground = null;
     }
@@ -2106,7 +2118,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   @override
   Widget build(BuildContext context) {
-    ControllerNavigation.suspend(context, demoFullscreen || _hostResumeOrigin != null);
+    ControllerNavigation.suspend(context, demoFullscreen || _hostResumeOrigin != null || _nativeResumeFullscreen);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
       actions: {
@@ -2225,7 +2237,6 @@ class _EchoScreenState extends State<EchoScreen>
       final originExpanded = _hostExpanded;
       final selected = games.where((game) => game.id == detailGameId).firstOrNull ??
           (_detailGameSnapshot?.id == detailGameId ? _detailGameSnapshot : null);
-      final fullscreenGame = demoFullscreen && selected == null ? demoSession : null;
       final hostModal = originExpanded &&
           (_hostOperation == null || ControllerNavigation.activeOf(context));
       final covered = launching != null || hostModal || selected != null || _hostResumeOrigin != null;
@@ -2253,6 +2264,8 @@ class _EchoScreenState extends State<EchoScreen>
           closeLaunch();
         } else if (demoFullscreen) {
           minimizeDemoSession();
+        } else if (_nativeResumeFullscreen) {
+          _finishNativeResumeReturn();
         } else if (launching != null) {
           if (demo || _hostOperation != null) closeLaunch();
         } else if (originExpanded) {
@@ -2303,11 +2316,41 @@ class _EchoScreenState extends State<EchoScreen>
                   : const Center(child: CircularProgressIndicator()),
             ))))),
           ),
-          if (fullscreenGame != null)
-            Positioned.fromRect(
-              rect: window.viewport,
-              child: androidGamePage(fullscreenGame, null, window.primary, fullscreenOnly: true),
-            ),
+          if (selected != null)
+            Positioned.fill(key: const ValueKey('android-game-detail'), child: AnimatedBuilder(
+              animation: gamePageAnimation,
+              child: Stack(children: [
+                Positioned.fill(child: ColoredBox(color: EchoColors.of(context).ink)),
+                Positioned.fromRect(
+                  rect: window.viewport,
+                  child: androidGamePage(selected, quality!, window.primary),
+                ),
+              ]),
+              builder: (context, child) {
+                final progress = androidExpandCurve.transform(gamePageAnimation.value);
+                final source = gamePageSource;
+                final destination = gamePageDestination;
+                final coverTravels = source != null && destination != null && progress < 1;
+                return Stack(fit: StackFit.expand, children: [
+                  ClipRect(
+                    clipper: coverTravels
+                        ? _GamePageReveal(Rect.lerp(source, window.viewport, progress)!)
+                        : null,
+                    child: Opacity(opacity: progress, child: child),
+                  ),
+                  if (coverTravels) Positioned.fromRect(
+                    rect: _travellingCoverBounds(source, destination, progress),
+                    child: IgnorePointer(child: Opacity(
+                      opacity: 1 - const Interval(.8, 1).transform(progress),
+                      child: GameCover(
+                        key: const ValueKey('travelling-game-cover'),
+                        game: selected,
+                      ),
+                    )),
+                  ),
+                ]);
+              },
+            )),
           if (_hostResumeOrigin case final source?) ...[
             if (originExpanded) Positioned.fill(child: AnimatedBuilder(
               animation: _resumeAnimation,
@@ -2353,41 +2396,6 @@ class _EchoScreenState extends State<EchoScreen>
               child: FocusScope(autofocus: true, child: launchOverlay(launching!)),
             ),
           ),
-          if (selected != null)
-            Positioned.fill(child: AnimatedBuilder(
-              animation: gamePageAnimation,
-              child: Stack(children: [
-                Positioned.fill(child: ColoredBox(color: EchoColors.of(context).ink)),
-                Positioned.fromRect(
-                  rect: window.viewport,
-                  child: androidGamePage(selected, quality!, window.primary),
-                ),
-              ]),
-              builder: (context, child) {
-                final progress = androidExpandCurve.transform(gamePageAnimation.value);
-                final source = gamePageSource;
-                final destination = gamePageDestination;
-                final coverTravels = source != null && destination != null && progress < 1;
-                return Stack(fit: StackFit.expand, children: [
-                  ClipRect(
-                    clipper: coverTravels
-                        ? _GamePageReveal(Rect.lerp(source, window.viewport, progress)!)
-                        : null,
-                    child: Opacity(opacity: progress, child: child),
-                  ),
-                  if (coverTravels) Positioned.fromRect(
-                    rect: _travellingCoverBounds(source, destination, progress),
-                    child: IgnorePointer(child: Opacity(
-                      opacity: 1 - const Interval(.8, 1).transform(progress),
-                      child: GameCover(
-                        key: const ValueKey('travelling-game-cover'),
-                        game: selected,
-                      ),
-                    )),
-                  ),
-                ]);
-              },
-            )),
         ])),
       );
       }))),
@@ -3092,9 +3100,7 @@ class _EchoScreenState extends State<EchoScreen>
         : content;
   }
 
-  Widget androidGamePage(Game game, Future<StreamFormat>? quality, Rect inlinePane, {
-    bool fullscreenOnly = false,
-  }) {
+  Widget androidGamePage(Game game, Future<StreamFormat>? quality, Rect inlinePane) {
     final live = demoSession?.id == game.id;
     return FocusScope(
       key: ValueKey('android-game-page-${game.id}'),
@@ -3104,7 +3110,7 @@ class _EchoScreenState extends State<EchoScreen>
           future: quality,
           builder: (context, snapshot) {
             final format = (live ? demoSessionFormat : null) ?? snapshot.data;
-            final fullscreen = live && demoFullscreen;
+            final fullscreen = live && demoFullscreen || _nativeResumeFullscreen;
             final aspect = format?.aspectRatio ?? 16 / 9;
             final screen = resolutionSettings.activeGeometry;
             Rect fullscreenVideo(Size viewport) => screen?.fitViewport(viewport, aspect,
@@ -3130,7 +3136,7 @@ class _EchoScreenState extends State<EchoScreen>
                 });
               } : null,
               fullscreenVideoBounds: fullscreen ? fullscreenVideo : null,
-              artwork: fullscreenOnly ? null : GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
+              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,
@@ -3145,7 +3151,7 @@ class _EchoScreenState extends State<EchoScreen>
                 onToggle: fullscreen ? minimizeDemoSession : openInlineFullscreen,
               ) : null,
               detailLayout: geometry,
-              details: fullscreenOnly ? const SizedBox.shrink() : AmbientSpill(
+              details: AmbientSpill(
                 key: ValueKey('ambient-${game.id}'),
                 gameId: game.id,
                 artwork: displayedArtwork,
@@ -3163,8 +3169,9 @@ class _EchoScreenState extends State<EchoScreen>
               keepArtworkSize: true,
               inlinePane: inlinePane,
               artworkBoundsKey: inlineArtworkKey,
-              instantFullscreen: fullscreenOnly || initialLaunchPhase != null,
-              onVideoPainted: fullscreenOnly && _hostResumeOrigin != null
+              instantFullscreen: initialLaunchPhase != null,
+              coverArtwork: _nativeResumeFullscreen,
+              onVideoPainted: _resumeVideoPaint != null
                   ? () {
                       final ready = _resumeVideoPaint;
                       if (ready != null && !ready.isCompleted) ready.complete();
@@ -3536,6 +3543,7 @@ class _EchoScreenState extends State<EchoScreen>
     final source = fromHost && androidLayout
         ? artworkBounds(_hostPanelKey, launchViewportKey) : null;
     final morph = source != null;
+    final returnToDetails = fromHost && androidLayout;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final session = _knownHostGame ?? nativeOriginSession;
     final original = library;
@@ -3570,9 +3578,13 @@ class _EchoScreenState extends State<EchoScreen>
         if (morph) {
           final ready = _resumeVideoPaint = Completer<void>();
           if (!demoMotion.isAnimating) demoMotion.repeat();
-          setState(() => demoFullscreen = true);
+          setState(() {
+            _prepareResumedDetails(game);
+            demoFullscreen = true;
+          });
           await ready.future;
         } else if (androidLayout) {
+          if (returnToDetails) setState(() => _prepareResumedDetails(game));
           openInlineFullscreen();
         } else {
           openDemoFullscreen(null);
@@ -3584,10 +3596,13 @@ class _EchoScreenState extends State<EchoScreen>
       if (!morph || await resumeNativeOriginSession(native, checkOnly: true)) {
         await cover;
         if (!mounted || selectedOrigin != native.hostUuid) return;
-        if (await resumeNativeOriginSession(native, seamlessHandoff: morph)) {
+        _nativeResumeHandoff = returnToDetails;
+        if (await resumeNativeOriginSession(native, seamlessHandoff: returnToDetails)) {
           succeeded = true;
           return;
         }
+        _nativeResumeHandoff = false;
+        _nativeResumeReturned = false;
       }
       final confirmed = await probeOrigin(native.hostUuid);
       if (!mounted || selectedOrigin != native.hostUuid) return;
@@ -3597,6 +3612,7 @@ class _EchoScreenState extends State<EchoScreen>
       final quality = await effectiveStreamFormat(game);
       await cover;
       if (!mounted || selectedOrigin != native.hostUuid) return;
+      _nativeResumeHandoff = returnToDetails;
       final connected = await launchStream(settings, original, game,
         resolution: (quality.width, quality.height),
         useCameraCutout: resolutionSettings.useCameraCutout,
@@ -3628,7 +3644,15 @@ class _EchoScreenState extends State<EchoScreen>
           }
         }
         if (mounted) {
+          final nativeReturn = succeeded && !demo && returnToDetails;
+          final alreadyReturned = _nativeResumeReturned;
           setState(() {
+            _nativeResumeHandoff = false;
+            _nativeResumeReturned = false;
+            if (nativeReturn) {
+              _prepareResumedDetails(game);
+              _nativeResumeFullscreen = !reduceMotion;
+            }
             _hostResumeOrigin = null;
             _hostResumeFocus = null;
             _resumeVideoPaint = null;
@@ -3639,6 +3663,13 @@ class _EchoScreenState extends State<EchoScreen>
               if (detailGameId == game.id) showLaunchError(game, "Couldn't resume");
             }
           });
+          if (nativeReturn) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (alreadyReturned) _finishNativeResumeReturn();
+              if (reduceMotion) _restoreInlineGameFocus();
+            });
+          }
           if (morph && !succeeded) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted || !ControllerNavigation.activeOf(context)) return;
@@ -3651,6 +3682,33 @@ class _EchoScreenState extends State<EchoScreen>
           }
         }
       }
+    }
+  }
+
+  // Install the inline destination behind fullscreen before the user backs out.
+  // Start at the settled game-page geometry, skipping the library cover motion.
+  void _prepareResumedDetails(Game game) {
+    unawaited(catalog.loadGame(game));
+    returnFocus = gameCardFocus(game.id);
+    detailGameId = game.id;
+    _detailGameSnapshot = game;
+    detailFromCompactSearch = false;
+    detailQuality = null;
+    gamePageSource = null;
+    gamePageDestination = null;
+    gamePageAnimation.value = 1;
+  }
+
+  void _finishNativeResumeReturn() {
+    if (!_nativeResumeFullscreen) return;
+    setState(() {
+      _nativeResumeFullscreen = false;
+      _minimizingGame = !MediaQuery.disableAnimationsOf(context);
+    });
+    if (!_minimizingGame) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _restoreInlineGameFocus();
+      });
     }
   }
 

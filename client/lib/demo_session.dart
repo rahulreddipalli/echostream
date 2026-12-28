@@ -120,6 +120,7 @@ class InlineGamePlayer extends StatelessWidget {
     this.inlinePane,
     this.artworkBoundsKey,
     this.instantFullscreen = false,
+    this.coverArtwork = false,
     this.onVideoPainted,
     this.fullscreenVideoBounds,
     this.onTransitionEnd,
@@ -140,6 +141,7 @@ class InlineGamePlayer extends StatelessWidget {
   final Rect? inlinePane;
   final GlobalKey? artworkBoundsKey;
   final bool instantFullscreen;
+  final bool coverArtwork;
   final VoidCallback? onVideoPainted;
   final Rect Function(Size)? fullscreenVideoBounds;
   final VoidCallback? onTransitionEnd;
@@ -182,6 +184,7 @@ class InlineGamePlayer extends StatelessWidget {
                     child: _PlayerLayers(
                       artwork: artwork,
                       skipArtworkFade: instantFullscreen,
+                      coverArtwork: coverArtwork,
                       video: video == null
                           ? null
                           : _VideoPaintSignal(
@@ -240,12 +243,14 @@ class _PlayerLayers extends StatefulWidget {
       required this.video,
       required this.aspectRatio,
       required this.skipArtworkFade,
+      required this.coverArtwork,
       this.videoBounds});
 
   final Widget? artwork;
   final Widget? video;
   final double aspectRatio;
   final bool skipArtworkFade;
+  final bool coverArtwork;
   final Rect Function(Size)? videoBounds;
 
   @override
@@ -285,7 +290,7 @@ class _PlayerLayersState extends State<_PlayerLayers> {
       if (widget.artwork != null)
         IgnorePointer(
           child: AnimatedOpacity(
-            opacity: widget.video == null ? 1 : 0,
+            opacity: widget.video == null && !widget.coverArtwork ? 1 : 0,
             duration: reducedMotion || widget.skipArtworkFade
                 ? Duration.zero
                 : const Duration(milliseconds: 500),

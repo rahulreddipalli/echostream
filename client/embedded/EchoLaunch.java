@@ -40,6 +40,7 @@ import io.flutter.plugin.common.MethodChannel;
 public final class EchoLaunch {
     public static final String RESUME_ONLY = "com.nightshift.echo.RESUME_ONLY";
     public static final String HOST_RESUME = "com.nightshift.echo.HOST_RESUME";
+    private static final String RETURN_TO_DETAIL = "com.nightshift.echo.RETURN_TO_DETAIL";
     private static final String EXTRA = "com.nightshift.echo.LAUNCH_ATTEMPT";
     private static final String ARTWORK = "com.nightshift.echo.LAUNCH_ARTWORK";
     private static final String CINEMATIC = "com.nightshift.echo.CINEMATIC_LAUNCH";
@@ -118,6 +119,7 @@ public final class EchoLaunch {
             ActivityManager.RecentTaskInfo info = task.getTaskInfo();
             if ((Build.VERSION.SDK_INT >= 29 ? info.taskId : info.id) == active.getTaskId() && active.getComponentName().equals(info.topActivity)) {
                 if (!checkOnly) {
+                    if (seamlessHandoff) active.getIntent().putExtra(RETURN_TO_DETAIL, true);
                     task.moveToFront();
                     if (seamlessHandoff) caller.overridePendingTransition(0, 0);
                 }
@@ -362,14 +364,22 @@ public final class EchoLaunch {
                 (Build.VERSION.SDK_INT >= 26 && activity.isInPictureInPictureMode())) return false;
             closing = true;
             overlay.animate().cancel();
-            if (cinematic) {
+            final boolean detailHandoff = hostResume ||
+                activity.getIntent().getBooleanExtra(RETURN_TO_DETAIL, false);
+            if (detailHandoff) {
+                overlay.setBackgroundColor(Color.BLACK);
+                overlay.setImageDrawable(null);
+            } else if (cinematic) {
                 overlay.setBackgroundColor(0xff101726);
                 overlay.setImageBitmap(artworkBitmap);
             }
             overlay.setVisibility(View.VISIBLE);
-            overlay.animate().alpha(1).setDuration(duration)
+            overlay.animate().alpha(1).setDuration(detailHandoff ? 130 : duration)
                 .setInterpolator(new AccelerateDecelerateInterpolator())
-                .withEndAction(finish).start();
+                .withEndAction(() -> {
+                    finish.run();
+                    if (detailHandoff) activity.overridePendingTransition(0, 0);
+                }).start();
             return true;
         }
 

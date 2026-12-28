@@ -474,11 +474,33 @@ void main() {
       expect(tester.widget<DemoScene>(scene).motion, same(motion));
     }
 
+    Future<void> expectReturnToDetails({required bool useMinimizeControl}) async {
+      final fullscreenPage = tester.element(page);
+      final fullscreenScene = tester.element(scene);
+      if (useMinimizeControl) {
+        await tester.tapAt(tester.getCenter(player));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
+      } else {
+        await tester.binding.handlePopRoute();
+      }
+      await tester.pump();
+      await tester.pump(InlineGamePlayer.transitionDuration ~/ 2);
+      expect(tester.getRect(player).height, inExclusiveRange(inline.height, 900));
+      await tester.pump(InlineGamePlayer.transitionDuration);
+      expect(tester.getRect(player), inline);
+      expect(tester.element(page), same(fullscreenPage));
+      expect(tester.element(scene), same(fullscreenScene));
+      expect(libraryBack.hitTestable(), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('game-detail-title'))).data,
+        'Cyberpunk 2077');
+      expect(find.text('Close game'), findsOneWidget);
+    }
+
     await expectHostResume();
-    await tester.tapAt(tester.getCenter(player));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('preview-viewport-toggle')));
-    await tester.pump();
+    await expectReturnToDetails(useMinimizeControl: true);
+    await tester.binding.handlePopRoute();
+    await finishGamePageMotion(tester);
     expect(page, findsNothing);
     expect(runningCard.hitTestable(), findsOneWidget);
 
@@ -487,16 +509,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Close game'), findsOneWidget);
     await expectHostResume(rotate: true);
-    await tester.binding.handlePopRoute();
-    await tester.pump();
-    expect(page, findsNothing);
-    expect(runningCard.hitTestable(), findsOneWidget);
-    await tester.tap(portrait);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(portrait);
-    await finishGamePageMotion(tester);
-    expect(tester.getRect(player), inline);
+    await expectReturnToDetails(useMinimizeControl: false);
 
     await tester.tapAt(tester.getCenter(player));
     await tester.pump();
