@@ -400,9 +400,18 @@ class _SettingsFocusPageState extends State<_SettingsFocusPage> {
       if (!mounted || !widget.isCurrent() || !node.hasPrimaryFocus) return;
       final target = node.context;
       if (target == null || !target.mounted) return;
-      Scrollable.ensureVisible(target, alignment: .5,
-        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : ControllerNavigation.focusMoveDuration,
-        curve: Curves.easeOutCubic);
+      final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : ControllerNavigation.focusMoveDuration;
+      if (ControllerRevealStart.contains(target)) {
+        final position = Scrollable.maybeOf(target, axis: Axis.vertical)?.position;
+        if (position != null && position.hasContentDimensions) {
+          if (duration == Duration.zero) position.jumpTo(position.minScrollExtent);
+          else unawaited(position.animateTo(position.minScrollExtent,
+            duration: duration, curve: Curves.easeOutCubic));
+        }
+      } else {
+        Scrollable.ensureVisible(target, alignment: .5,
+          duration: duration, curve: Curves.easeOutCubic);
+      }
     });
   }
 
@@ -423,6 +432,20 @@ class _SettingsFocusPageState extends State<_SettingsFocusPage> {
         best = node;
         distance = delta;
         horizontal = dx;
+      }
+    }
+    if (best == null && direction == TraversalDirection.up &&
+        ControllerRevealStart.contains(current.context)) {
+      final position = Scrollable.maybeOf(current.context!, axis: Axis.vertical)?.position;
+      if (position != null && position.hasContentDimensions &&
+          position.pixels > position.minScrollExtent + .5) {
+        if (MediaQuery.disableAnimationsOf(context)) {
+          position.jumpTo(position.minScrollExtent);
+        } else {
+          unawaited(position.animateTo(position.minScrollExtent,
+            duration: ControllerNavigation.focusMoveDuration, curve: Curves.easeOutCubic));
+        }
+        return true;
       }
     }
     best?.requestFocus();

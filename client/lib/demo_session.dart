@@ -120,6 +120,7 @@ class InlineGamePlayer extends StatelessWidget {
     this.instantFullscreen = false,
     this.onVideoPainted,
     this.fullscreenVideoBounds,
+    this.onTransitionEnd,
   });
 
   static const transitionDuration = Duration(milliseconds: 320);
@@ -139,6 +140,7 @@ class InlineGamePlayer extends StatelessWidget {
   final bool instantFullscreen;
   final VoidCallback? onVideoPainted;
   final Rect Function(Size)? fullscreenVideoBounds;
+  final VoidCallback? onTransitionEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +149,7 @@ class InlineGamePlayer extends StatelessWidget {
             ? Duration.zero
             : transitionDuration;
     return TweenAnimationBuilder<double>(
+      onEnd: onTransitionEnd,
       tween: Tween(end: fullscreen ? 1 : 0),
       duration: duration,
       curve: Curves.easeInOutCubic,

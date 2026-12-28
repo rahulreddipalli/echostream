@@ -341,6 +341,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(width).enabled, isFalse);
     expect(tester.getSize(preview).aspectRatio, closeTo(16 / 9, .01));
+    final originalPreview = tester.getSize(preview);
+    final savedWidth = tester.widget<TextField>(width).controller!.text;
+    final savedHeight = tester.widget<TextField>(height).controller!.text;
+    await tester.tap(find.text('Portrait'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(preview).width, lessThan(originalPreview.width));
+    expect(tester.widget<TextField>(width).controller!.text, savedWidth);
+    expect(tester.widget<TextField>(height).controller!.text, savedHeight);
+    expect(tester.getSize(preview).aspectRatio, closeTo(16 / 9, .01));
+    await tester.tap(find.text('Landscape'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(preview), originalPreview);
     expect(tester.getSize(width).width, tester.getSize(height).width);
     final segments = find.byType(SegmentedButton<StreamRatio>);
     expect(segments, findsOneWidget);

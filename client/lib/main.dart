@@ -164,6 +164,12 @@ class _EchoScreenState extends State<EchoScreen>
   final searchFocus = FocusNode(debugLabel: 'Library search');
   final searchFieldKey = GlobalKey();
   double? searchReturnOffset;
+  ({FocusNode? focus, double offset, double? x, String query})? _searchShortcutReturn;
+  bool _restoringSearch = false;
+  int _libraryMoveGeneration = 0;
+  bool _offscreenGridMove = false;
+  bool _minimizingGame = false;
+  FocusNode? _inlineFocusBeforeFullscreen;
   bool detailFromCompactSearch = false;
   HostSettings settings = const HostSettings();
   Library? library;
@@ -270,7 +276,7 @@ class _EchoScreenState extends State<EchoScreen>
     search.addListener(() {
       if (!mounted) return;
       final active = search.text.trim().isNotEmpty;
-      if (androidLayout && active && !searchActive && libraryScroll.hasClients) {
+      if (androidLayout && active && !searchActive && !_restoringSearch && libraryScroll.hasClients) {
         searchReturnOffset ??= libraryScroll.offset;
         libraryScroll.jumpTo(0);
       }
@@ -393,7 +399,10 @@ class _EchoScreenState extends State<EchoScreen>
     if (!loaded) return;
     if (active) {
       _measureResolutionDisplay();
-      if (detailGameId == null && !demoFullscreen) restoreGameFocus();
+      if (detailGameId == null && !demoFullscreen &&
+          FocusManager.instance.primaryFocus is FocusScopeNode &&
+          _searchShortcutReturn == null && !searchFocus.hasFocus &&
+          !ControllerTextField.hasNavigationFocus(searchFocus)) restoreGameFocus();
       if (page == EchoPage.origin && embeddedStreaming && !demo) unawaited(beginDiscovery());
       if (!busy && !demo) unawaited(sync());
     } else {
@@ -1132,11 +1141,17 @@ class _EchoScreenState extends State<EchoScreen>
   FocusNode gameCardFocus(String id) =>
       gameFocus.putIfAbsent(id, () => FocusNode(debugLabel: 'Game $id'));
 
-  void restoreGameFocus({bool scrollIntoView = true}) {
+  void restoreGameFocus({bool scrollIntoView = true, bool fromDetails = false}) {
     final focus = returnFocus;
     if (focus == null || launching != null) return;
+    final source = FocusManager.instance.primaryFocus;
+    final generation = _libraryMoveGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || launching != null || settingsOpen || page != EchoPage.library) return;
+      if (!mounted || launching != null || settingsOpen || page != EchoPage.library ||
+          generation != _libraryMoveGeneration || _searchShortcutReturn != null ||
+          searchFocus.hasFocus || ControllerTextField.hasNavigationFocus(searchFocus) ||
+          (!fromDetails && FocusManager.instance.primaryFocus != source &&
+           FocusManager.instance.primaryFocus is! FocusScopeNode)) return;
       final focusContext = focus.context;
       if (focusContext != null && focus.canRequestFocus) {
         focus.requestFocus();
@@ -1174,11 +1189,12 @@ class _EchoScreenState extends State<EchoScreen>
       returnFocus = libraryCoverBounds(id) == null ? null : gameCardFocus(id);
       setState(() {
         detailGameId = null;
+        _minimizingGame = false;
         detailQuality = null;
         gamePageSource = null;
         gamePageDestination = null;
       });
-      restoreGameFocus(scrollIntoView: !keepLibraryPosition);
+      restoreGameFocus(scrollIntoView: !keepLibraryPosition, fromDetails: true);
     }
 
     if (duration == Duration.zero || gamePageAnimation.value == 0) {
@@ -1191,6 +1207,7 @@ class _EchoScreenState extends State<EchoScreen>
       gamePageSource = source;
       gamePageDestination = destination;
     });
+    ControllerNavigation.hideIndicator(context, true);
     gamePageAnimation.animateBack(0, duration: duration * gamePageAnimation.value).then((_) => finish());
   }
 
@@ -1221,7 +1238,9 @@ class _EchoScreenState extends State<EchoScreen>
           setState(() {
             gamePageDestination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
           });
-          gamePageAnimation.animateTo(1, duration: duration);
+          gamePageAnimation.animateTo(1, duration: duration).then((_) {
+            if (mounted && detailGameId == game.id) setState(() {});
+          });
         });
       }
       return;
@@ -1342,10 +1361,82 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  bool get _hideLibraryIndicator => _offscreenGridMove || _minimizingGame ||
+      (androidLayout && detailGameId != null && gamePageAnimation.value < 1);
+
+  void _cancelLibraryMove() {
+    _libraryMoveGeneration++;
+    if (_movingGridFocus && libraryScroll.hasClients) {
+      final position = libraryScroll.position;
+      position.jumpTo(position.pixels);
+    }
+    _movingGridFocus = false;
+    _offscreenGridMove = false;
+    ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
+  }
+
+  void _openControllerSearch() {
+    if (androidLayout && libraryScroll.hasClients &&
+        !ControllerTextField.hasNavigationFocus(searchFocus)) {
+      final focused = FocusManager.instance.primaryFocus;
+      _cancelLibraryMove();
+      _searchShortcutReturn = (focus: focused, offset: libraryScroll.offset,
+        x: _focusCenter(focused)?.dx, query: search.text);
+    }
+    ControllerTextField.focusForNavigation(searchFocus, reveal: !androidLayout);
+  }
+
+  bool _returnFromControllerSearch() {
+    final previous = _searchShortcutReturn;
+    if (previous == null || !ControllerTextField.hasNavigationFocus(searchFocus)) return false;
+    _searchShortcutReturn = null;
+    _cancelLibraryMove();
+    final generation = _libraryMoveGeneration;
+    searchFocus.unfocus();
+    unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+    _restoringSearch = true;
+    search.text = previous.query;
+    _restoringSearch = false;
+    setState(() => searchReturnOffset = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || generation != _libraryMoveGeneration || !libraryScroll.hasClients) return;
+      final source = FocusManager.instance.primaryFocus;
+      final position = libraryScroll.position;
+      final destination = previous.offset.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+      await _scrollLibraryTo(position, destination);
+      if (!mounted || generation != _libraryMoveGeneration || detailGameId != null ||
+          page != EchoPage.library || settingsOpen ||
+          (FocusManager.instance.primaryFocus != source &&
+           FocusManager.instance.primaryFocus is! FocusScopeNode)) return;
+      final old = previous.focus;
+      final games = filteredGames();
+      final isOldGame = gameFocus.containsValue(old);
+      if (old is! FocusScopeNode && _focusCenter(old) != null &&
+          (!isOldGame || games.any((game) => gameFocus[game.id] == old))) {
+        old!.requestFocus();
+        return;
+      }
+      final nearest = _nearestLibraryControl(games.map((game) => gameCardFocus(game.id)), previous.x);
+      (nearest ?? _allGamesFocus).requestFocus();
+    });
+    return true;
+  }
+
+  Future<void> _scrollLibraryTo(ScrollPosition position, double destination) async {
+    if ((destination - position.pixels).abs() <= .5) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      position.jumpTo(destination);
+    } else {
+      await position.animateTo(destination, duration: ControllerNavigation.focusMoveDuration,
+        curve: Curves.easeOutCubic);
+    }
+    if (mounted) await WidgetsBinding.instance.endOfFrame;
+  }
+
   bool _movingGridFocus = false;
 
   bool _moveGridFocus(TraversalDirection direction, List<Game> games, int index,
-      int columns, double stride, double columnStride, EdgeInsets insets) {
+      int columns, double stride, double columnStride, double gridStart, double cardHeight, EdgeInsets insets) {
     if (_movingGridFocus) return true;
     final column = index % columns;
     final row = index ~/ columns;
@@ -1368,43 +1459,43 @@ class _EchoScreenState extends State<EchoScreen>
     }
     if (target != index) {
       unawaited(_focusGridGame(games[index].id, games[target].id,
-        Offset((target % columns - column) * columnStride, (target ~/ columns - row) * stride), insets));
+        Offset((target % columns - column) * columnStride, (target ~/ columns - row) * stride),
+        gridStart + (target ~/ columns) * stride, cardHeight, insets));
     }
     return true;
   }
 
-  Future<void> _focusGridGame(String source, String target, Offset itemDelta, EdgeInsets insets) async {
+  Future<void> _focusGridGame(String source, String target, Offset itemDelta,
+      double rowTop, double cardHeight, EdgeInsets insets) async {
     final current = gameFocus[source]?.context;
     if (current == null) return;
     final position = Scrollable.maybeOf(current, axis: Axis.vertical)?.position;
-    final cover = libraryCoverKeys[source]?.currentContext?.findRenderObject();
     final focus = gameCardFocus(target);
-    if (position == null || !position.hasContentDimensions ||
-        cover is! RenderBox || !cover.hasSize) return;
-    final viewport = RenderAbstractViewport.maybeOf(cover);
-    if (viewport is! RenderBox) return;
-    final viewportBox = viewport as RenderBox;
-    final coverCenter = viewportBox.globalToLocal(cover.localToGlobal(cover.size.center(Offset.zero))).dy;
-    final visibleCenter = (viewportBox.size.height + insets.top - insets.bottom) / 2;
-    final offset = position.pixels + coverCenter + itemDelta.dy
-        + GameCard.footerHeight(current) / 2 - visibleCenter;
+    if (position == null || !position.hasContentDimensions) return;
+    final visibleCenter = (position.viewportDimension + insets.top - insets.bottom) / 2;
+    final offset = rowTop + cardHeight / 2 - visibleCenter;
     final destination = offset.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+    final fullyVisible = rowTop >= position.pixels + insets.top - .5 &&
+        rowTop + cardHeight <= position.pixels + position.viewportDimension - insets.bottom + .5;
+    final generation = ++_libraryMoveGeneration;
     _movingGridFocus = true;
     ValueChanged<FocusNode?>? finishMotion;
     FocusNode? destinationFocus;
     try {
-      if (itemDelta.dy != 0 && (destination - position.pixels).abs() > .5) {
-        if (MediaQuery.disableAnimationsOf(current)) {
-          position.jumpTo(destination);
-        } else {
+      if ((itemDelta.dy != 0 || !fullyVisible) && (destination - position.pixels).abs() > .5) {
+        final targetCover = libraryCoverKeys[target]?.currentContext?.findRenderObject();
+        if (targetCover is RenderBox && targetCover.attached && targetCover.hasSize &&
+            !MediaQuery.disableAnimationsOf(current)) {
           finishMotion = ControllerNavigation.followGridScroll(current, position, destination, itemDelta);
-          await position.animateTo(destination, duration: ControllerNavigation.focusMoveDuration,
-            curve: Curves.easeOutCubic);
+        } else if (targetCover is! RenderBox || !targetCover.hasSize) {
+          _offscreenGridMove = true;
+          ControllerNavigation.hideIndicator(context, true);
         }
-        await WidgetsBinding.instance.endOfFrame;
+        await _scrollLibraryTo(position, destination);
       }
-      if (mounted && current.mounted && ControllerNavigation.activeOf(current) &&
+      if (mounted && generation == _libraryMoveGeneration && current.mounted && ControllerNavigation.activeOf(current) &&
           page != EchoPage.origin && detailGameId == null && !settingsOpen &&
+          filteredGames().any((game) => game.id == target) &&
           FocusManager.instance.primaryFocus == gameFocus[source] &&
           focus.context != null && focus.canRequestFocus) {
         destinationFocus = focus;
@@ -1412,7 +1503,11 @@ class _EchoScreenState extends State<EchoScreen>
       }
     } finally {
       finishMotion?.call(destinationFocus);
-      _movingGridFocus = false;
+      if (mounted && generation == _libraryMoveGeneration) {
+        _movingGridFocus = false;
+        _offscreenGridMove = false;
+        ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
+      }
     }
   }
 
@@ -1422,7 +1517,7 @@ class _EchoScreenState extends State<EchoScreen>
         (page == EchoPage.library || page == EchoPage.favorites);
     switch (command) {
       case ControllerCommand.search:
-        if (inLibrary && !_hostControllerActive) ControllerTextField.focusForNavigation(searchFocus);
+        if (inLibrary && !_hostControllerActive) _openControllerSearch();
       case ControllerCommand.settings:
         if (androidLayout && page != EchoPage.origin) {
           final game = games.where((item) => item.id == detailGameId).firstOrNull;
@@ -1458,6 +1553,7 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   Widget build(BuildContext context) {
     ControllerNavigation.suspend(context, demoFullscreen);
+    ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
       actions: {
         ControllerCommandIntent: CallbackAction<ControllerCommandIntent>(
@@ -2008,13 +2104,20 @@ class _EchoScreenState extends State<EchoScreen>
     final previous = searchReturnOffset;
     setState(() => searchReturnOffset = null);
     search.clear();
+    final generation = _libraryMoveGeneration;
     if (previous != null) WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !libraryScroll.hasClients) return;
+      if (!mounted || generation != _libraryMoveGeneration || !libraryScroll.hasClients ||
+          _searchShortcutReturn != null) return;
       libraryScroll.jumpTo(previous.clamp(0.0, libraryScroll.position.maxScrollExtent));
     });
   }
 
-  Widget searchField({bool compact = false}) => ControllerTextField(
+  Widget searchField({bool compact = false}) => Actions(
+    actions: {
+      ControllerSearchReturnIntent: CallbackAction<ControllerSearchReturnIntent>(
+        onInvoke: (_) => _returnFromControllerSearch()),
+    },
+    child: ControllerTextField(
     key: searchFieldKey,
     shortcut: _hostControllerActive ? null : 'Y',
     controller: search,
@@ -2036,7 +2139,7 @@ class _EchoScreenState extends State<EchoScreen>
     ),
     textInputAction: TextInputAction.search,
     onSubmitted: (_) => searchFocus.unfocus(),
-  );
+  ));
 
   Widget compactLibrarySearch(List<Game> results) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -2151,7 +2254,8 @@ class _EchoScreenState extends State<EchoScreen>
         onInvoke: (intent) {
           final destination = routes[intent.direction];
           if (destination == searchFocus) {
-            ControllerTextField.focusForNavigation(searchFocus);
+            _cancelLibraryMove();
+            ControllerTextField.focusForNavigation(searchFocus, reveal: !androidLayout);
             return true;
           }
           if (destination == _librarySettingsFocus) {
@@ -2159,7 +2263,12 @@ class _EchoScreenState extends State<EchoScreen>
             return true;
           }
           if (destination != null) {
-            unawaited(_revealLibraryTarget(destination.requestFocus));
+            if (intent.direction == TraversalDirection.down &&
+                ControllerTextField.hasNavigationFocus(searchFocus)) {
+              _searchShortcutReturn = null;
+              _cancelLibraryMove();
+            }
+            unawaited(_revealLibraryTarget(destination.requestFocus, headerTarget: destination));
             return true;
           }
           if (intent.direction != TraversalDirection.down || filteredGames().isEmpty) return false;
@@ -2178,24 +2287,26 @@ class _EchoScreenState extends State<EchoScreen>
 
   int _libraryColumns = 1;
 
-  Future<void> _revealLibraryTarget(VoidCallback focus) async {
+  Future<void> _revealLibraryTarget(VoidCallback focus, {FocusNode? headerTarget}) async {
     if (_movingGridFocus || !libraryScroll.hasClients) return;
     final source = FocusManager.instance.primaryFocus;
     final position = libraryScroll.position;
+    final generation = ++_libraryMoveGeneration;
     _movingGridFocus = true;
     try {
-      if (position.pixels != position.minScrollExtent) {
-        if (MediaQuery.disableAnimationsOf(context)) {
-          position.jumpTo(position.minScrollExtent);
-        } else {
-          await position.animateTo(position.minScrollExtent,
-            duration: ControllerNavigation.focusMoveDuration, curve: Curves.easeOutCubic);
-        }
-        await WidgetsBinding.instance.endOfFrame;
-      }
-      if (mounted && FocusManager.instance.primaryFocus == source) focus();
+      final header = headerTarget?.context?.findRenderObject();
+      final searchBox = searchFieldKey.currentContext?.findRenderObject();
+      final visible = header is RenderBox && header.attached && header.hasSize &&
+          searchBox is RenderBox && searchBox.attached && searchBox.hasSize &&
+          header.localToGlobal(Offset.zero).dy >=
+            searchBox.localToGlobal(Offset(0, searchBox.size.height)).dy;
+      if (!visible) await _scrollLibraryTo(position, position.minScrollExtent);
+      if (mounted && generation == _libraryMoveGeneration &&
+          ControllerNavigation.activeOf(context) && page != EchoPage.origin &&
+          detailGameId == null && !settingsOpen &&
+          FocusManager.instance.primaryFocus == source) focus();
     } finally {
-      _movingGridFocus = false;
+      if (generation == _libraryMoveGeneration) _movingGridFocus = false;
     }
   }
 
@@ -2260,9 +2371,10 @@ class _EchoScreenState extends State<EchoScreen>
               _libraryGridEntry(ChoiceChip(label: const Text('All Games'), selected: !favouritesOnly,
                 focusNode: _allGamesFocus, showCheckmark: false,
                 onSelected: (_) => setState(() => favouritesOnly = false)),
-                routes: {TraversalDirection.right: _favouritesFocus}),
+                routes: {TraversalDirection.right: _favouritesFocus, TraversalDirection.up: searchFocus}),
               _libraryGridEntry(favouritesFilter(), routes: {
                 TraversalDirection.left: _allGamesFocus,
+                TraversalDirection.up: searchFocus,
                 TraversalDirection.right: _sortFocus,
               }),
             ]) else const SizedBox.shrink(),
@@ -2316,7 +2428,7 @@ class _EchoScreenState extends State<EchoScreen>
                 focusNode: gameCardFocus(game.id),
                 onDetails: () => detail(game),
                 viewportInsets: insets,
-                onMove: (direction) => _moveGridFocus(direction, filtered, i, columns, extent + 16, coverWidth + gap, insets),
+                onMove: (direction) => _moveGridFocus(direction, filtered, i, columns, extent + 16, coverWidth + gap, constraints.precedingScrollExtent, extent, insets),
               );
             }, childCount: filtered.length, findChildIndexCallback: (key) {
               final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
@@ -2494,6 +2606,13 @@ class _EchoScreenState extends State<EchoScreen>
             return InlineGamePlayer(
               aspectRatio: format?.aspectRatio ?? 16 / 9,
               fullscreen: fullscreen,
+              onTransitionEnd: _minimizingGame ? () {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted || !_minimizingGame) return;
+                  _restoreInlineGameFocus();
+                  setState(() => _minimizingGame = false);
+                });
+              } : null,
               fullscreenVideoBounds: fullscreen ? fullscreenVideo : null,
               artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
@@ -2955,6 +3074,8 @@ class _EchoScreenState extends State<EchoScreen>
 
   void openInlineFullscreen() {
     if (demoSession == null || demoSession?.id != detailGameId || demoDisconnected) return;
+    _inlineFocusBeforeFullscreen = ControllerNavigation.activeOf(context)
+        ? FocusManager.instance.primaryFocus : null;
     FocusManager.instance.primaryFocus?.unfocus();
     if (!demoMotion.isAnimating) demoMotion.repeat();
     setState(() => demoFullscreen = true);
@@ -3055,6 +3176,8 @@ class _EchoScreenState extends State<EchoScreen>
     cinematicSource = null;
     cinematicFromPreview = false;
     demoFullscreen = false;
+    _minimizingGame = false;
+    _inlineFocusBeforeFullscreen = null;
     demoDisconnected = false;
     demoCloseFails = false;
     closingDemoGame = false;
@@ -3071,13 +3194,28 @@ class _EchoScreenState extends State<EchoScreen>
     });
   }
 
+  void _restoreInlineGameFocus() {
+    final previous = _inlineFocusBeforeFullscreen;
+    _inlineFocusBeforeFullscreen = null;
+    if (demoFullscreen || detailGameId == null || !ControllerNavigation.activeOf(context)) return;
+    final target = previous is! FocusScopeNode && _focusCenter(previous) != null
+        ? previous! : _portraitFocus;
+    if (target.context?.mounted == true && target.canRequestFocus) target.requestFocus();
+  }
+
   void minimizeDemoSession() {
+    final animate = androidLayout && demoFullscreen && detailGameId != null &&
+        !MediaQuery.disableAnimationsOf(context);
     if (demoFullscreen) unawaited(setPlayerFullscreen(false));
     setState(() {
+      _minimizingGame = animate;
       cinematicSource = null;
       cinematicFromPreview = false;
       demoFullscreen = false;
       page = EchoPage.library;
+    });
+    if (!animate) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _restoreInlineGameFocus();
     });
   }
 

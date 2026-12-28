@@ -176,16 +176,26 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
         decoration: InputDecoration(labelText: label),
       ));
 
+  Orientation _previewOrientation = Orientation.landscape;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final selected = choice;
-    final display = settings.sizeFor(posture);
+    final landscape = settings.sizeFor(posture);
+    final portrait = _previewOrientation == Orientation.portrait;
+    final geometry = settings.geometryFor(posture);
+    final previewGeometry = portrait && geometry != null
+        ? geometry.forRotation((geometry.rotation + 3) % 4)
+        : geometry;
+    final display = previewGeometry?.full ?? (portrait && landscape != null
+        ? Size(landscape.height, landscape.width) : landscape);
     final effective = this.effective;
     final foldable = settings.activePosture != null;
     final videoAspect = effective == null ? selected.ratio.aspect : effective.$1 / effective.$2;
-    final fit = settings.fittedVideo(posture, videoAspect);
+    final fit = previewGeometry?.fit(videoAspect, includeCutout: _useCameraCutout)
+        ?? (display == null ? null : fitCenteredVideo(Offset.zero & display, videoAspect));
     final occupancy = fit == null || display == null
         ? null
         : (100 * fit.width * fit.height / (display.width * display.height)).round();
@@ -199,8 +209,24 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
                 top: SettingsStyle.headingGap, bottom: SettingsStyle.headingGap),
             child: Text('Resolution', style: SettingsStyle.heading(context)),
           ),
+          ControllerRevealStart(child: SegmentedButton<Orientation>(
+            showSelectedIcon: false,
+            expandedInsets: EdgeInsets.zero,
+            style: SegmentedButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, SettingsStyle.touch),
+              textStyle: theme.textTheme.bodyLarge!.merge(SettingsStyle.radio),
+            ),
+            segments: const [
+              ButtonSegment(value: Orientation.portrait, label: Text('Portrait')),
+              ButtonSegment(value: Orientation.landscape, label: Text('Landscape')),
+            ],
+            selected: {_previewOrientation},
+            onSelectionChanged: (value) => setState(() => _previewOrientation = value.single),
+          )),
+          const SizedBox(height: SettingsStyle.headingGap),
           if (foldable && settings.separate) ...[
-            Center(
+            ControllerRevealStart(child: Center(
                 child: SegmentedButton<DisplayPosture>(
               segments: const [
                 ButtonSegment(
@@ -217,7 +243,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
                   _syncText();
                 });
               },
-            )),
+            ))),
             const SizedBox(height: 12),
           ],
           if (display != null)
@@ -234,7 +260,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
                       final w = limits.maxWidth / display.width;
                       final h = limits.maxHeight / display.height;
                       final video = fit!;
-                      final cutouts = settings.geometryFor(posture)?.cutouts ?? const <Rect>[];
+                      final cutouts = previewGeometry?.cutouts ?? const <Rect>[];
                       return Stack(fit: StackFit.expand, children: [
                         const ColoredBox(color: Colors.black),
                         Positioned.fromRect(

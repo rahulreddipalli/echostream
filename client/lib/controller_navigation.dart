@@ -19,6 +19,21 @@ class ControllerCommandIntent extends Intent {
   final ControllerCommand command;
 }
 
+class ControllerSearchReturnIntent extends Intent {
+  const ControllerSearchReturnIntent();
+}
+
+/// Marks controls whose focus should reveal the start of their settings page.
+class ControllerRevealStart extends InheritedWidget {
+  const ControllerRevealStart({super.key, required super.child});
+
+  static bool contains(BuildContext? context) =>
+      context?.getInheritedWidgetOfExactType<ControllerRevealStart>() != null;
+
+  @override
+  bool updateShouldNotify(ControllerRevealStart oldWidget) => false;
+}
+
 class ControllerGridMoveIntent extends Intent {
   const ControllerGridMoveIntent(this.direction);
   final TraversalDirection direction;
@@ -47,6 +62,10 @@ class ControllerNavigation extends StatefulWidget {
 
   static const focusMoveDuration = Duration(milliseconds: 115);
 
+  static void hideIndicator(BuildContext context, bool hidden) => context
+      .getInheritedWidgetOfExactType<_ControllerState>()
+      ?.hideIndicator(hidden);
+
   static void suspend(BuildContext context, bool value) {
     final scope = context.getInheritedWidgetOfExactType<_ControllerState>();
     scope?.setSuspended(value);
@@ -60,11 +79,13 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   const _ControllerState({
     required ValueNotifier<bool> active,
     required this.setSuspended,
+    required this.hideIndicator,
     required this.followGridScroll,
     required super.child,
   }) : super(notifier: active);
 
   final ValueChanged<bool> setSuspended;
+  final ValueChanged<bool> hideIndicator;
   final ValueChanged<FocusNode?>? Function(ScrollPosition, double, Offset)
       followGridScroll;
 }
@@ -110,6 +131,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   int _repeatCount = 0;
   bool _keyboardVisible = false;
   _InputKind _input = _InputKind.pointer;
+  bool _indicatorHidden = false;
   bool _foreground = true, _suspended = false, _retargetPending = false;
 
   @override
@@ -174,13 +196,23 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     super.dispose();
   }
 
+  void _hideIndicator(bool hidden) {
+    if (_indicatorHidden == hidden) return;
+    _indicatorHidden = hidden;
+    if (hidden) _ring.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncTicker();
+      if (!_indicatorHidden) _focusChanged();
+      _repaint.value++;
+    });
+  }
+
   void _setSuspended(bool value) {
     if (_suspended == value) return;
     _suspended = value;
     if (value) {
       _releaseAll();
-      // Clear controller mode when returning from a separate playback surface.
-      _input = _InputKind.pointer;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _updateVisibility();
@@ -220,6 +252,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
 
   void _syncTicker() {
     if (active.value &&
+        !_indicatorHidden &&
         _ring.target != null &&
         !MediaQuery.disableAnimationsOf(context)) {
       if (!_clock.isAnimating) _clock.repeat();
@@ -315,6 +348,11 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final focus = node is FocusScopeNode
         ? node.traversalDescendants.firstOrNull?.context ?? node.context
         : node?.context;
+    if (button == 'b' &&
+        focus != null &&
+        Actions.maybeFind<ControllerSearchReturnIntent>(focus) != null &&
+        Actions.invoke(focus, const ControllerSearchReturnIntent()) == true)
+      return;
     final field = _ControllerFieldScope.of(node?.context);
     final slider = _ControllerSliderScope.of(node?.context);
     if (field?.editing.hasPrimaryFocus == true) {
@@ -425,7 +463,11 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     if (next == position.pixels) return;
     position.jumpTo(next);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !active.value || node.context == null) return;
+      if (!mounted ||
+          !active.value ||
+          node.context == null ||
+          !node.hasPrimaryFocus ||
+          _suspended) return;
       node.focusInDirection(
           fraction < 0 ? TraversalDirection.up : TraversalDirection.down);
     });
@@ -454,11 +496,11 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   void _focusChanged() {
-    if (!active.value || _retargetPending) return;
+    if (!active.value || _indicatorHidden || _retargetPending) return;
     _retargetPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _retargetPending = false;
-      if (!mounted || !active.value) return;
+      if (!mounted || !active.value || _indicatorHidden) return;
       final node = FocusManager.instance.primaryFocus;
       final surface = _surface.currentContext?.findRenderObject();
       final editing =
@@ -501,6 +543,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   Widget build(BuildContext context) => _ControllerState(
         active: active,
         setSuspended: _setSuspended,
+        hideIndicator: _hideIndicator,
         followGridScroll: _followGridScroll,
         child: Listener(
           onPointerDown: (_) => _setInput(_InputKind.pointer),
@@ -937,13 +980,17 @@ class ControllerTextField extends StatefulWidget {
 
   static final _fields = Expando<_ControllerTextFieldState>();
 
-  static bool focusForNavigation(FocusNode editor) {
+  static bool hasNavigationFocus(FocusNode editor) =>
+      _fields[editor]?.navigation.hasFocus ?? false;
+
+  static bool focusForNavigation(FocusNode editor, {bool reveal = true}) {
     final field = _fields[editor];
     if (field == null || !field.mounted || !field.widget.enabled) return false;
     if (!editor.hasPrimaryFocus) {
       field.navigation.requestFocus();
-      Scrollable.ensureVisible(field.context,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      if (reveal)
+        Scrollable.ensureVisible(field.context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
     }
     return true;
   }
