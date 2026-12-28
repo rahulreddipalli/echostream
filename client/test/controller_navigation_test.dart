@@ -279,6 +279,60 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
   });
 
+  test('segment contour follows the pill ends and keeps the same gap on all sides', () {
+    const group = Rect.fromLTWH(10, 14, 270, 40);
+    for (var slot = 0; slot < 3; slot++) {
+      final target = Rect.fromLTWH(group.left + 90 * slot, 10, 90, 48);
+      final contour = controllerSegmentContour(target, group, 2);
+      expect(contour.outerRect, Rect.fromLTWH(target.left - 2, 12, 94, 44));
+      expect(contour.tlRadiusX, slot == 0 ? 22 : 0);
+      expect(contour.blRadiusY, slot == 0 ? 22 : 0);
+      expect(contour.trRadiusX, slot == 2 ? 22 : 0);
+      expect(contour.brRadiusY, slot == 2 ? 22 : 0);
+    }
+  });
+
+  testWidgets('controller focus stays on the chosen display posture', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final settings = StreamResolutionSettings();
+    await settings.ready;
+    await settings.recordDisplay(const Size(2616, 1140), DisplayPosture.folded);
+    await settings.enableProfiles();
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      builder: (_, child) => ControllerNavigation(navigator: navigator, child: child!),
+      home: Scaffold(body: ListView(children: [
+        StreamResolutionView(settings: settings, artwork: const ColoredBox(color: Colors.blue)),
+      ])),
+    ));
+    await tester.pumpAndSettle();
+
+    final posture = find.byType(SegmentedButton<DisplayPosture>);
+    final unfolded = find.text('Unfolded');
+    final folded = find.text('Folded');
+    expect(find.descendant(of: posture, matching: find.byIcon(Icons.check)), findsNothing);
+    final unfoldFocus = Focus.of(tester.element(unfolded));
+    unfoldFocus.requestFocus();
+    await tester.pumpAndSettle();
+    await _button(tester, 'a');
+    expect(unfoldFocus.hasPrimaryFocus, isTrue);
+    expect(tester.widget<SegmentedButton<DisplayPosture>>(posture).selected,
+        {DisplayPosture.unfolded});
+
+    await _button(tester, 'left');
+    final foldFocus = Focus.of(tester.element(folded));
+    expect(foldFocus.hasPrimaryFocus, isTrue);
+    await _button(tester, 'a');
+    expect(foldFocus.hasPrimaryFocus, isTrue);
+    expect(tester.widget<SegmentedButton<DisplayPosture>>(posture).selected,
+        {DisplayPosture.folded});
+    expect(find.descendant(of: posture, matching: find.byIcon(Icons.check)), findsNothing);
+  });
+
   test('focus contour keeps stadium, circle and asymmetric rounded geometry',
       () {
     const rect = Rect.fromLTWH(0, 0, 120, 40);

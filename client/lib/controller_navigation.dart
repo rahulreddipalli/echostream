@@ -1,6 +1,6 @@
-import 'dart:ui' show ClipOp;
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ClipOp, VertexMode, Vertices;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -598,9 +598,66 @@ RRect controllerComponentContour(
   return radius.toRRect(bounds).scaleRadii();
 }
 
+@visibleForTesting
+RRect controllerSegmentContour(Rect segment, Rect group, double gap) {
+  final radius = Radius.circular(math.max(0, group.height / 2 + gap));
+  final left = (segment.left - group.left).abs() < .5 ? radius : Radius.zero;
+  final right = (segment.right - group.right).abs() < .5 ? radius : Radius.zero;
+  final visible = Rect.fromLTRB(segment.left, group.top, segment.right, group.bottom);
+  return RRect.fromRectAndCorners(visible.inflate(gap),
+    topLeft: left, bottomLeft: left, topRight: right, bottomRight: right,
+  ).scaleRadii();
+}
+
+class _SegmentedFocusGeometry {
+  const _SegmentedFocusGeometry(this.group, this.padding);
+  final RenderBox group;
+  final EdgeInsets padding;
+
+  static _SegmentedFocusGeometry? maybeOf(BuildContext context) {
+    if (context.findAncestorWidgetOfExactType<TextButton>() == null) return null;
+    _SegmentedFocusGeometry? result;
+    context.visitAncestorElements((element) {
+      final control = element.widget;
+      if (control is! SegmentedButton) return true;
+      if (control.direction != Axis.horizontal) return false;
+      final render = element.findRenderObject();
+      if (render is! RenderBox) return false;
+
+      final theme = Theme.of(element);
+      final style = SegmentedButtonTheme.of(element).style?.merge(control.style)
+          ?? control.style;
+      if ((style?.shape?.resolve({}) ?? const StadiumBorder()) is! StadiumBorder) {
+        return false;
+      }
+      final tapTarget = style?.tapTargetSize ?? theme.materialTapTargetSize;
+      final density = (style?.visualDensity ?? theme.visualDensity).baseSizeAdjustment.dy;
+      final text = style?.textStyle?.resolve({}) ?? theme.textTheme.labelLarge;
+      final contentPadding = style?.padding?.resolve({})?.vertical ?? 0;
+      // Material's horizontal SegmentedButton paints inside its padded tap target.
+      final buttonHeight = math.max(40 + density, (text?.fontSize ?? 20) + contentPadding + density * 2);
+      final tapPadding = tapTarget == MaterialTapTargetSize.padded
+          ? math.max(0.0, kMinInteractiveDimension + density - buttonHeight) / 2
+          : 0.0;
+      final exterior = control.expandedInsets ?? EdgeInsets.zero;
+      result = _SegmentedFocusGeometry(
+        render,
+        exterior + EdgeInsets.symmetric(vertical: tapPadding),
+      );
+      return false;
+    });
+    return result;
+  }
+
+  Rect? bounds(RenderBox overlay) {
+    if (!group.attached || !group.hasSize) return null;
+    return padding.deflateRect(overlay.globalToLocal(group.localToGlobal(Offset.zero)) & group.size);
+  }
+}
+
 class _FocusTarget {
   const _FocusTarget(this.node, this.geometry, this.shape, this.route,
-      this.region, this.viewport, this.scrollPosition, this.direction, this.isTrack);
+      this.region, this.viewport, this.scrollPosition, this.direction, this.isTrack, this.segment);
   final FocusNode node;
   final _FocusGeometry? geometry;
   final OutlinedBorder shape;
@@ -610,6 +667,7 @@ class _FocusTarget {
   final ScrollPosition? scrollPosition;
   final TextDirection direction;
   final bool isTrack;
+  final _SegmentedFocusGeometry? segment;
 
   static _FocusTarget? of(FocusNode node, {GlobalKey? track}) {
     final context = node.context;
@@ -666,7 +724,8 @@ class _FocusTarget {
             viewport is RenderBox ? viewport : null,
             scrollable?.position,
             Directionality.of(context),
-            track != null)
+            track != null,
+            track == null ? _SegmentedFocusGeometry.maybeOf(context) : null)
         : null;
   }
 
@@ -688,7 +747,15 @@ class _FocusTarget {
     if (!clip.overlaps(rect)) return null;
     final inset = geometry?.inset ?? 0;
     var contour = controllerComponentContour(rect, shape, direction);
-    if (isTrack) {
+    final segmentGroup = segment?.bounds(overlay);
+    if (segmentGroup != null && !segmentGroup.isEmpty) {
+      final visible = Rect.fromLTRB(rect.left, segmentGroup.top, rect.right, segmentGroup.bottom);
+      final clearance = math.min(
+        math.min(visible.left - clip.left, clip.right - visible.right),
+        math.min(visible.top - clip.top, clip.bottom - visible.bottom),
+      );
+      contour = controllerSegmentContour(rect, segmentGroup, (clearance - 1).clamp(-2.0, 2.0));
+    } else if (isTrack) {
       final track = Rect.fromCenter(
           center: rect.center,
           width: rect.width - 8,
@@ -837,27 +904,49 @@ class _FocusPainter extends CustomPainter {
           ..strokeWidth = 2
           ..color = color.withValues(alpha: alpha * .7));
     if (!ring.reduced) {
-      final perimeter = line.computeMetrics().first;
-      final start = perimeter.length * clock.value;
-      final end = start + perimeter.length * .2;
-      final highlight =
-          perimeter.extractPath(start, math.min(end, perimeter.length));
-      if (end > perimeter.length) {
-        highlight.addPath(
-            perimeter.extractPath(0, end - perimeter.length), Offset.zero);
-      }
-      canvas.drawPath(
-          highlight,
-          pen
-            ..strokeWidth = 4
-            ..color = color.withValues(alpha: alpha * (light ? .13 : .18)));
-      canvas.drawPath(
-          highlight,
-          pen
-            ..strokeWidth = 2
-            ..color = color.withValues(alpha: alpha));
+      _paintTravellingLight(canvas, line, color, alpha);
     }
     canvas.restore();
+  }
+
+  void _paintTravellingLight(Canvas canvas, Path line, Color color, double alpha) {
+    final perimeter = line.computeMetrics().first;
+    final length = perimeter.length;
+    const fadeLength = .04;
+    const span = .2 + 2 * fadeLength;
+    final start = clock.value - fadeLength;
+    final samples = (length * span / 2).ceil().clamp(12, 160);
+    final glow = light ? .13 : .18;
+    const across = [-2.5, -1.5, -.5, .5, 1.5, 2.5];
+    final positions = <Offset>[];
+    final colors = <Color>[];
+    final indices = <int>[];
+    for (var i = 0; i <= samples; i++) {
+      final travelled = span * i / samples;
+      final edge = (math.min(travelled, span - travelled) / fadeLength).clamp(0.0, 1.0);
+      final opacity = alpha * edge * edge * (3 - 2 * edge);
+      final tangent = perimeter.getTangentForOffset(((start + travelled) % 1) * length)!;
+      final normal = Offset(-tangent.vector.dy, tangent.vector.dx);
+      final transparent = color.withValues(alpha: 0);
+      final halo = color.withValues(alpha: opacity * glow);
+      final bright = color.withValues(alpha: opacity);
+      for (final distance in across) {
+        positions.add(tangent.position + normal * distance);
+        colors.add(switch (distance.abs()) { 2.5 => transparent, 1.5 => halo, _ => bright });
+      }
+      if (i == 0) continue;
+      final row = i * across.length;
+      for (var j = 0; j < across.length - 1; j++) {
+        final previous = row - across.length + j;
+        final current = row + j;
+        indices.addAll([previous, previous + 1, current, current, previous + 1, current + 1]);
+      }
+    }
+    // Interpolate intensity along the contour, including across the closed path seam.
+    final mesh = Vertices(VertexMode.triangles, positions,
+      colors: colors, indices: indices);
+    canvas.drawVertices(mesh, BlendMode.dst, Paint());
+    mesh.dispose();
   }
 
   @override

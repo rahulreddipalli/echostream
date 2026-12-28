@@ -228,6 +228,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
           if (foldable && settings.separate) ...[
             ControllerRevealStart(child: Center(
                 child: SegmentedButton<DisplayPosture>(
+              showSelectedIcon: false,
               segments: const [
                 ButtonSegment(
                     value: DisplayPosture.folded, label: Text('Folded')),
@@ -236,7 +237,9 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
               ],
               selected: {posture!},
               onSelectionChanged: (values) {
-                FocusScope.of(context).unfocus();
+                if (_widthFocus.hasFocus || _heightFocus.hasFocus) {
+                  FocusScope.of(context).unfocus();
+                }
                 setState(() {
                   _editing = values.single;
                   _lastCutout = _useCameraCutout;
