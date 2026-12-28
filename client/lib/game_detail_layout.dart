@@ -10,13 +10,14 @@ class GameDetailLayout {
     required this.metrics,
     required this.scroll,
     this.settingsColumnWidth,
+    this.sideBySide = false,
   });
 
   static const referenceAspect = 16 / 9;
   final Rect player;
   final Rect info;
   final GameDetailMetrics metrics;
-  final bool scroll;
+  final bool scroll, sideBySide;
   final double? settingsColumnWidth;
 
   static GameDetailLayout solve(
@@ -49,6 +50,7 @@ class GameDetailLayout {
               (pane.height - videoHeight) / 2, videoWidth, videoHeight),
           info: Rect.fromLTWH(playerColumn, 0, panelWidth, pane.height),
           metrics: sizing.fitHeader(panelWidth, pane.height),
+          sideBySide: true,
           scroll: false,
         );
       }

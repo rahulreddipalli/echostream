@@ -34,6 +34,17 @@ Pairing data is new because the integrated app has a different Android package
 ID from Artemis and the old handoff app. No automatic import of app-private data.
 An actual stream cannot be validated by a Flutter widget test.
 
+## Host Resume handoff
+
+The Flutter Host surface grows to the window bounds while Echo checks whether
+Artemis already owns the running session. Android brings the existing player
+forward once the Flutter cover is in place. When a new local streaming view is
+needed for the same running game, Echo keeps the existing resume-only protocol
+and uses the native first-frame overlay until the decoder presents video.
+The video surface lives in the Artemis Activity, so Flutter animates the cover
+without resizing the decoder surface. Device testing is needed to verify the
+window and picture-in-picture handoff on each Android version.
+
 
 ## Global streaming settings navigation (0.4)
 

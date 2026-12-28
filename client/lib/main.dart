@@ -21,6 +21,7 @@ import 'artwork.dart';
 import 'game_catalog.dart';
 import 'game_detail_layout.dart';
 import 'host_panel.dart';
+import 'host_resume_transition.dart';
 import 'preview_controls.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
@@ -204,6 +205,14 @@ class _EchoScreenState extends State<EchoScreen>
   late final initialLaunchAnimation = AnimationController(vsync: this);
   _InitialLaunchPhase? initialLaunchPhase;
   Rect? initialLaunchBounds;
+  late final _resumeAnimation = AnimationController(
+    vsync: this, duration: hostResumeDuration, reverseDuration: const Duration(milliseconds: 280),
+  );
+  late final _resumeLibraryOpacity = ReverseAnimation(
+    _resumeAnimation.drive(CurveTween(curve: hostResumeLibraryFade)),
+  );
+  Rect? _hostResumeOrigin, _hostResumeFocus;
+  Completer<void>? _resumeVideoPaint, _resumeForeground;
   Completer<void>? fullscreenVideoPaint;
   final desktopViewportKey = GlobalKey();
   final androidViewportKey = GlobalKey();
@@ -431,6 +440,11 @@ class _EchoScreenState extends State<EchoScreen>
     final readiness = fullscreenVideoPaint;
     if (readiness != null && !readiness.isCompleted) readiness.complete();
     initialLaunchAnimation.dispose();
+    _resumeAnimation.dispose();
+    final resumePaint = _resumeVideoPaint;
+    if (resumePaint != null && !resumePaint.isCompleted) resumePaint.complete();
+    _resumeForeground?.complete();
+    _resumeForeground = null;
     cinematic.dispose();
     gamePageAnimation.dispose();
     demoMotion.dispose();
@@ -456,10 +470,14 @@ class _EchoScreenState extends State<EchoScreen>
     if (!mounted) return;
     final active = state == AppLifecycleState.resumed;
     if (materialsActive != active) setState(() => materialsActive = active);
+    if (active) {
+      _resumeForeground?.complete();
+      _resumeForeground = null;
+    }
     if (!loaded) return;
     if (active) {
       _measureResolutionDisplay();
-      if (detailGameId == null && !demoFullscreen &&
+      if (detailGameId == null && !demoFullscreen && _hostResumeOrigin == null &&
           FocusManager.instance.primaryFocus is FocusScopeNode &&
           _searchShortcutReturn == null && !searchFocus.hasFocus &&
           !ControllerTextField.hasNavigationFocus(searchFocus)) restoreGameFocus();
@@ -1278,9 +1296,10 @@ class _EchoScreenState extends State<EchoScreen>
     final s = settings;
     var original = library;
     var nativeLaunchCovered = false;
+    final needsDemoWake = mode && status != 'Online';
     setState(() {
       busy = true; launching = game; launchStep = 0;
-      status = embeddedStreaming && !mode ? 'Connecting stream' : 'Waking Host';
+      status = embeddedStreaming && !mode || mode && !needsDemoWake ? 'Connecting stream' : 'Waking Host';
       error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
       cancelled = false;
     });
@@ -1360,6 +1379,7 @@ class _EchoScreenState extends State<EchoScreen>
         // Resolve the host and decoder parameters before covering the library.
         final quality = await effectiveStreamFormat(game);
         if (!mounted || cancelled) return;
+        setState(() => status = 'Launching');
         final handedOffUnderCover = await coverInitialLaunch(game, coverWithoutMotion: true);
         if (!mounted || cancelled) return;
         if (handedOffUnderCover) {
@@ -2035,7 +2055,7 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void _controllerCommand(ControllerCommand command) {
-    if (!loaded || settingsOpen || launching != null || demoFullscreen) return;
+    if (!loaded || settingsOpen || launching != null || demoFullscreen || _hostResumeOrigin != null) return;
     if (_hostExpanded) {
       if (command == ControllerCommand.hostPanel) _hostPanel.currentState?.shortcut();
       return;
@@ -2086,7 +2106,7 @@ class _EchoScreenState extends State<EchoScreen>
 
   @override
   Widget build(BuildContext context) {
-    ControllerNavigation.suspend(context, demoFullscreen);
+    ControllerNavigation.suspend(context, demoFullscreen || _hostResumeOrigin != null);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
       actions: {
@@ -2197,7 +2217,7 @@ class _EchoScreenState extends State<EchoScreen>
     final extendDemo = demoFullscreen && display?.hasCutout == true &&
         (resolutionSettings.useCameraCutout || display!.edgeToEdgeCutoutFit);
     return Scaffold(body: Stack(key: launchViewportKey, fit: StackFit.expand, children: [
-      ExcludeFocus(excluding: initialLaunchPhase != null,
+      ExcludeFocus(excluding: initialLaunchPhase != null || _hostResumeOrigin != null,
         child: SafeArea(
           left: !extendDemo, top: !extendDemo, right: !extendDemo, bottom: !extendDemo,
           child: LayoutBuilder(builder: (context, limits) {
@@ -2208,7 +2228,7 @@ class _EchoScreenState extends State<EchoScreen>
       final fullscreenGame = demoFullscreen && selected == null ? demoSession : null;
       final hostModal = originExpanded &&
           (_hostOperation == null || ControllerNavigation.activeOf(context));
-      final covered = launching != null || hostModal || selected != null;
+      final covered = launching != null || hostModal || selected != null || _hostResumeOrigin != null;
       final region = window.trailing;
       final showLaunchOverlay = launching != null && selected == null;
       final keyboardOpen = media.viewInsets.bottom > 0;
@@ -2228,6 +2248,7 @@ class _EchoScreenState extends State<EchoScreen>
         quality = detailQuality ??= effectiveStreamFormat(selected);
       }
       void back() {
+        if (_hostResumeOrigin != null) return;
         if (initialLaunchPhase != null) {
           closeLaunch();
         } else if (demoFullscreen) {
@@ -2244,17 +2265,27 @@ class _EchoScreenState extends State<EchoScreen>
       }
 
       return PopScope(
-        canPop: !demoFullscreen && launching == null && !originExpanded && selected == null && !searchInProgress,
+        canPop: _hostResumeOrigin == null && !demoFullscreen && launching == null && !originExpanded && selected == null && !searchInProgress,
         onPopInvokedWithResult: (didPop, _) { if (!didPop) back(); },
         child: Actions(
           actions: <Type, Action<Intent>>{
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) { back(); return null; }),
           },
-          child: Stack(key: androidViewportKey, children: [
+          child: Stack(key: androidViewportKey, clipBehavior: Clip.none, children: [
+          if (_hostResumeOrigin != null) Positioned.fill(child: AnimatedBuilder(
+            animation: _resumeAnimation,
+            builder: (context, _) => ColoredBox(color: Color.lerp(
+              EchoColors.of(context).ink, Colors.black,
+              hostResumeLibraryFade.transform(_resumeAnimation.value),
+            )!),
+          )),
           Positioned.fromRect(
             key: const ValueKey('library-pane'),
             rect: window.primary,
-            child: Offstage(offstage: demoFullscreen, child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
+            child: FadeTransition(
+              opacity: _hostResumeOrigin == null ? kAlwaysCompleteAnimation
+                  : _resumeLibraryOpacity,
+              child: Offstage(offstage: demoFullscreen, child: IgnorePointer(ignoring: covered, child: ExcludeSemantics(excluding: covered, child: ExcludeFocus(
               excluding: covered,
               child: loaded
                   ? Stack(fit: StackFit.expand, children: [
@@ -2270,8 +2301,34 @@ class _EchoScreenState extends State<EchoScreen>
                     if (searchResults != null) compactLibrarySearch(searchResults),
                   ])
                   : const Center(child: CircularProgressIndicator()),
-            )))),
+            ))))),
           ),
+          if (fullscreenGame != null)
+            Positioned.fromRect(
+              rect: window.viewport,
+              child: androidGamePage(fullscreenGame, null, window.primary, fullscreenOnly: true),
+            ),
+          if (_hostResumeOrigin case final source?) ...[
+            if (originExpanded) Positioned.fill(child: AnimatedBuilder(
+              animation: _resumeAnimation,
+              builder: (context, _) => ColoredBox(color: Colors.black.withValues(
+                alpha: .38 * (1 - hostResumeContentFade.transform(_resumeAnimation.value)),
+              )),
+            )),
+            Positioned(
+              left: extendDemo ? 0 : -media.padding.left,
+              right: extendDemo ? 0 : -media.padding.right,
+              top: extendDemo ? 0 : -media.padding.top,
+              bottom: extendDemo ? 0 : -media.padding.bottom,
+              child: AbsorbPointer(child: HostResumeSurface(
+                clock: _resumeAnimation,
+                source: source,
+                focus: _hostResumeFocus,
+                returnBounds: () => artworkBounds(_hostPanelKey, launchViewportKey),
+                waiting: !demoFullscreen,
+              )),
+            ),
+          ],
           if (loaded)
             Positioned.fill(
               key: const ValueKey('origin-pane'),
@@ -2279,8 +2336,11 @@ class _EchoScreenState extends State<EchoScreen>
                 offstage: demoFullscreen || launching != null || selected != null || compactSearch,
                 child: ExcludeFocus(
                   excluding: demoFullscreen || launching != null || selected != null || compactSearch,
-                  child: originOverlay(originExpanded, region,
-                    compact: window.viewport.width >= 600),
+                  child: IgnorePointer(
+                    ignoring: _hostResumeOrigin != null,
+                    child: originOverlay(originExpanded, region,
+                      compact: window.viewport.width >= 600),
+                  ),
                 ),
               ),
             ),
@@ -2328,11 +2388,6 @@ class _EchoScreenState extends State<EchoScreen>
                 ]);
               },
             )),
-          if (fullscreenGame != null)
-            Positioned.fromRect(
-              rect: window.viewport,
-              child: androidGamePage(fullscreenGame, null, window.primary, fullscreenOnly: true),
-            ),
         ])),
       );
       }))),
@@ -2486,13 +2541,13 @@ class _EchoScreenState extends State<EchoScreen>
         : embeddedStreaming ? _hostOnline : status == 'Online';
     final operation = _hostOperation;
     final closing = _closingHostGame || closingDemoGame;
-    final critical = operation != null || _pendingPair != null || _resumingHostGame;
+    final critical = operation != null || _pendingPair != null || _resumingHostGame && _hostResumeOrigin == null;
     final wakeAvailable = demo || (embeddedStreaming ? pc?.canWake == true : settings.mac.isNotEmpty);
     final pendingStatus = switch (operation) {
       _HostOperation.checking || _HostOperation.connecting => 'Connecting…',
       _HostOperation.waking => 'Waking PC…',
       _HostOperation.reconnecting => 'Reconnecting…',
-      null => _pendingPair != null ? 'Pairing…' : _resumingHostGame ? 'Resuming…' : null,
+      null => _pendingPair != null ? 'Pairing…' : _resumingHostGame && _hostResumeOrigin == null ? 'Resuming…' : null,
     };
 
     void wakeOrRetry() {
@@ -2534,7 +2589,7 @@ class _EchoScreenState extends State<EchoScreen>
           final session = _knownHostGame ?? nativeOriginSession;
           if (demo || session != null && (session.appId > 0 || session.appUuid?.isNotEmpty == true)) {
             primary = HostPanelAction('Resume', Icons.play_arrow_rounded,
-              () => unawaited(resumeOriginGame(running)), neutralWhenExpanded: true);
+              () => unawaited(resumeOriginGame(running, fromHost: true)), neutralWhenExpanded: true);
           }
           secondary = HostPanelAction('Close game', Icons.stop_rounded,
             () => unawaited(_requestCloseGame(running)), destructive: true);
@@ -2579,6 +2634,7 @@ class _EchoScreenState extends State<EchoScreen>
           pending: critical, closing: closing,
           amber: operation == _HostOperation.waking || operation == _HostOperation.reconnecting,
           active: materialsActive && !demoFullscreen && !settingsOpen && detailGameId == null,
+          resumeMotion: _hostResumeOrigin == null ? null : _resumeAnimation,
           prolonged: _searchStarted != null && DateTime.now().difference(_searchStarted!) > const Duration(seconds: 12),
           notice: running != null ? demoCloseError ?? originError
             : hostName == null || originError?.startsWith('Wake information') == true ? originError : null,
@@ -3108,12 +3164,17 @@ class _EchoScreenState extends State<EchoScreen>
               inlinePane: inlinePane,
               artworkBoundsKey: inlineArtworkKey,
               instantFullscreen: fullscreenOnly || initialLaunchPhase != null,
-              onVideoPainted: initialLaunchPhase == _InitialLaunchPhase.covered
+              onVideoPainted: fullscreenOnly && _hostResumeOrigin != null
                   ? () {
-                      final ready = fullscreenVideoPaint;
+                      final ready = _resumeVideoPaint;
                       if (ready != null && !ready.isCompleted) ready.complete();
                     }
-                  : null,
+                  : initialLaunchPhase == _InitialLaunchPhase.covered
+                      ? () {
+                          final ready = fullscreenVideoPaint;
+                          if (ready != null && !ready.isCompleted) ready.complete();
+                        }
+                      : null,
             );
           },
         ),
@@ -3195,9 +3256,18 @@ class _EchoScreenState extends State<EchoScreen>
     final content = Padding(
       padding: EdgeInsets.fromLTRB(metrics.padding, metrics.padding, metrics.padding, 0),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        gameTitleRow(game, metrics),
-        SizedBox(height: metrics.gap),
-        androidGameActions(game, metrics),
+        if (geometry.sideBySide)
+          SizedBox(
+            key: const ValueKey('game-detail-identity-region'),
+            height: metrics.headerHeight + metrics.gap + metrics.originHeight,
+            child: gameTitleRow(game, metrics, status: gameDetailStatus(game, metrics, centered: true)),
+          )
+        else ...[
+          gameTitleRow(game, metrics),
+          SizedBox(height: metrics.gap),
+          gameDetailStatus(game, metrics),
+        ],
+        androidGameActions(game, metrics, showStatus: false),
         if (showSettings) ...[
           SizedBox(height: metrics.gap / 2),
           gameSettingsRow(format, metrics, onTap: busy ? null : () => editDemoGame(game)),
@@ -3256,7 +3326,7 @@ class _EchoScreenState extends State<EchoScreen>
     ),
   );
 
-  Widget gameTitleRow(Game game, GameDetailMetrics metrics) {
+  Widget gameTitleRow(Game game, GameDetailMetrics metrics, {Widget? status}) {
     final metadata = catalog.metadataFor(game);
     final developers = metadata?.developers.join(' · ') ?? '';
     final year = metadata?.releaseYear ?? '';
@@ -3276,20 +3346,39 @@ class _EchoScreenState extends State<EchoScreen>
         ),
       )),
     );
-    final alignment = metrics.portraitAbove ? TextAlign.center : TextAlign.start;
+    final centered = metrics.portraitAbove || status != null;
+    final alignment = centered ? TextAlign.center : TextAlign.start;
     final text = Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: metrics.portraitAbove ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         Text(catalog.titleFor(game), key: const ValueKey('game-detail-title'),
           maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: alignment,
           style: metrics.title, strutStyle: GameDetailMetrics.strut(metrics.title)),
-        if (credits.isNotEmpty)
+        if (credits.isNotEmpty) ...[
+          if (status != null) const SizedBox(height: 2),
           Text(credits, key: const ValueKey('game-detail-credits'),
             maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alignment,
             style: metrics.small.copyWith(color: EchoColors.of(context).secondaryText), strutStyle: GameDetailMetrics.strut(metrics.small)),
+        ],
       ],
     );
+    if (status != null) {
+      return Center(child: SingleChildScrollView(
+        primary: false,
+        child: Column(
+          key: const ValueKey('game-detail-header'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            portrait,
+            const SizedBox(height: 12),
+            text,
+            const SizedBox(height: 6),
+            status,
+          ],
+        ),
+      ));
+    }
     final height = metrics.headerHeight;
     return SizedBox(
       key: const ValueKey('game-detail-header'),
@@ -3332,21 +3421,26 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget originDetailStatus(GameDetailMetrics metrics, String text, {
-    bool error = false, bool connecting = false,
+    bool error = false, bool connecting = false, bool centered = false,
     String? actionLabel, VoidCallback? action,
   }) {
     final indicator = error ? Theme.of(context).colorScheme.error
         : connecting ? EchoColors.of(context).accent : status == 'Online' ? EchoColors.of(context).green : EchoColors.of(context).secondaryText;
     return SizedBox(
       key: const ValueKey('game-detail-origin-row'),
-      height: metrics.originHeight,
-      child: Row(children: [
+      height: centered ? null : metrics.originHeight,
+      child: Row(
+        mainAxisSize: centered ? MainAxisSize.min : MainAxisSize.max,
+        children: [
         Padding(
           padding: EdgeInsetsDirectional.only(end: metrics.gap / 2),
           child: ExcludeSemantics(child: Icon(Icons.circle, size: 6, color: indicator)),
         ),
-        Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: metrics.small.copyWith(color: error ? indicator : EchoColors.of(context).secondaryText))),
+        Flexible(fit: centered ? FlexFit.loose : FlexFit.tight,
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: metrics.small.copyWith(color: error ? indicator : EchoColors.of(context).secondaryText),
+            strutStyle: centered ? GameDetailMetrics.strut(metrics.small) : null)),
+
         if (actionLabel != null)
           InkWell(
             onTap: action,
@@ -3359,15 +3453,43 @@ class _EchoScreenState extends State<EchoScreen>
     );
   }
 
-  Widget androidGameActions(Game game, GameDetailMetrics metrics) {
+  Widget gameDetailStatus(Game game, GameDetailMetrics metrics, {bool centered = false}) {
     final live = runningOriginGame?.id == game.id;
     final pending = launching?.id == game.id;
     final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
     final failure = launchErrorGameId == game.id ? launchError : null;
     final notice = failure ?? (live ? demoCloseError ?? originError : null) ??
         (disconnected ? 'Connection interrupted' : null);
+    final pcName = _selectedPc?.name ?? library?.hostName ?? 'PC';
+    final originStatus = demo
+        ? 'Demo Host · ${status == 'Sleeping' ? 'Offline' : status}'
+        : pending
+            ? status
+            : centered ? '$pcName · ${_hostOnline ? 'Online' : 'Offline'}'
+            : status == 'Online' ? 'Host online' : 'Host · $status';
+    final supplementalAction = pending && (demo || _hostOperation != null)
+        ? 'Cancel' : disconnected && demo ? 'Close game' : null;
+    return originDetailStatus(metrics, notice ?? originStatus,
+      error: notice != null,
+      connecting: pending,
+      centered: centered,
+      actionLabel: supplementalAction,
+      action: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
+    );
+  }
+
+  Widget androidGameActions(Game game, GameDetailMetrics metrics, {bool showStatus = true}) {
+    final live = runningOriginGame?.id == game.id;
+    final pending = launching?.id == game.id;
+    final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
+    final failure = launchErrorGameId == game.id ? launchError : null;
+    final waking = pending && !cancelled && (_hostOperation == _HostOperation.waking ||
+        demo && launchStep == 0 && status == 'Waking Host');
+    final connecting = pending && !cancelled && !waking && (demo
+        ? launchStep < 2
+        : _hostOperation != null || status == 'Connecting stream');
     final label = pending
-        ? (cancelled ? 'Cancelling…' : demo && launchStep >= 2 ? 'Loading stream…' : 'Connecting…')
+        ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…' : 'Launching…'
         : (closingDemoGame || _closingHostGame) && live ? 'Closing game…'
         : disconnected ? 'Reconnect'
         : live ? 'Close game'
@@ -3378,28 +3500,18 @@ class _EchoScreenState extends State<EchoScreen>
         : live ? () => unawaited(demo ? closeDemoGame() : _requestCloseGame(game))
         : () => unawaited(play(game));
 
-    final originStatus = demo
-        ? 'Demo Host · ${status == 'Sleeping' ? 'Offline' : status}'
-        : pending
-            ? status
-            : status == 'Online' ? 'Host online' : 'Host · $status';
-
-    final supplementalAction = pending && (demo || _hostOperation != null) ? 'Cancel' : disconnected && demo ? 'Close game' : null;
     return Column(children: [
-      originDetailStatus(metrics, notice ?? originStatus,
-        error: notice != null,
-        connecting: pending,
-        actionLabel: supplementalAction,
-        action: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
-      ),
+      if (showStatus) gameDetailStatus(game, metrics),
       SizedBox(
         height: metrics.controlHeight,
         child: GameLaunchButton(
           key: const ValueKey('game-launch-button'),
           label: label,
           onPressed: action,
-          connecting: pending,
-          progress: demo && pending ? (launchStep + 1) / 4 : null,
+          luminous: !live,
+          loading: pending && !cancelled,
+          amber: waking,
+          active: materialsActive && !demoFullscreen && !settingsOpen && initialLaunchPhase == null,
           closingAction: live && !disconnected,
           compactStyle: metrics.action,
           visibleHeight: metrics.buttonHeight,
@@ -3418,28 +3530,73 @@ class _EchoScreenState extends State<EchoScreen>
           nativeId: session.appId);
   }
 
-  Future<void> resumeOriginGame(Game game) async {
+  Future<void> resumeOriginGame(Game game, {bool fromHost = false}) async {
     if (runningOriginGame?.id != game.id || busy || _closingHostGame ||
         closingDemoGame || _resumingHostGame || (demo ? demoDisconnected : !_hostOnline)) return;
-    if (_hostExpanded) _toggleHost();
-    if (demo) {
-      if (androidLayout) openInlineFullscreen();
-      else openDemoFullscreen(null);
-      return;
-    }
+    final source = fromHost && androidLayout
+        ? artworkBounds(_hostPanelKey, launchViewportKey) : null;
+    final morph = source != null;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final session = _knownHostGame ?? nativeOriginSession;
     final original = library;
-    if (session == null) return;
-    setState(() { _resumingHostGame = true; originError = null; });
+    if (!demo && session == null) return;
+
+    if (!morph && _hostExpanded) _toggleHost();
+    if (morph) {
+      final viewport = launchViewportKey.currentContext?.findRenderObject();
+      if (viewport is RenderBox && ControllerNavigation.activeOf(context)) {
+        _hostResumeFocus = _hostPanel.currentState?.resumeFocusBounds(viewport);
+      }
+      _cancelLibraryMove();
+      FocusManager.instance.primaryFocus?.unfocus();
+      _resumeAnimation.value = 0;
+    }
+    setState(() {
+      _resumingHostGame = true;
+      _hostResumeOrigin = source;
+      originError = null;
+    });
+
+    // Prepare the stream and expand in parallel. A separate Android Activity
+    // can take the foreground only once the Flutter cover has been painted.
+    final cover = morph ? _coverHostResume(reduceMotion) : Future<void>.value();
+    var succeeded = false;
+    var failed = false;
     try {
-      if (await resumeNativeOriginSession(session)) return;
-      final confirmed = await probeOrigin(session.hostUuid);
-      if (!mounted || selectedOrigin != session.hostUuid) return;
-      setState(() => _setKnownGame(confirmed));
+      if (demo) {
+        await cover;
+        if (!mounted) return;
+        if (demoSession?.id != game.id || demoDisconnected) throw StateError("Couldn't resume");
+        if (morph) {
+          final ready = _resumeVideoPaint = Completer<void>();
+          if (!demoMotion.isAnimating) demoMotion.repeat();
+          setState(() => demoFullscreen = true);
+          await ready.future;
+        } else if (androidLayout) {
+          openInlineFullscreen();
+        } else {
+          openDemoFullscreen(null);
+        }
+        succeeded = true;
+        return;
+      }
+      final native = session!;
+      if (!morph || await resumeNativeOriginSession(native, checkOnly: true)) {
+        await cover;
+        if (!mounted || selectedOrigin != native.hostUuid) return;
+        if (await resumeNativeOriginSession(native, seamlessHandoff: morph)) {
+          succeeded = true;
+          return;
+        }
+      }
+      final confirmed = await probeOrigin(native.hostUuid);
+      if (!mounted || selectedOrigin != native.hostUuid) return;
       if (confirmed == null || !confirmed.matches(game)) throw StateError('Game is no longer running');
+      setState(() => _setKnownGame(confirmed));
       if (original == null) throw StateError('Library unavailable');
       final quality = await effectiveStreamFormat(game);
-      if (!mounted || selectedOrigin != session.hostUuid) return;
+      await cover;
+      if (!mounted || selectedOrigin != native.hostUuid) return;
       final connected = await launchStream(settings, original, game,
         resolution: (quality.width, quality.height),
         useCameraCutout: resolutionSettings.useCameraCutout,
@@ -3447,17 +3604,80 @@ class _EchoScreenState extends State<EchoScreen>
           resolutionSettings.cameraCutoutFor(DisplayPosture.folded),
           resolutionSettings.cameraCutoutFor(DisplayPosture.unfolded),
         ),
-        reduceMotion: MediaQuery.disableAnimationsOf(context),
-        resumeOnly: true, embeddedClient: true,
+        reduceMotion: reduceMotion,
+        cinematicLaunch: morph, hostResume: morph, resumeOnly: true, embeddedClient: true,
       );
       if (!connected) throw StateError("Couldn't resume");
+      succeeded = true;
     } catch (_) {
-      if (mounted && selectedOrigin == session.hostUuid) setState(() {
-        originError = "Couldn't resume";
-        if (detailGameId == game.id) showLaunchError(game, "Couldn't resume");
-      });
+      failed = true;
     } finally {
-      if (mounted) setState(() => _resumingHostGame = false);
+      // The screen can be disposed while an Android Activity owns the window.
+      if (mounted) {
+        if (morph && (!demo || !succeeded)) unawaited(setPlayerFullscreen(false));
+        if (morph && !succeeded) {
+          try {
+            if (!materialsActive) await (_resumeForeground ??= Completer<void>()).future;
+            if (mounted && reduceMotion) {
+              _resumeAnimation.value = 0;
+            } else if (mounted) {
+              await _resumeAnimation.reverse().orCancel;
+            }
+          } on TickerCanceled {
+            // The screen was disposed during recovery.
+          }
+        }
+        if (mounted) {
+          setState(() {
+            _hostResumeOrigin = null;
+            _hostResumeFocus = null;
+            _resumeVideoPaint = null;
+            _resumingHostGame = false;
+            if (succeeded && morph) _hostExpanded = false;
+            if (failed && (demo || selectedOrigin == session?.hostUuid)) {
+              originError = "Couldn't resume";
+              if (detailGameId == game.id) showLaunchError(game, "Couldn't resume");
+            }
+          });
+          if (morph && !succeeded) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || !ControllerNavigation.activeOf(context)) return;
+              if (_hostExpanded) {
+                _hostPanel.currentState?.restoreResumeFocus();
+              } else {
+                _hostCardFocus.requestFocus();
+              }
+            });
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _coverHostResume(bool reduced) async {
+    Future<void>? immersive;
+    void extendIntoSystemBars() {
+      if (_resumeAnimation.value < .85 || immersive != null || !mounted) return;
+      // Start the window inset change once most of the display is covered.
+      // The remaining cover animation can retarget while the insets update.
+      immersive = setPlayerFullscreen(true);
+    }
+
+    _resumeAnimation.addListener(extendIntoSystemBars);
+    try {
+      if (reduced) {
+        _resumeAnimation.value = 1;
+      } else {
+        await _resumeAnimation.forward().orCancel;
+      }
+      if (!mounted) return;
+      await immersive;
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+    } on TickerCanceled {
+      // A failed operation can reverse the cover while it is still expanding.
+    } finally {
+      if (mounted) _resumeAnimation.removeListener(extendIntoSystemBars);
     }
   }
 

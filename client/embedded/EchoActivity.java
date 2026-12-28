@@ -206,7 +206,9 @@ public class EchoActivity extends FlutterFragmentActivity {
                             return;
                         case "resumeActiveStream":
                             result.success(EchoLaunch.resume(this, call.argument("hostUuid"),
-                                call.argument("appId"), call.argument("appUuid")));
+                                call.argument("appId"), call.argument("appUuid"),
+                                Boolean.TRUE.equals(call.argument("checkOnly")),
+                                Boolean.TRUE.equals(call.argument("seamlessHandoff"))));
                             return;
                         case "launch":
                             String host = call.argument("hostName");
@@ -220,6 +222,7 @@ public class EchoActivity extends FlutterFragmentActivity {
                             }
                             Intent intent = new Intent(this, ShortcutTrampoline.class);
                             intent.putExtra(EchoLaunch.RESUME_ONLY, Boolean.TRUE.equals(call.argument("resumeOnly")));
+                            intent.putExtra(EchoLaunch.HOST_RESUME, Boolean.TRUE.equals(call.argument("hostResume")));
                             intent.putExtra(EchoDisplay.USE_CUTOUT,
                                 Boolean.TRUE.equals(call.argument("useCameraCutout")));
                             Boolean foldedCutout = call.argument("useCameraCutoutFolded");

@@ -42,6 +42,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
   String? artworkPath,
   bool reduceMotion = false,
   bool cinematicLaunch = false,
+  bool hostResume = false,
   bool resumeOnly = false,
   bool embeddedClient = false,
   (int, int)? resolution,
@@ -73,7 +74,10 @@ Future<Map<String, Object?>> streamLaunchQuality(String profile) async =>
     throw UnsupportedError('Stream quality is unavailable');
 
 Stream<NativeOriginSession?> watchNativeOriginSession() => const Stream.empty();
-Future<bool> resumeNativeOriginSession(NativeOriginSession session) async => false;
+Future<bool> resumeNativeOriginSession(NativeOriginSession session, {
+  bool checkOnly = false,
+  bool seamlessHandoff = false,
+}) async => false;
 
 Future<NativeOriginSession?> probeOrigin(String uuid) async => throw UnsupportedError('Demo only');
 Future<void> closeOriginGame(NativeOriginSession session) async => throw UnsupportedError('Demo only');

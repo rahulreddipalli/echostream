@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/controller_navigation.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/main.dart';
+import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/refresh_rate_control.dart';
 import 'package:nightshift/settings_view.dart';
 import 'package:nightshift/stream_resolution.dart';
@@ -12,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
 
-Future<void> _button(WidgetTester tester, String button) async {
+Future<void> _button(WidgetTester tester, String button, {bool settle = true}) async {
   final messenger = tester.binding.defaultBinaryMessenger;
   for (final down in [true, false]) {
     await messenger.handlePlatformMessage(
@@ -25,7 +26,7 @@ Future<void> _button(WidgetTester tester, String button) async {
         (_) {});
     await tester.pump();
   }
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 void main() {
@@ -86,6 +87,56 @@ void main() {
     expect([
       for (final chip in [allGames, favourites]) tester.getSize(chip).width
     ], touchWidths);
+  });
+
+  testWidgets('Controller Host shortcut resumes directly with reduced motion', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    const stream = MethodChannel('nightshift/stream');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(stream, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(stream, null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    for (var step = 0; step < 4; step++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+
+    await _button(tester, 'x', settle: false);
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(find.byTooltip('Close game'), findsOneWidget);
+    final resume = find.ancestor(of: find.byTooltip('Resume'), matching: find.byType(InkWell)).first;
+    expect(tester.widget<InkWell>(resume).focusNode!.hasPrimaryFocus, isTrue,
+      reason: 'Actual focus: ${FocusManager.instance.primaryFocus}');
+    await _button(tester, 'a', settle: false);
+    for (var frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(InlineGamePlayer), findsOneWidget,
+      reason: 'Transition pending: ${find.byKey(const ValueKey('host-resume-surface')).evaluate().isNotEmpty}');
+    expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
+    expect(find.byKey(const ValueKey('host-resume-surface')), findsNothing);
+    expect(find.byKey(const ValueKey('game-detail-info')), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byTooltip('Resume').hitTestable(), findsOneWidget);
   });
 
   for (final size in [const Size(412, 900), const Size(900, 700)]) {

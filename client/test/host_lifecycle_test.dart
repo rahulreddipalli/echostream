@@ -256,7 +256,10 @@ void main() {
         case 'originLibrary':
           return library('Fresh game');
         case 'resumeActiveStream':
-          resumeRequests++;
+          if (call.arguments['checkOnly'] != true) {
+            expect(call.arguments['seamlessHandoff'], true);
+            resumeRequests++;
+          }
           return true;
         case 'originCloseGame':
           closeRequests++;
@@ -294,4 +297,63 @@ void main() {
     expect(find.byTooltip('Disconnect'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('Host Resume holds the fullscreen cover until native readiness and restores the panel on failure',
+      (tester) async {
+    final storage = setup(tester);
+    tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+    var requests = 0;
+    final ready = Completer<String>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(stream, (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: true);
+        case 'originProbe':
+          return {'hostUuid': 'pc', 'appId': 1};
+        case 'originLibrary':
+          return library('Fresh game');
+        case 'resumeActiveStream':
+          return false;
+        case 'settingsLaunchQuality':
+          return {'width': 1280, 'height': 720, 'fps': 60, 'bitrate': 10000};
+        case 'launch':
+          expect(call.arguments['resumeOnly'], true);
+          expect(call.arguments['hostResume'], true);
+          requests++;
+          return ready.future;
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture(),
+      embeddedHostOverride: true, hostStorage: storage));
+    await flush(tester);
+    final card = find.byKey(const ValueKey('origin-bubble'));
+    await tester.tap(find.descendant(of: card, matching: find.text('Fresh game')));
+    await tester.pumpAndSettle();
+    final start = tester.getRect(card);
+    final resume = tester.getCenter(find.byTooltip('Resume'));
+    await tester.tapAt(resume);
+    await tester.pump();
+    await tester.tapAt(resume);
+    await tester.pump(const Duration(milliseconds: 460));
+    await flush(tester);
+    final surface = find.byKey(const ValueKey('host-resume-surface'));
+    expect(tester.getRect(surface), const Rect.fromLTWH(0, 0, 420, 840));
+    expect(requests, 1);
+    expect(find.bySemanticsLabel('Resuming…'), findsOneWidget);
+    ready.completeError(PlatformException(code: 'launch_failed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(tester.getRect(surface).height, lessThan(840));
+    await tester.pump(const Duration(milliseconds: 280));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    expect(find.byTooltip('Resume').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Close game').hitTestable(), findsOneWidget);
+    expect(find.text("Couldn't resume"), findsOneWidget);
+    expect(tester.getRect(card).height, greaterThanOrEqualTo(start.height));
+    await tester.pumpWidget(const SizedBox());
+  });
+
 }

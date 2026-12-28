@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ClipOp, VertexMode, Vertices;
+import 'dart:ui' show ClipOp;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'perimeter_light.dart';
 
 enum _InputKind { pointer, keyboard, controller }
 
@@ -933,49 +935,13 @@ class _FocusPainter extends CustomPainter {
           ..strokeWidth = 2
           ..color = color.withValues(alpha: alpha * .7));
     if (!ring.reduced) {
-      _paintTravellingLight(canvas, line, color, alpha);
+      final perimeter = line.computeMetrics().first;
+      final length = perimeter.length;
+      paintPerimeterLight(canvas, perimeter, color,
+        start: (clock.value - .04) * length, span: .28 * length,
+        fadeLength: .04 * length, alpha: alpha, light: light);
     }
     canvas.restore();
-  }
-
-  void _paintTravellingLight(Canvas canvas, Path line, Color color, double alpha) {
-    final perimeter = line.computeMetrics().first;
-    final length = perimeter.length;
-    const fadeLength = .04;
-    const span = .2 + 2 * fadeLength;
-    final start = clock.value - fadeLength;
-    final samples = (length * span / 2).ceil().clamp(12, 160);
-    final glow = light ? .13 : .18;
-    const across = [-2.5, -1.5, -.5, .5, 1.5, 2.5];
-    final positions = <Offset>[];
-    final colors = <Color>[];
-    final indices = <int>[];
-    for (var i = 0; i <= samples; i++) {
-      final travelled = span * i / samples;
-      final edge = (math.min(travelled, span - travelled) / fadeLength).clamp(0.0, 1.0);
-      final opacity = alpha * edge * edge * (3 - 2 * edge);
-      final tangent = perimeter.getTangentForOffset(((start + travelled) % 1) * length)!;
-      final normal = Offset(-tangent.vector.dy, tangent.vector.dx);
-      final transparent = color.withValues(alpha: 0);
-      final halo = color.withValues(alpha: opacity * glow);
-      final bright = color.withValues(alpha: opacity);
-      for (final distance in across) {
-        positions.add(tangent.position + normal * distance);
-        colors.add(switch (distance.abs()) { 2.5 => transparent, 1.5 => halo, _ => bright });
-      }
-      if (i == 0) continue;
-      final row = i * across.length;
-      for (var j = 0; j < across.length - 1; j++) {
-        final previous = row - across.length + j;
-        final current = row + j;
-        indices.addAll([previous, previous + 1, current, current, previous + 1, current + 1]);
-      }
-    }
-    // Interpolate intensity along the contour, including across the closed path seam.
-    final mesh = Vertices(VertexMode.triangles, positions,
-      colors: colors, indices: indices);
-    canvas.drawVertices(mesh, BlendMode.dst, Paint());
-    mesh.dispose();
   }
 
   @override

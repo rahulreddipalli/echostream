@@ -235,6 +235,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
   String? artworkPath,
   bool reduceMotion = false,
   bool cinematicLaunch = false,
+  bool hostResume = false,
   bool resumeOnly = false,
   bool embeddedClient = false,
   (int, int)? resolution,
@@ -249,6 +250,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
       if (artworkPath != null) 'artworkPath': artworkPath,
       'reduceMotion': reduceMotion,
       'cinematicLaunch': cinematicLaunch,
+      if (hostResume) 'hostResume': true,
       'resumeOnly': resumeOnly,
       if (useCameraCutout) 'useCameraCutout': true,
       if (cameraCutoutProfiles case (final folded, final unfolded)) ...{
@@ -296,9 +298,14 @@ Stream<NativeOriginSession?> watchNativeOriginSession() =>
       (event) => event == null ? null : NativeOriginSession.fromJson(event as Map),
     );
 
-Future<bool> resumeNativeOriginSession(NativeOriginSession session) async =>
+Future<bool> resumeNativeOriginSession(NativeOriginSession session, {
+  bool checkOnly = false,
+  bool seamlessHandoff = false,
+}) async =>
     await _originChannel.invokeMethod<bool>('resumeActiveStream', {
       'hostUuid': session.hostUuid,
       'appId': session.appId,
       'appUuid': session.appUuid,
+      if (checkOnly) 'checkOnly': true,
+      if (seamlessHandoff) 'seamlessHandoff': true,
     }) ?? false;

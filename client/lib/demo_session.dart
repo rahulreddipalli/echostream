@@ -12,6 +12,8 @@ import 'stream_resolution.dart' show fitCenteredVideo;
 import 'game_detail_layout.dart';
 import 'game_catalog.dart';
 import 'models.dart';
+import 'host_panel.dart' show hostAmber;
+import 'perimeter_light.dart';
 
 class DemoScene extends StatelessWidget {
   const DemoScene({super.key, required this.game, required this.motion});
@@ -486,114 +488,191 @@ class _RenderGamePage extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
-class GameLaunchButton extends StatelessWidget {
+class GameLaunchButton extends StatefulWidget {
   const GameLaunchButton({
     super.key,
     required this.label,
     required this.onPressed,
-    this.connecting = false,
-    this.progress,
-    this.closingAction = false,
-    this.compactStyle,
-    this.visibleHeight,
+    required this.luminous,
+    required this.loading,
+    required this.amber,
+    required this.active,
+    required this.closingAction,
+    required this.compactStyle,
+    required this.visibleHeight,
     this.leading,
   });
 
   final String label;
   final VoidCallback? onPressed;
-  final bool connecting;
-  final double? progress;
-  final bool closingAction;
-  final TextStyle? compactStyle;
-  final double? visibleHeight;
+  final bool luminous, loading, amber, active, closingAction;
+  final TextStyle compactStyle;
+  final double visibleHeight;
   final IconData? leading;
 
   @override
+  State<GameLaunchButton> createState() => _GameLaunchButtonState();
+}
+
+class _GameLaunchButtonState extends State<GameLaunchButton>
+    with SingleTickerProviderStateMixin {
+  final _artwork = GlobalKey();
+  final _states = WidgetStatesController();
+  late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 3));
+
+  void _updateClock() {
+    if (widget.loading && widget.active && TickerMode.of(context) &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      if (!_clock.isAnimating) _clock.repeat();
+    } else if (_clock.isAnimating) {
+      _clock.reset();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateClock();
+  }
+
+  @override
+  void didUpdateWidget(GameLaunchButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateClock();
+  }
+
+  @override
+  void dispose() {
+    _states.dispose();
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final height = compactStyle == null
-        ? math.max(48.0, MediaQuery.textScalerOf(context).scale(18) + 24)
-        : double.infinity;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final labelColor = onPressed == null
-        ? Colors.white
-        : closingAction
-            ? colorScheme.onErrorContainer
-            : colorScheme.onPrimary;
-    final artwork = GlobalObjectKey(context);
-    final button = SizedBox(
-      width: double.infinity,
-      height: height,
-      child: FilledButton(
-        autofocus: true,
-        onPressed: onPressed,
-        clipBehavior: Clip.antiAlias,
-        style: FilledButton.styleFrom(
-          padding: EdgeInsets.zero,
-          disabledForegroundColor: Colors.white,
-          backgroundColor: visibleHeight != null
-              ? Colors.transparent
-              : closingAction
-                  ? colorScheme.errorContainer
-                  : null,
-          disabledBackgroundColor:
-              visibleHeight != null ? Colors.transparent : null,
-          foregroundColor: closingAction ? colorScheme.onErrorContainer : null,
-        ),
-        child: Center(
-          child: SizedBox(
-              height: visibleHeight ?? double.infinity,
-              width: double.infinity,
-              child: ClipRRect(
-                  key: artwork,
-                  borderRadius: BorderRadius.circular(12),
-                  child: ColoredBox(
-                      color: visibleHeight == null
-                          ? Colors.transparent
-                          : closingAction
-                              ? colorScheme.errorContainer
-                              : onPressed == null
-                                  ? colorScheme.surfaceContainerHighest
-                                  : colorScheme.primary,
-                      child: Stack(fit: StackFit.expand, children: [
-                        if (connecting)
-                          ExcludeSemantics(
-                              child: LinearProgressIndicator(
-                            minHeight: 1,
-                            value: reduceMotion ? (progress ?? 0) : progress,
-                            color: EchoColors.of(context).launchProgress,
-                            backgroundColor: EchoColors.of(context).launchTrack,
-                            borderRadius: BorderRadius.zero,
-                          )),
-                        Center(
-                            child: Semantics(
-                          liveRegion: connecting,
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (leading != null) ...[
-                              Icon(leading,
-                                  size: (compactStyle?.fontSize ?? 14) + 4,
-                                  color: labelColor),
-                              const SizedBox(width: 4),
-                            ],
-                            Flexible(
-                                child: Text(label,
-                                    textAlign: TextAlign.center,
-                                    style: (compactStyle ??
-                                            Theme.of(context)
-                                                .textTheme
-                                                .labelLarge)
-                                        ?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: labelColor,
-                                    ))),
-                          ]),
-                        )),
-                      ])))),
+    final scheme = Theme.of(context).colorScheme;
+    final palette = EchoColors.of(context);
+    final light = scheme.brightness == Brightness.light;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 180);
+    final idleFill = widget.onPressed != null || widget.luminous
+        ? scheme.primary : scheme.surfaceContainerHighest;
+    final fill = widget.closingAction ? scheme.errorContainer
+        : widget.loading ? Color.alphaBlend(palette.foreground.withValues(alpha: .06), palette.launchTrack)
+        : idleFill;
+    final labelColor = widget.loading
+        ? palette.foreground
+        : widget.closingAction ? scheme.onErrorContainer
+        : widget.luminous || widget.onPressed != null ? scheme.onPrimary : palette.foreground;
+
+    return ControllerFocusTarget(
+      anchor: _artwork,
+      radius: 12,
+      child: SizedBox(
+        width: double.infinity,
+        height: double.infinity,
+        child: FilledButton(
+          autofocus: true,
+          statesController: _states,
+          onPressed: widget.onPressed,
+          style: FilledButton.styleFrom(
+            padding: EdgeInsets.zero,
+            backgroundColor: Colors.transparent,
+            disabledBackgroundColor: Colors.transparent,
+          ),
+          child: Center(child: SizedBox(
+            key: _artwork,
+            height: widget.visibleHeight,
+            width: double.infinity,
+            child: ValueListenableBuilder(
+              valueListenable: _states,
+              child: Semantics(
+                liveRegion: widget.loading,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (widget.leading case final icon?) ...[
+                    Icon(icon, size: (widget.compactStyle.fontSize ?? 14) + 4, color: labelColor),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(child: Text(widget.label, textAlign: TextAlign.center,
+                    style: widget.compactStyle.copyWith(color: labelColor))),
+                ]),
+              ),
+              builder: (context, states, label) {
+                final pressed = states.contains(WidgetState.pressed);
+                final focused = states.contains(WidgetState.focused) &&
+                    ControllerNavigation.activeOf(context);
+                final shine = !widget.luminous || widget.loading ? 0.0
+                    : (light ? .12 : .19) * (focused ? .7 : 1) + (pressed ? .09 : 0);
+                final top = Color.lerp(fill, Colors.white, shine * .55)!;
+                final bottom = Color.lerp(fill, Colors.black, shine * .30)!;
+                const radius = BorderRadius.all(Radius.circular(12));
+                return AnimatedContainer(
+                  duration: duration,
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    gradient: LinearGradient(begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter, colors: [top, bottom]),
+                    boxShadow: [BoxShadow(
+                      color: scheme.primary.withValues(alpha: shine),
+                      blurRadius: 8,
+                    )],
+                  ),
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: radius,
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: shine * .75),
+                      strokeAlign: BorderSide.strokeAlignInside,
+                    ),
+                  ),
+                  child: TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(end: (widget.amber ? hostAmber : palette.green)
+                        .withValues(alpha: widget.loading ? 1 : 0)),
+                    duration: duration,
+                    child: Center(child: label),
+                    builder: (context, color, label) => RepaintBoundary(
+                      child: CustomPaint(
+                        foregroundPainter: _LaunchPerimeter(_clock, color!, light,
+                          widget.active && !MediaQuery.disableAnimationsOf(context)),
+                        child: label,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          )),
         ),
       ),
     );
-    return visibleHeight == null ? button : ControllerFocusTarget(anchor: artwork, radius: 12, child: button);
   }
+}
+
+class _LaunchPerimeter extends CustomPainter {
+  _LaunchPerimeter(this.clock, this.color, this.light, this.motion) : super(repaint: clock);
+  final AnimationController clock;
+  final Color color;
+  final bool light, motion;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (color.a == 0 || size.shortestSide < 4) return;
+    final contour = RRect.fromRectAndRadius((Offset.zero & size).deflate(1), const Radius.circular(11));
+    canvas.drawRRect(contour, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = color.withValues(alpha: color.a * .25));
+    if (!motion || !clock.isAnimating) return;
+    final perimeter = (Path()..addRRect(contour)).computeMetrics().first;
+    final elapsed = (clock.lastElapsedDuration ?? Duration.zero).inMicroseconds / 1e6;
+    paintPerimeterLight(canvas, perimeter, color,
+      start: (elapsed * 200) % perimeter.length,
+      span: math.min(68, perimeter.length), fadeLength: 23,
+      alpha: color.a * (light ? .55 : .76), light: light);
+  }
+
+  @override
+  bool shouldRepaint(_LaunchPerimeter old) =>
+      color != old.color || motion != old.motion || light != old.light;
 }
 
 const demoLaunchDuration = Duration(milliseconds: 1700);

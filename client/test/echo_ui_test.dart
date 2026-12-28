@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/artwork.dart';
 import 'package:nightshift/demo_session.dart';
+import 'package:nightshift/host_resume_transition.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -168,6 +169,58 @@ void main() {
     });
   }
 
+  testWidgets('Landscape centres the complete identity without shifting any controls', (tester) async {
+    tester.view.physicalSize = const Size(1180, 440);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture(
+      firstGameMetadata: {'developers': ['CD PROJEKT RED']},
+    )));
+    await tester.pumpAndSettle();
+    final key = (String name) => find.byKey(ValueKey(name));
+    final fixed = [
+      'game-player', 'game-detail-info', 'game-launch-button',
+      'game-stream-settings', 'game-back-to-library', 'game-detail-identity-region',
+    ];
+    List<Rect> bounds() => [for (final id in fixed) tester.getRect(key(id))];
+    Future<void> open(String query, int id) async {
+      await tester.enterText(find.byType(TextField).first, query);
+      await tester.pumpAndSettle();
+      await tester.tap(key('steam-$id'));
+      await tester.pumpAndSettle();
+    }
+    Rect expectCentred() {
+      final region = tester.getRect(key('game-detail-identity-region'));
+      final group = tester.getRect(key('game-detail-header'));
+      final portrait = tester.getRect(key('game-detail-portrait'));
+      final title = tester.getRect(key('game-detail-title'));
+      expect(group.top - region.top, closeTo(region.bottom - group.bottom, 1));
+      expect(group.center.dx, closeTo(region.center.dx, 1));
+      expect(title.top - portrait.bottom, closeTo(12, 1));
+      return portrait;
+    }
+    await open('Cyberpunk', 1091500);
+    final shortBounds = bounds();
+    final shortPortrait = expectCentred();
+    await tester.tap(key('game-back-to-library'));
+    await tester.pumpAndSettle();
+    await open('Dragon Quest', 1295510);
+    final longPortrait = expectCentred();
+    expect(bounds(), shortBounds);
+    expect(longPortrait.width, closeTo(shortPortrait.width, .01));
+    expect(longPortrait.height, closeTo(shortPortrait.height, .01));
+    expect(longPortrait.top, lessThan(shortPortrait.top));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(750, 335);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(key('game-launch-button'));
+    await tester.pumpAndSettle();
+    expect(key('game-launch-button').hitTestable(), findsOneWidget);
+    expect(key('game-back-to-library').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
@@ -217,18 +270,21 @@ void main() {
     expect(find.text('3840 × 2160 × 72Hz'), findsOneWidget);
     await tester.tap(find.text('Launch'));
     await tester.pump();
-    expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.text('Waking PC…'), findsOneWidget);
     expect(find.descendant(of: player, matching: find.byType(GameArtwork)), findsOneWidget);
     expect(find.descendant(of: player, matching: find.byType(DemoScene)), findsNothing);
     expect(tester.getSize(button), buttonSize);
     expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(inline.bottom));
     expect(tester.getRect(player), inline);
-    expect(find.descendant(of: player, matching: find.text('Connecting…')), findsNothing);
-    expect(find.descendant(of: button, matching: find.byType(LinearProgressIndicator)), findsOneWidget);
-    for (var i = 0; i < 2; i++) {
-      await tester.pump(const Duration(milliseconds: 750));
-    }
-    expect(find.text('Loading stream…'), findsOneWidget);
+    expect(find.descendant(of: player, matching: find.text('Waking PC…')), findsNothing);
+    final waking = tester.widget<GameLaunchButton>(button);
+    expect(waking.loading, isTrue);
+    expect(waking.amber, isTrue);
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(find.text('Connecting…'), findsOneWidget);
+    expect(tester.widget<GameLaunchButton>(button).amber, isFalse);
+    await tester.pump(const Duration(milliseconds: 750));
+    expect(find.text('Launching…'), findsOneWidget);
     expect(tester.getSize(button), buttonSize);
     expect(tester.getRect(player), inline);
     expect(find.byType(DemoScene), findsNothing);
@@ -381,9 +437,33 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await finishGamePageMotion(tester);
-    Future<void> expectHostResume() async {
-      await tester.tap(find.text('Resume'));
+    Future<void> expectHostResume({bool rotate = false}) async {
+      final surface = find.byKey(const ValueKey('host-resume-surface'));
+      final source = tester.getRect(runningCard);
+      final resume = tester.getCenter(find.text('Resume'));
+      await tester.tapAt(resume);
       await tester.pump();
+      expect(tester.getRect(surface), source);
+      expect(page, findsNothing);
+      await tester.tapAt(resume);
+      await tester.pump(const Duration(milliseconds: 120));
+      final expanding = tester.getRect(surface);
+      expect(expanding.height, greaterThan(source.height));
+      expect(expanding.height, lessThan(900));
+      expect(page, findsNothing);
+      if (rotate) {
+        tester.view.physicalSize = const Size(900, 430);
+        await tester.pump();
+        expect(tester.getRect(surface), expanding);
+        await tester.pump(const Duration(milliseconds: 90));
+        tester.view.physicalSize = const Size(430, 900);
+        await tester.pump();
+      }
+      await tester.pump(hostResumeDuration);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(surface, findsNothing);
       expect(tester.widget<InlineGamePlayer>(page).fullscreen, isTrue);
       expect(tester.getRect(player), const Rect.fromLTWH(0, 0, 430, 900));
       expect(tester.getRect(scene), fullscreenVideo);
@@ -406,7 +486,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Close game'), findsOneWidget);
-    await expectHostResume();
+    await expectHostResume(rotate: true);
     await tester.binding.handlePopRoute();
     await tester.pump();
     expect(page, findsNothing);
@@ -683,12 +763,12 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Launch'));
     await tester.pump();
-    expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.text('Waking PC…'), findsOneWidget);
     await expectReachable();
     for (var i = 0; i < 2; i++) {
       await tester.pump(const Duration(milliseconds: 750));
     }
-    expect(find.text('Loading stream…'), findsOneWidget);
+    expect(find.text('Launching…'), findsOneWidget);
     await expectReachable();
     await tester.pump(const Duration(milliseconds: 750));
     await finishInitialLaunch(tester);
@@ -1041,13 +1121,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Launch'));
     await tester.pump();
-    expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.text('Waking PC…'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
     expect(find.text('Demo Host did not wake.'), findsOneWidget);
     await tester.tap(find.text('Retry'));
     await tester.pump();
-    expect(find.text('Connecting…'), findsOneWidget);
+    expect(find.text('Waking PC…'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();

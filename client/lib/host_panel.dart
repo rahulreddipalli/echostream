@@ -35,6 +35,7 @@ class HostPanel extends StatefulWidget {
     this.active = true,
     this.prolonged = false,
     this.notice,
+    this.resumeMotion,
     this.primary,
     this.secondary,
     this.onDetails,
@@ -49,6 +50,7 @@ class HostPanel extends StatefulWidget {
   final OriginSnapshot snapshot;
   final String? title, subtitle, notice, focusedPc;
   final Widget? portrait;
+  final Animation<double>? resumeMotion;
   final HostPanelAction? primary, secondary;
   final VoidCallback onToggle, onAdd;
   final VoidCallback? onDetails;
@@ -339,6 +341,15 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     });
   }
 
+  void restoreResumeFocus() => _focusInitial();
+
+  Rect? resumeFocusBounds(RenderBox viewport) {
+    final node = widget.expanded ? _nodes[_primary] : widget.collapsedFocus;
+    final target = node?.hasFocus == true ? node?.context?.findRenderObject() : null;
+    if (target is! RenderBox || !target.attached || !target.hasSize) return null;
+    return target.localToGlobal(Offset.zero, ancestor: viewport) & target.size;
+  }
+
   void _focusInitial() {
     if (_realSelection) {
       _lastAction = _primary;
@@ -518,9 +529,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
         : id == _primary && !neutral
             ? palette.green
             : palette.foreground;
-    return _target(
-        id,
-        Tooltip(
+    final control = Tooltip(
           message: action.label,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -537,6 +546,21 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                             style: TextStyle(color: color))),
                   ],
                 ]),
+          ),
+        );
+    final motion = action.neutralWhenExpanded ? widget.resumeMotion : null;
+    return _target(
+        id,
+        !action.neutralWhenExpanded ? control : AnimatedBuilder(
+          animation: motion ?? kAlwaysDismissedAnimation,
+          child: control,
+          builder: (context, child) => DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: palette.foreground.withValues(alpha:
+                .13 * math.sin(math.pi * ((motion?.value ?? 0) / .24).clamp(0, 1))),
+            ),
+            child: child,
           ),
         ),
         ringOnly: neutral,
@@ -1121,7 +1145,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     final duration = _duration(context);
     return LayoutBuilder(
         builder: (context, limits) => Stack(key: _canvas, children: [
-              Positioned.fill(
+              if (widget.resumeMotion == null) Positioned.fill(
                   child: IgnorePointer(
                       ignoring: !expanded || widget.pending,
                       child: GestureDetector(
@@ -1178,6 +1202,9 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                         ),
                       ),
                     );
+                    final dissolve = widget.resumeMotion?.drive(CurveTween(
+                      curve: const Interval(.10, .45, curve: Curves.easeInOut),
+                    ));
                     return ClipRRect(
                       key: widget.geometryKey,
                       borderRadius: BorderRadius.circular(androidBubbleRadius),
@@ -1189,16 +1216,19 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                                 BorderRadius.circular(androidBubbleRadius)),
                         clipBehavior: Clip.antiAlias,
                         child: Stack(children: [
-                          Positioned.fill(
+                          if (widget.resumeMotion == null)
+                            Positioned.fill(
                               child: OriginMaterial(active: widget.active)),
                           if (duration == Duration.zero)
-                            content
+                            FadeTransition(opacity: dissolve == null
+                                ? kAlwaysCompleteAnimation : ReverseAnimation(dissolve), child: content)
                           else
                             AnimatedSize(
                               duration: duration,
                               curve: Curves.easeOutCubic,
                               alignment: Alignment.topCenter,
-                              child: content,
+                              child: FadeTransition(opacity: dissolve == null
+                                  ? kAlwaysCompleteAnimation : ReverseAnimation(dissolve), child: content),
                             ),
                         ]),
                       ),
