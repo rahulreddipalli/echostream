@@ -10,13 +10,22 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.input.InputManager;
+import android.view.Gravity;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -45,6 +54,21 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     private float userX = 1, userY = 1;
     private ValueAnimator resize;
     private boolean fits = true, pendingRebuild;
+    private boolean captured;
+    private int selection;
+    private final Map<Long, KeyEvent> gameplayKeys = new HashMap<>();
+    private final Set<Long> consumedKeys = new HashSet<>();
+    private final Map<Integer, Integer> directions = new HashMap<>();
+    private final ArrayList<KeyEvent> shortcut = new ArrayList<>(2);
+    private final Runnable forwardShortcut = this::flushShortcut;
+    private final Runnable toggleShortcut = this::completeShortcut;
+    private KeyDispatch dispatch;
+    private Runnable releaseAxes;
+    private View hint;
+    private int lastController = -1;
+    private final Runnable hideHint = this::dismissHint;
+
+    public interface KeyDispatch { boolean send(KeyEvent event); }
 
     public EchoGameplayPill(Activity activity, FrameLayout root, View video,
             MouseMode setMouse, Runnable keyboard, Runnable gamepad,
@@ -87,17 +111,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     }
 
     public static boolean hasController(InputManager input) {
-        if (input == null) return false;
-        for (int id : input.getInputDeviceIds()) {
-            InputDevice device = input.getInputDevice(id);
-            if (device == null || device.isVirtual()) continue;
-            int sources = device.getSources();
-            if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
-                ((sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
-                 device.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null &&
-                 device.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null)) return true;
-        }
-        return false;
+        return EchoControllerNavigation.firstController(input) != null;
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -110,6 +124,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (closed) return;
         ready = true;
         place();
+        showHint();
     }
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
@@ -126,7 +141,12 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     }
 
     public void pictureInPictureChanged(boolean inPip) {
-        if (closed || !inPip) return;
+        if (closed) return;
+        if (!inPip) {
+            if (ready) showHint();
+            return;
+        }
+        suspendController();
         pointerDown = dragging = false;
         removeCallbacks(hide);
         animate().cancel();
@@ -146,8 +166,276 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         removeCallbacks(hide);
         animate().cancel();
         setVisibility(VISIBLE);
-        setAlpha(.5f);
-        if (!pointerDown) postDelayed(hide, 3000);
+        animate().alpha(.5f).setDuration(140).start();
+        if (!pointerDown && !captured) postDelayed(hide, 3000);
+    }
+
+    private boolean fullscreenReady() {
+        return ready && !closed &&
+            (android.os.Build.VERSION.SDK_INT < 26 || !activity.isInPictureInPictureMode());
+    }
+
+    private static long keyId(KeyEvent event) {
+        return ((long) event.getDeviceId() << 32) | event.getKeyCode();
+    }
+
+    public boolean controllerKey(KeyEvent event, KeyDispatch dispatch, Runnable releaseAxes) {
+        InputDevice device = event.getDevice();
+        if (device == null || device.isVirtual() ||
+                !EchoControllerNavigation.controller(event.getSource())) return false;
+        long id = keyId(event);
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (consumedKeys.contains(id)) {
+            if (!down) consumedKeys.remove(id);
+            return true;
+        }
+        if (!fullscreenReady()) return false;
+        lastController = event.getDeviceId();
+        this.dispatch = dispatch;
+        this.releaseAxes = releaseAxes;
+        int key = event.getKeyCode();
+        boolean chordKey = isShortcutKey(key);
+
+        if (chordKey) {
+            boolean pending = shortcut.stream().anyMatch(held -> keyId(held) == id);
+            if (pending) {
+                if (down) return true;
+                flushShortcut();
+                if (consumedKeys.remove(id)) return true;
+            } else if (down && event.getRepeatCount() == 0 &&
+                       (!captured || !gameplayKeys.containsKey(id))) {
+                if (!shortcut.isEmpty()) {
+                    KeyEvent first = shortcut.get(0);
+                    if (shortcut.size() == 1 && first.getDeviceId() == lastController &&
+                            isMenu(first.getKeyCode()) != isMenu(key)) {
+                        shortcut.add(event);
+                        removeCallbacks(forwardShortcut);
+                        postDelayed(toggleShortcut, 320);
+                        return true;
+                    }
+                    flushShortcut();
+                }
+                boolean chordAlreadyDown = consumedKeys.stream().anyMatch(held ->
+                    (int) (held >> 32) == lastController && isShortcutKey((int) (long) held));
+                if (!chordAlreadyDown) {
+                    shortcut.add(event);
+                    postDelayed(forwardShortcut, 140);
+                    return true;
+                }
+                consumedKeys.add(id);
+                return true;
+            }
+        }
+        if (!captured) return sendGameplayKey(event);
+        if (down) {
+            consumedKeys.add(id);
+            switch (key) {
+                case KeyEvent.KEYCODE_BUTTON_B: setCaptured(false); break;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_LEFT: moveSelection(-1); break;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_DPAD_RIGHT: moveSelection(1); break;
+                case KeyEvent.KEYCODE_BUTTON_A:
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                    if (getChildCount() > 0) getChildAt(selection).performClick();
+                    break;
+                default: break;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isMenu(int key) {
+        return key == KeyEvent.KEYCODE_BUTTON_START || key == KeyEvent.KEYCODE_MENU;
+    }
+
+    private static boolean isShortcutKey(int key) {
+        return isMenu(key) || key == KeyEvent.KEYCODE_BUTTON_SELECT || key == KeyEvent.KEYCODE_BACK;
+    }
+
+    private boolean sendGameplayKey(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN)
+            gameplayKeys.putIfAbsent(keyId(event), event);
+        else gameplayKeys.remove(keyId(event));
+        // Activity dispatch is already the final destination for these events.
+        dispatch.send(event);
+        return true;
+    }
+
+    private void flushShortcut() {
+        removeCallbacks(forwardShortcut);
+        removeCallbacks(toggleShortcut);
+        if (captured) {
+            for (KeyEvent key : shortcut) consumedKeys.add(keyId(key));
+        } else {
+            for (KeyEvent key : shortcut) sendGameplayKey(key);
+        }
+        shortcut.clear();
+    }
+
+    private void completeShortcut() {
+        if (!fullscreenReady() || (!captured && !fits)) {
+            flushShortcut();
+            return;
+        }
+        for (KeyEvent key : shortcut) consumedKeys.add(keyId(key));
+        shortcut.clear();
+        setCaptured(!captured);
+    }
+
+    public boolean controllerMotion(MotionEvent event) {
+        if (!fullscreenReady() || event.getActionMasked() != MotionEvent.ACTION_MOVE ||
+                event.getDevice() == null || event.getDevice().isVirtual() ||
+                !EchoControllerNavigation.controller(event.getSource())) return false;
+        int id = event.getDeviceId();
+        lastController = id;
+        float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        if (x == 0 && y == 0) {
+            x = event.getAxisValue(MotionEvent.AXIS_X);
+            y = event.getAxisValue(MotionEvent.AXIS_Y);
+        }
+        int previous = directions.getOrDefault(id, 0);
+        float axis = Math.abs(x) > Math.abs(y) ? x : y;
+        int next = Math.abs(axis) >= (previous == 0 ? .56f : .35f) ? (axis < 0 ? -1 : 1) : 0;
+        directions.put(id, next);
+        if (captured && next != 0 && next != previous) moveSelection(next);
+        return captured;
+    }
+
+    private void releaseGameplayKeys() {
+        for (KeyEvent held : gameplayKeys.values()) {
+            consumedKeys.add(keyId(held));
+            dispatch.send(KeyEvent.changeAction(held, KeyEvent.ACTION_UP));
+        }
+        gameplayKeys.clear();
+    }
+
+    public void suspendController() {
+        removeCallbacks(forwardShortcut);
+        removeCallbacks(toggleShortcut);
+        for (KeyEvent key : shortcut) consumedKeys.add(keyId(key));
+        shortcut.clear();
+        releaseGameplayKeys();
+        setCaptured(false);
+        dismissHint();
+    }
+
+    private void setCaptured(boolean enabled) {
+        if (captured == enabled) return;
+        captured = enabled;
+        if (enabled) {
+            releaseGameplayKeys();
+            releaseAxes.run();
+            dismissHint();
+            selection = getChildCount() - 1;
+            reveal();
+        } else {
+            removeCallbacks(hide);
+            hide.run();
+        }
+        for (int i = 0; i < getChildCount(); i++) getChildAt(i).invalidate();
+    }
+
+    private void moveSelection(int delta) {
+        if (getChildCount() == 0) return;
+        getChildAt(selection).invalidate();
+        selection = (selection + delta + getChildCount()) % getChildCount();
+        getChildAt(selection).invalidate();
+    }
+
+    private void showHint() {
+        dismissHint();
+        InputDevice device = input == null ? null : input.getInputDevice(lastController);
+        if (device == null) device = EchoControllerNavigation.firstController(input);
+        if (device == null) return;
+        String family = EchoControllerNavigation.family(device);
+        LinearLayout card = new LinearLayout(getContext());
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(14), dp(8), dp(14), dp(8));
+        card.setElevation(dp(5));
+        GradientDrawable glass = new GradientDrawable();
+        glass.setColor(0xdc181d26);
+        glass.setCornerRadius(dp(16));
+        glass.setStroke(dp(1), 0x55d3e0f5);
+        card.setBackground(glass);
+        TextView hold = hintText("Hold");
+        card.addView(hold);
+        LinearLayout.LayoutParams icons = new LinearLayout.LayoutParams(dp(52), dp(20));
+        icons.leftMargin = icons.rightMargin = dp(6);
+        card.addView(new ShortcutGlyphs(getContext(), family), icons);
+        card.addView(hintText("for player controls"));
+        String name = device.getName().toLowerCase(java.util.Locale.ROOT);
+        String buttons = "nintendo".equals(family) ? "Minus and Plus" :
+            "playStation".equals(family) ? (name.contains("dualsense") ? "Create and Options" : "Share and Options") :
+                "View and Menu";
+        card.setContentDescription("Hold " + buttons + " for player controls");
+        card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        for (int i = 0; i < card.getChildCount(); i++)
+            card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
+        position.bottomMargin = dp(20) + (insets == null ? 0 : insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()).bottom);
+        hint = card;
+        root.addView(card, position);
+        card.setAlpha(0);
+        card.animate().alpha(1).setDuration(180).start();
+        postDelayed(hideHint, 3000);
+    }
+
+    private TextView hintText(String label) {
+        TextView text = new TextView(getContext());
+        text.setText(label);
+        text.setTextColor(Color.WHITE);
+        text.setTextSize(14);
+        return text;
+    }
+
+    private void dismissHint() {
+        removeCallbacks(hideHint);
+        View card = hint;
+        if (card == null) return;
+        hint = null;
+        card.animate().alpha(0).setDuration(180).withEndAction(() -> root.removeView(card)).start();
+    }
+
+    private static final class ShortcutGlyphs extends View {
+        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String family;
+        ShortcutGlyphs(Context context, String family) { super(context); this.family = family; }
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.save();
+            canvas.scale(getWidth() / 52f, getHeight() / 20f);
+            pen.setColor(Color.WHITE);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+            pen.setStrokeWidth(1.5f);
+            canvas.drawLine(23, 10, 29, 10, pen);
+            canvas.drawLine(26, 7, 26, 13, pen);
+            if ("nintendo".equals(family)) {
+                canvas.drawLine(4, 10, 14, 10, pen);
+                canvas.drawLine(38, 10, 48, 10, pen);
+                canvas.drawLine(43, 5, 43, 15, pen);
+            } else {
+                if ("playStation".equals(family)) {
+                    canvas.drawLine(9, 4, 9, 8, pen);
+                    canvas.drawLine(4, 6, 6, 9, pen);
+                    canvas.drawLine(14, 6, 12, 9, pen);
+                } else {
+                    canvas.drawRoundRect(3, 4, 12, 11, 1, 1, pen);
+                    pen.setStyle(Paint.Style.FILL);
+                    pen.setColor(0xff242831);
+                    canvas.drawRoundRect(7, 8, 16, 15, 1, 1, pen);
+                    pen.setColor(Color.WHITE);
+                    pen.setStyle(Paint.Style.STROKE);
+                    canvas.drawRoundRect(7, 8, 16, 15, 1, 1, pen);
+                }
+                for (int y = 6; y <= 14; y += 4) canvas.drawLine(38, y, 48, y, pen);
+            }
+            canvas.restore();
+        }
     }
 
     private void rebuild() {
@@ -164,12 +452,13 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
             rebuild();
         });
         if (minimise != null) addControl(6, "Minimise", minimise);
+        selection = Math.min(selection, getChildCount() - 1);
     }
 
     private void addControl(int icon, String label, Runnable click) {
         View button = new IconView(getContext(), icon);
         button.setContentDescription(label);
-        button.setFocusable(true);
+        button.setFocusable(false);
         button.setOnClickListener(v -> click.run());
         addView(button, new LinearLayout.LayoutParams(cell, cell));
     }
@@ -212,6 +501,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (connected == physical) return;
         physical = connected;
         if (physical) releaseGamepad.run();
+        else suspendController();
         if (pointerDown) pendingRebuild = true;
         else resizeControls();
     }
@@ -238,7 +528,14 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
     private int length() { return cell * (count() - (minimise == null ? 1 : 0)); }
     @Override public void onInputDeviceAdded(int id) { controllerChanged(); }
     @Override public void onInputDeviceChanged(int id) { controllerChanged(); }
-    @Override public void onInputDeviceRemoved(int id) { controllerChanged(); }
+    @Override public void onInputDeviceRemoved(int id) {
+        if (lastController == id || shortcut.stream().anyMatch(key -> key.getDeviceId() == id))
+            suspendController();
+        gameplayKeys.keySet().removeIf(key -> (int) (key >> 32) == id);
+        consumedKeys.removeIf(key -> (int) (key >> 32) == id);
+        directions.remove(id);
+        controllerChanged();
+    }
 
     private static int clamp(int n, int min, int max) { return Math.max(min, Math.min(max, n)); }
 
@@ -283,6 +580,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         fits = selected.width() >= (vertical ? cell : length()) + 2 * clearance &&
             selected.height() >= (vertical ? length() : cell) + 2 * clearance;
         if (!fits) {
+            setCaptured(false);
             animate().cancel();
             removeCallbacks(hide);
             setAlpha(0);
@@ -304,6 +602,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
 
     public void close() {
         if (closed) return;
+        suspendController();
         closed = true;
         removeCallbacks(hide);
         animate().cancel();
@@ -360,6 +659,12 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
                     path(canvas, 3, 16, 8, 16, 8, 21); path(canvas, 21, 16, 16, 16, 16, 21);
             }
             canvas.restore();
+            if (captured && getChildAt(selection) == this) {
+                float inset = dp(3);
+                pen.setStrokeWidth(dp(2));
+                canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
+                    getWidth() / 2f, getHeight() / 2f, pen);
+            }
         }
         private void path(Canvas canvas, float... vertices) {
             Path path = new Path();

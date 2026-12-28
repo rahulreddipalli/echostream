@@ -18,7 +18,6 @@ import com.limelight.binding.input.capture.InputCaptureProvider;
 import com.limelight.binding.input.touch.AbsoluteTouchContext;
 import com.limelight.binding.input.touch.RelativeTouchContext;
 import com.limelight.binding.input.driver.UsbDriverService;
-import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.touch.TouchContext;
 import com.limelight.binding.input.touch.TrackpadContext;
 import com.limelight.binding.input.virtual_controller.VirtualController;
@@ -137,7 +136,7 @@ import android.view.ViewGroup;
 
 
 public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
-        OnGenericMotionListener, OnTouchListener, NvConnectionListener, EvdevListener,
+        OnGenericMotionListener, OnTouchListener, NvConnectionListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamContainer.InputCallbacks,
         ExternalControllerView.InputCallbacks,
         PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener {
@@ -354,7 +353,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         prefConfig = PreferenceConfiguration.readPreferences(this);
         if (com.nightshift.gaming.EchoLaunch.isManaged(this)) {
             // Apply Echo's streaming presentation without changing saved engine preferences.
-            prefConfig.renderMode = 0;
             prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.FIT;
             prefConfig.resolutionScaleFactor = 100;
             prefConfig.alignDisplayTopCenter = false;
@@ -431,7 +429,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && onExternelDisplay
                 && (!com.nightshift.gaming.EchoLaunch.isManaged(this) || prefConfig.enableFullExDisplay)
-                && prefConfig.renderMode == 0 // For 3D we want to maintain configured resolution
         ) {
             Display.Mode currentMode = currentDisplay.getMode();
             displayWidth = currentMode.getPhysicalWidth();
@@ -446,10 +443,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             currentOrientation = Configuration.ORIENTATION_LANDSCAPE;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE);
         } else {
-            if (prefConfig.renderMode != 0) {
-                prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.STRETCH;
-            }
-
             if (prefConfig.autoOrientation) {
                 currentOrientation = getResources().getConfiguration().orientation;
             } else {
@@ -490,7 +483,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Listen for non-touch events on the game surface
         streamContainer = findViewById(R.id.streamContainer);
-        streamContainer.init(this, prefConfig);
+        streamContainer.init(this);
         streamContainer.setOnGenericMotionListener(this);
         streamContainer.setOnKeyListener(this);
         streamContainer.setInputCallbacks(this);
@@ -558,7 +551,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         performanceOverlayBig = findViewById(R.id.performanceOverlayBig);
 
-        inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this, this);
+        inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             streamContainer.setOnCapturedPointerListener(new View.OnCapturedPointerListener() {
@@ -1815,11 +1808,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             echoViewport.close();
             echoViewport = null;
         }
-        streamContainer.onDestroy();
     }
 
     @Override
     protected void onPause() {
+        if (echoPill != null) echoPill.suspendController();
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -2496,6 +2489,18 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private com.nightshift.gaming.EchoGameplayPill echoPill;
     private com.nightshift.gaming.EchoLaunch.PlaybackViewport echoViewport;
     private boolean echoTouchInsideVideo = true;
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (echoPill != null && (echoArtwork == null || !echoArtwork.blocksInput()) &&
+            echoPill.controllerKey(event, super::dispatchKeyEvent,
+                controllerHandler::releaseAndroidControllerAxes)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return (echoPill != null && echoPill.controllerMotion(event)) ||
+            super.dispatchGenericMotionEvent(event);
+    }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         // Android performs split-touch hit testing on pointer down. Revealing
@@ -3996,70 +4001,19 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
     }
 
-    @Override
     public void mouseMove(int deltaX, int deltaY) {
         conn.sendMouseMove((short) deltaX, (short) deltaY);
     }
 
-    @Override
     public void mouseButtonEvent(int buttonId, boolean down) {
-        byte buttonIndex;
-
-        switch (buttonId)
-        {
-            case EvdevListener.BUTTON_LEFT:
-                buttonIndex = MouseButtonPacket.BUTTON_LEFT;
-                break;
-            case EvdevListener.BUTTON_MIDDLE:
-                buttonIndex = MouseButtonPacket.BUTTON_MIDDLE;
-                break;
-            case EvdevListener.BUTTON_RIGHT:
-                buttonIndex = MouseButtonPacket.BUTTON_RIGHT;
-                break;
-            case EvdevListener.BUTTON_X1:
-                buttonIndex = MouseButtonPacket.BUTTON_X1;
-                break;
-            case EvdevListener.BUTTON_X2:
-                buttonIndex = MouseButtonPacket.BUTTON_X2;
-                break;
-            default:
-                LimeLog.warning("Unhandled button: "+buttonId);
-                return;
+        if (buttonId < MouseButtonPacket.BUTTON_LEFT || buttonId > MouseButtonPacket.BUTTON_X2) {
+            LimeLog.warning("Unhandled button: " + buttonId);
+            return;
         }
-
         if (down) {
-            conn.sendMouseButtonDown(buttonIndex);
-        }
-        else {
-            conn.sendMouseButtonUp(buttonIndex);
-        }
-    }
-
-    @Override
-    public void mouseVScroll(byte amount) {
-        conn.sendMouseScroll(amount);
-    }
-
-    @Override
-    public void mouseHScroll(byte amount) {
-        conn.sendMouseHScroll(amount);
-    }
-
-    @Override
-    public void keyboardEvent(boolean buttonDown, short keyCode) {
-        short keyMap = keyboardTranslator.translate(keyCode, 0, -1);
-        if (keyMap != 0) {
-            // handleSpecialKeys() takes the Android keycode
-            if (handleSpecialKeys(keyCode, buttonDown)) {
-                return;
-            }
-
-            if (buttonDown) {
-                conn.sendKeyboardInput(keyMap, KeyboardPacket.KEY_DOWN, getModifierState(), (byte)0);
-            }
-            else {
-                conn.sendKeyboardInput(keyMap, KeyboardPacket.KEY_UP, getModifierState(), (byte)0);
-            }
+            conn.sendMouseButtonDown((byte) buttonId);
+        } else {
+            conn.sendMouseButtonUp((byte) buttonId);
         }
     }
 

@@ -27,10 +27,6 @@
       "seekbar_resolution_scale_factor",
       "checkbox_enable_view_top_center",
       "checkbox_enforce_display_mode",
-      "render_mode_list",
-      "parallax_depth",
-      "convergence_ratio",
-      "balance_shift",
       "checkbox_unlock_fps",
       "checkbox_reduce_refresh_rate"
     ],

@@ -69,6 +69,12 @@ class ControllerNavigation extends StatefulWidget {
     context.getInheritedWidgetOfExactType<_ControllerState>()?.setNavigationLocked(locked);
   }
 
+  static void fullscreenPlayer(BuildContext context, {required bool active,
+      required bool controlsOpen, required VoidCallback toggle}) {
+    context.getInheritedWidgetOfExactType<_ControllerState>()
+        ?.setFullscreenPlayer(active, controlsOpen, toggle);
+  }
+
   static const focusMoveDuration = Duration(milliseconds: 115);
 
   static void hideIndicator(BuildContext context, bool hidden) => context
@@ -90,6 +96,7 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
     required this.family,
     required this.physicalController,
     required this.setNavigationLocked,
+    required this.setFullscreenPlayer,
     required this.setSuspended,
     required this.hideIndicator,
     required super.child,
@@ -98,6 +105,7 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   final ControllerFamily family;
   final bool physicalController;
   final ValueChanged<bool> setNavigationLocked;
+  final void Function(bool, bool, VoidCallback) setFullscreenPlayer;
 
   @override
   bool updateShouldNotify(_ControllerState oldWidget) =>
@@ -122,6 +130,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     LogicalKeyboardKey.gameButtonLeft2: 'lt',
     LogicalKeyboardKey.gameButtonRight2: 'rt',
     LogicalKeyboardKey.gameButtonStart: 'menu',
+    LogicalKeyboardKey.gameButtonSelect: 'view',
   };
   static const _directions = {
     'up': TraversalDirection.up,
@@ -145,7 +154,9 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   final _held = <String, String>{};
   late final _clock = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 2800));
-  Timer? _repeat;
+  Timer? _repeat, _overlayHold;
+  VoidCallback? _toggleOverlay;
+  bool _controlsOpen = false, _chordFired = false;
   _ControllerSliderState? _adjusting;
   int _repeatCount = 0;
   bool _keyboardVisible = false;
@@ -250,7 +261,20 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     _updateVisibility();
   }
 
+  void _setFullscreenPlayer(bool fullscreen, bool controlsOpen, VoidCallback toggle) {
+    if ((_toggleOverlay != null) != fullscreen) _releaseAll();
+    if (_controlsOpen != controlsOpen) {
+      _repeat?.cancel();
+      _repeat = null;
+    }
+    _toggleOverlay = fullscreen ? toggle : null;
+    _controlsOpen = controlsOpen;
+  }
+
   void _releaseAll() {
+    _overlayHold?.cancel();
+    _overlayHold = null;
+    _chordFired = false;
     _repeat?.cancel();
     _repeat = null;
     _held.clear();
@@ -307,6 +331,10 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     try {
       final connected = await _channel.invokeMethod<bool>('hasPhysicalController');
       if (connected != null) _setPhysicalController(connected);
+      if (connected == true) {
+        final family = await _channel.invokeMethod<String>('physicalControllerFamily');
+        if (family != null) _readFamily(family);
+      }
     } on MissingPluginException {
       // Only the Android controller bridge reports physical devices.
     } on PlatformException {
@@ -320,9 +348,20 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     }
   }
 
+  void _readFamily(Object? name) {
+    final family = switch (name) {
+      'playStation' => ControllerFamily.playStation,
+      'nintendo' => ControllerFamily.nintendo,
+      _ => ControllerFamily.xbox,
+    };
+    if (mounted && family != _family) setState(() => _family = family);
+  }
+
   Future<void> _nativeMessage(MethodCall call) async {
     if (call.method == 'physicalController') {
-      _setPhysicalController(call.arguments == true);
+      final family = call.arguments;
+      _setPhysicalController(family == true || family is String);
+      if (family is String) _readFamily(family);
       return;
     }
     if (call.method == 'reset') {
@@ -333,14 +372,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final arguments = call.arguments;
     if (arguments is! Map || arguments['button'] is! String) return;
     final button = arguments['button'] as String;
-    if (arguments['down'] == true) {
-      final family = switch (arguments['family']) {
-        'playStation' => ControllerFamily.playStation,
-        'nintendo' => ControllerFamily.nintendo,
-        _ => ControllerFamily.xbox,
-      };
-      if (family != _family) setState(() => _family = family);
-    }
+    if (arguments['down'] == true) _readFamily(arguments['family']);
     _button(
         '${arguments['source']}:$button', button, arguments['down'] == true);
   }
@@ -348,6 +380,13 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   void _button(String source, String button, bool down) {
     if (!down) {
       final released = _held.remove(source);
+      if (released == 'view' || released == 'menu') {
+        _overlayHold?.cancel();
+        _overlayHold = null;
+        if (!_held.containsValue('view') && !_held.containsValue('menu')) {
+          _chordFired = false;
+        }
+      }
       if (released != null &&
           _repeats(released) &&
           !_held.containsValue(released)) {
@@ -360,6 +399,18 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     _setInput(_InputKind.controller);
     final alreadyHeld = _held.containsValue(button);
     _held[source] = button;
+    if (_toggleOverlay != null && (button == 'view' || button == 'menu')) {
+      final device = source.substring(0, source.lastIndexOf(':') + 1);
+      final other = button == 'view' ? 'menu' : 'view';
+      if (!_chordFired && _held.containsKey('$device$other')) {
+        _overlayHold = Timer(const Duration(milliseconds: 320), () {
+          _overlayHold = null;
+          _chordFired = true;
+          _toggleOverlay?.call();
+        });
+      }
+      return;
+    }
     if (alreadyHeld) return;
     _repeatCount = 0;
     _press(button);
@@ -395,6 +446,14 @@ class _ControllerNavigationState extends State<ControllerNavigation>
 
   void _press(String button) {
     if (_suspended || !_foreground || (_navigationLocked && button != 'b')) return;
+    if (_toggleOverlay != null) {
+      if (!_controlsOpen) return;
+      if (button == 'b') {
+        _toggleOverlay?.call();
+        return;
+      }
+      if (button != 'a' && !_directions.containsKey(button)) return;
+    }
     final node = FocusManager.instance.primaryFocus;
     final focus = node is FocusScopeNode
         ? node.traversalDescendants.firstOrNull?.context ?? node.context
@@ -549,12 +608,17 @@ class _ControllerNavigationState extends State<ControllerNavigation>
         active: active,
         family: _family,
         physicalController: _physicalController,
+        setFullscreenPlayer: _setFullscreenPlayer,
         setNavigationLocked: (locked) => _navigationLocked = locked,
         setSuspended: _setSuspended,
         hideIndicator: _hideIndicator,
         child: Listener(
-          onPointerDown: (_) => _setInput(_InputKind.pointer),
-          onPointerHover: (_) => _setInput(_InputKind.pointer),
+          onPointerDown: (_) {
+            if (!_controlsOpen) _setInput(_InputKind.pointer);
+          },
+          onPointerHover: (_) {
+            if (!_controlsOpen) _setInput(_InputKind.pointer);
+          },
           child: Stack(fit: StackFit.expand, children: [
             widget.child,
             IgnorePointer(
@@ -847,7 +911,9 @@ class _FocusTarget {
         clip.bottom - rect.bottom
       ].reduce(math.min);
       final offset = (clearance - 1).clamp(-2.0, 2.0);
-      contour = contour.inflate(offset);
+      contour = contour.isRect
+          ? RRect.fromRectAndRadius(contour.outerRect.inflate(offset), Radius.zero)
+          : contour.inflate(offset);
     }
     return (contour: contour, clip: clip);
   }

@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nightshift/controller_navigation.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/main.dart';
-import 'package:nightshift/preview_controls.dart';
 import 'package:nightshift/demo_session.dart';
 import 'package:nightshift/refresh_rate_control.dart';
 import 'package:nightshift/settings_view.dart';
@@ -14,20 +13,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
 
+Future<void> _controllerEvent(WidgetTester tester, String button, bool down,
+    {String source = 'test-pad'}) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'nightshift/controller',
+      const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
+        'button': button,
+        'source': source,
+        'down': down,
+      })),
+      (_) {});
+  await tester.pump();
+}
+
 Future<void> _button(WidgetTester tester, String button, {bool settle = true}) async {
-  final messenger = tester.binding.defaultBinaryMessenger;
-  for (final down in [true, false]) {
-    await messenger.handlePlatformMessage(
-        'nightshift/controller',
-        const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
-          'button': button,
-          'source': 'test-pad',
-          'down': down,
-        })),
-        (_) {});
-    await tester.pump();
-  }
+  await _controllerEvent(tester, button, true);
+  await _controllerEvent(tester, button, false);
   if (settle) await tester.pumpAndSettle();
+}
+
+Future<void> _overlayShortcut(WidgetTester tester) async {
+  await _controllerEvent(tester, 'view', true);
+  await _controllerEvent(tester, 'menu', true);
+  await tester.pump(const Duration(milliseconds: 350));
+  await _controllerEvent(tester, 'menu', false);
+  await _controllerEvent(tester, 'view', false);
 }
 
 void main() {
@@ -435,56 +445,47 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pump();
     expect(pill, findsNothing);
+    final ring = find.ancestor(of: preview, matching: find.byType(ControllerFocusTarget));
+    expect(tester.widget<ControllerFocusTarget>(ring).radius, 0);
     final focus = tester.widget<InkWell>(preview).focusNode!;
     focus.requestFocus();
     await tester.pump();
     await _button(tester, 'a', settle: false);
     expect(pill, findsOneWidget);
     expect(preview, findsNothing);
-    await _button(tester, 'b', settle: false);
-    await tester.pump();
-    expect(pill, findsNothing);
-    expect(focus.hasPrimaryFocus, isTrue);
-  });
-
-  testWidgets('Directional focus reveals the video pill until focus leaves',
-      (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final navigator = GlobalKey<NavigatorState>();
-    final settings = FocusNode(debugLabel: 'Game settings');
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(MaterialApp(
-      navigatorKey: navigator,
-      builder: (context, child) =>
-          ControllerNavigation(navigator: navigator, child: child!),
-      home: Scaffold(body: Stack(children: [
-        Positioned.fill(child: PreviewControls(
-          aspectRatio: 2.5,
-          onMinimise: () {},
-        )),
-        Positioned(right: 25, top: 40, child: TextButton(
-          focusNode: settings,
-          onPressed: () {},
-          child: const Text('Game settings'),
-        )),
-      ])),
-    ));
-    settings.requestFocus();
-    await tester.pumpAndSettle();
-
-    final pill = find.byKey(const ValueKey('gameplay-pill'));
     final fade = find.ancestor(of: pill, matching: find.byType(AnimatedOpacity));
     double opacity() => tester.widget<AnimatedOpacity>(fade).opacity;
     expect(opacity(), 0);
+    await _button(tester, 'menu', settle: false);
+    await _button(tester, 'b', settle: false);
     await _button(tester, 'down', settle: false);
-    expect(settings.hasFocus, isFalse);
+    expect(opacity(), 0);
+    expect(preview, findsNothing);
+
+    await _controllerEvent(tester, 'view', true);
+    await _controllerEvent(tester, 'menu', true, source: 'second-pad');
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(opacity(), 0);
+    await _controllerEvent(tester, 'view', false);
+    await _controllerEvent(tester, 'menu', false, source: 'second-pad');
+
+    await _overlayShortcut(tester);
     expect(opacity(), .5);
+    final minimise = find.byKey(const ValueKey('preview-viewport-toggle'));
+    expect(tester.widget<IconButton>(minimise).focusNode!.hasPrimaryFocus, isTrue);
     await tester.pump(const Duration(seconds: 4));
     expect(opacity(), .5);
-
-    await _button(tester, 'up', settle: false);
-    expect(settings.hasFocus, isTrue);
+    await _overlayShortcut(tester);
     expect(opacity(), 0);
+    await _overlayShortcut(tester);
+    await _button(tester, 'b', settle: false);
+    expect(opacity(), 0);
+
+    await _overlayShortcut(tester);
+    await _button(tester, 'a', settle: false);
+    await tester.pump();
+    expect(pill, findsNothing);
+    expect(focus.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('Selecting Demo Host stays expanded and X restores library focus',

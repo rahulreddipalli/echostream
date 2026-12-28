@@ -24,13 +24,14 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
         devices = activity.getSystemService(InputManager.class);
         channel.setMethodCallHandler((call, result) -> {
             if ("hasPhysicalController".equals(call.method)) result.success(hasPhysicalController());
+            else if ("physicalControllerFamily".equals(call.method)) result.success(physicalControllerFamily());
             else result.notImplemented();
         });
         if (devices != null) devices.registerInputDeviceListener(this, new Handler(activity.getMainLooper()));
         reportPhysicalController();
     }
 
-    private static boolean controller(int source) {
+    static boolean controller(int source) {
         return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
             (source & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD;
@@ -54,6 +55,7 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
             case KeyEvent.KEYCODE_BUTTON_L2: button = "lt"; break;
             case KeyEvent.KEYCODE_BUTTON_R2: button = "rt"; break;
             case KeyEvent.KEYCODE_BUTTON_START: button = "menu"; break;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: button = "view"; break;
             case KeyEvent.KEYCODE_BUTTON_MODE: return true;
             default: return false;
         }
@@ -93,7 +95,7 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
         if (value >= (before.contains(button) ? .32f : .55f)) after.add(button);
     }
 
-    private static String family(InputDevice device) {
+    static String family(InputDevice device) {
         if (device == null) return "xbox";
         int vendor = device.getVendorId();
         String name = device.getName().toLowerCase(java.util.Locale.ROOT);
@@ -124,8 +126,12 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
         reset();
     }
 
-    private boolean hasPhysicalController() {
-        if (devices == null) return false;
+    private boolean hasPhysicalController() { return firstController(devices) != null; }
+
+    String physicalControllerFamily() { return family(firstController(devices)); }
+
+    static InputDevice firstController(InputManager devices) {
+        if (devices == null) return null;
         for (int id : devices.getInputDeviceIds()) {
             InputDevice device = devices.getInputDevice(id);
             if (device == null || device.isVirtual()) continue;
@@ -133,13 +139,14 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
             if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
                 ((sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
                  device.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null &&
-                 device.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null)) return true;
+                 device.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null)) return device;
         }
-        return false;
+        return null;
     }
 
     private void reportPhysicalController() {
-        channel.invokeMethod("physicalController", hasPhysicalController());
+        InputDevice device = firstController(devices);
+        channel.invokeMethod("physicalController", device == null ? null : family(device));
     }
 
     @Override public void onInputDeviceAdded(int id) { reportPhysicalController(); }

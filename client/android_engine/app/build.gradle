@@ -25,40 +25,13 @@ android {
     }
 
     productFlavors {
-        root {
-            // Android O has native mouse capture, so don't show the rooted
-            // version to devices running O on the Play Store.
-            maxSdk 25
-
-            externalNativeBuild {
-                ndkBuild {
-                    arguments "PRODUCT_FLAVOR=root"
-                }
-            }
-
-            resValue "string",
-                    "obtainium_app_url",
-                    "data:text/html;base64,PGgxPlJvb3QgYnVpbGQgaXMgbm90IGF2YWlsYWJsZTwvaDE+"
-
-            applicationId "com.nightshift.echo.root"
-            dimension "root"
-            buildConfigField "boolean", "ROOT_BUILD", "true"
-        }
-
         nonRoot_game {
-            externalNativeBuild {
-                ndkBuild {
-                    arguments "PRODUCT_FLAVOR=nonRoot"
-                }
-            }
-
             resValue "string",
                     "obtainium_app_url",
                     "https://github.com/rahulreddipalli/nightshift"
 
             applicationId "com.nightshift.echo"
             dimension "root"
-            buildConfigField "boolean", "ROOT_BUILD", "false"
         }
     }
 
@@ -97,8 +70,6 @@ android {
         debug {
             applicationIdSuffix ".noirdebug"
             resValue "string", "app_label", "Diana"
-            resValue "string", "app_label_root", "Diana (Root)"
-            resValue "string", "app_label_game", "Diana (Game)"
 
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -136,8 +107,6 @@ android {
             // TL;DR: Leave the following line alone!
             signingConfig signingConfigs.debug
             resValue "string", "app_label", "Echostream"
-            resValue "string", "app_label_root", "Echostream (Root)"
-            resValue "string", "app_label_game", "Echostream"
 
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -181,9 +150,6 @@ dependencies {
     implementation 'com.google.android.material:material:1.13.0'
     implementation 'com.github.ByteHamster:SearchPreference:v2.5.1'
     implementation 'com.github.PhilJay:MPAndroidChart:v3.1.0'
-    implementation 'com.google.ai.edge.litert:litert:1.4.0'
-    implementation 'com.google.ai.edge.litert:litert-gpu:1.4.0'
-    implementation 'org.opencv:opencv:4.12.0'
 
     // Unit test dependencies
     testImplementation 'junit:junit:4.13.2'

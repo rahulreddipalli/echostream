@@ -1917,6 +1917,17 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
+    // Release the analog state before the fullscreen player takes controller focus.
+    public void releaseAndroidControllerAxes() {
+        for (int i = 0; i < inputDeviceContexts.size(); i++) {
+            InputDeviceContext context = inputDeviceContexts.valueAt(i);
+            if (context.assignedControllerNumber && context.hasJoystickAxes) {
+                float idleTrigger = context.triggersIdleNegative ? -1 : 0;
+                handleAxisSet(context, 0, 0, 0, 0, idleTrigger, idleTrigger, 0, 0);
+            }
+        }
+    }
+
     public boolean handleMotionEvent(MotionEvent event) {
         InputDeviceContext context = getContextForEvent(event);
         if (context == null) {

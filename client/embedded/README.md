@@ -43,7 +43,7 @@ window and picture-in-picture handoff on each Android version.
 
 ## Global streaming settings navigation (0.4)
 
-Echo groups all 124 pinned Artemis XML preferences into eight categories with
+Echo groups its native XML preferences into eight categories with
 independent basic and advanced pages. All preferences remain attached to the same
 native PreferenceScreen, preserving cross-page dependencies, data storage,
 capability filtering, callbacks, input validation and dialogs. The global

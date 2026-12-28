@@ -12,7 +12,9 @@ Moonlight Android fork, with the following revisions:
 
 The native dependencies are ordinary repository files. The import applied Echo's existing
 launcher, branding, settings, host bridge, and player integration. The Gradle project
-loads the locally built Flutter AAR. See the [build instructions](../embedded/README.md).
+loads the locally built Flutter AAR. Echo targets non-root ARM64 Android.
+The upstream publishing files, root backend, other Android ABIs, and AI stereoscopic
+renderer are omitted. See the [build instructions](../embedded/README.md).
 
 Future upstream updates are deliberate source imports. Review upstream diffs against the
 revisions above before updating the local tree. Preserve the existing copyright and licence

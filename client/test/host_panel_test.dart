@@ -125,6 +125,7 @@ class _FixtureState extends State<_Fixture> {
                             ready: true,
                             scanning: widget.snapshot.scanning,
                             error: widget.snapshot.error),
+                        hostName: running ? selection?.name : null,
                         title: running
                             ? 'The long title of a running game'
                             : selection?.name,
@@ -475,7 +476,10 @@ void main() {
     await controller(tester, 'a');
     expect(state.resumed, isTrue);
     await controller(tester, 'up');
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host primary');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host row');
+    await controller(tester, 'a');
+    expect(state.opened, isTrue);
+    await controller(tester, 'down');
     await controller(tester, 'left');
     await controller(tester, 'a');
     expect(find.text('Closing game…'), findsOneWidget);

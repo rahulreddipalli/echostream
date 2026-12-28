@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controller_navigation.dart';
+import 'echo_material.dart';
 
 /// Simulates input mode and controller controls for the host-free demo.
 class PreviewControls extends StatefulWidget {
@@ -13,6 +14,7 @@ class PreviewControls extends StatefulWidget {
     required this.aspectRatio,
     required this.onMinimise,
     this.physicalController = false,
+    this.controllerOpen = false,
     this.safeInsets = EdgeInsets.zero,
     this.videoBounds,
   });
@@ -21,7 +23,7 @@ class PreviewControls extends StatefulWidget {
   static const clearance = 4.0;
   final double aspectRatio;
   final VoidCallback onMinimise;
-  final bool physicalController;
+  final bool physicalController, controllerOpen;
   final EdgeInsets safeInsets;
   final Rect Function(Size)? videoBounds;
 
@@ -33,8 +35,9 @@ class _PreviewControlsState extends State<PreviewControls> {
   final _pointers = <int>{};
   final _keyboard = FocusNode(skipTraversal: true);
   final _text = TextEditingController();
-  Timer? _hide;
-  bool _visible = false, _gamepad = false, _pillFocused = false;
+  final _minimise = FocusNode();
+  Timer? _hide, _hideHint;
+  bool _visible = false, _gamepad = false, _hintVisible = false;
   Offset? _dragCenter;
   int _mode = 0;
   Offset _preferred = const Offset(1, 1);
@@ -43,6 +46,7 @@ class _PreviewControlsState extends State<PreviewControls> {
   void initState() {
     super.initState();
     _restore();
+    if (widget.physicalController) _showHint();
   }
 
   Future<void> _restore() async {
@@ -66,6 +70,31 @@ class _PreviewControlsState extends State<PreviewControls> {
   void didUpdateWidget(PreviewControls oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.physicalController) _gamepad = false;
+    if (widget.physicalController != oldWidget.physicalController) {
+      if (widget.physicalController) {
+        _showHint();
+      } else {
+        _hideHint?.cancel();
+        _hintVisible = false;
+      }
+    }
+    if (widget.controllerOpen == oldWidget.controllerOpen) return;
+    if (widget.controllerOpen) {
+      _hintVisible = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.controllerOpen) _minimise.requestFocus();
+      });
+    } else {
+      _visible = false;
+    }
+  }
+
+  void _showHint() {
+    _hintVisible = true;
+    _hideHint?.cancel();
+    _hideHint = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _hintVisible = false);
+    });
   }
 
   void _scheduleHide() {
@@ -84,6 +113,8 @@ class _PreviewControlsState extends State<PreviewControls> {
   @override
   void dispose() {
     _hide?.cancel();
+    _hideHint?.cancel();
+    _minimise.dispose();
     _keyboard.dispose();
     _text.dispose();
     super.dispose();
@@ -96,9 +127,8 @@ class _PreviewControlsState extends State<PreviewControls> {
           final safeViewport = widget.safeInsets.deflateRect(viewport);
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
-          const count = 4;
-          final controllerActive = ControllerNavigation.activeOf(context);
-          final visible = controllerActive ? _pillFocused : _visible;
+          final count = widget.physicalController ? 3 : 4;
+          final visible = widget.controllerOpen || _visible;
           final length = count * extent;
           final width =
               math.min(viewport.height * widget.aspectRatio, viewport.width);
@@ -160,7 +190,7 @@ class _PreviewControlsState extends State<PreviewControls> {
             placement = (_fit(safe, size, target), size);
           }
           final (position, pillSize) = placement;
-          final actions = <(String, IconData, VoidCallback?)>[
+          final actions = <(String, IconData, VoidCallback)>[
             (
               ['Touchpad', 'Touchscreen', 'Touch mouse disabled'][_mode],
               [
@@ -178,13 +208,12 @@ class _PreviewControlsState extends State<PreviewControls> {
               Icons.keyboard_outlined,
               () => _keyboard.requestFocus()
             ),
-            (
-              'Virtual gamepad',
-              _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
-              widget.physicalController
-                  ? null
-                  : () => setState(() => _gamepad = !_gamepad),
-            ),
+            if (!widget.physicalController)
+              (
+                'Virtual gamepad',
+                _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
+                () => setState(() => _gamepad = !_gamepad),
+              ),
             ('Minimise preview', Icons.fullscreen_exit, widget.onMinimise),
           ];
           return Listener(
@@ -234,11 +263,8 @@ class _PreviewControlsState extends State<PreviewControls> {
                         unawaited(_save());
                       },
                       onPanCancel: () => _dragCenter = null,
-                      child: Focus(
-                        canRequestFocus: false,
-                        skipTraversal: true,
-                        onFocusChange: (focused) =>
-                            setState(() => _pillFocused = focused),
+                      child: ExcludeFocus(
+                        excluding: !widget.controllerOpen,
                         child: Material(
                           key: const ValueKey('gameplay-pill'),
                           color: const Color(0xff303030),
@@ -260,8 +286,10 @@ class _PreviewControlsState extends State<PreviewControls> {
                                                   'preview-viewport-toggle')
                                               : null,
                                           tooltip: label,
-                                          autofocus: controllerActive &&
-                                              icon == Icons.fullscreen_exit,
+                                          focusNode:
+                                              icon == Icons.fullscreen_exit
+                                                  ? _minimise
+                                                  : null,
                                           padding: EdgeInsets.zero,
                                           onPressed: callback,
                                           icon: switch (label) {
@@ -274,9 +302,7 @@ class _PreviewControlsState extends State<PreviewControls> {
                                                           disabled:
                                                               _mode == 2))),
                                             _ => Icon(icon,
-                                                color: callback == null
-                                                    ? Colors.white38
-                                                    : Colors.white,
+                                                color: Colors.white,
                                                 size: cell / 2),
                                           },
                                         ))),
@@ -288,6 +314,23 @@ class _PreviewControlsState extends State<PreviewControls> {
                   ),
                 ),
               ),
+              if (widget.physicalController)
+                Positioned(
+                  left: widget.safeInsets.left,
+                  right: widget.safeInsets.right,
+                  bottom: widget.safeInsets.bottom + 20,
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _hintVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: Center(
+                        child: _PlayerShortcutHint(
+                          family: ControllerNavigation.familyOf(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ]),
           );
         },
@@ -298,6 +341,64 @@ class _PreviewControlsState extends State<PreviewControls> {
           .clamp(region.left, region.right - size.width),
       (center.dy - size.height / 2)
           .clamp(region.top, region.bottom - size.height));
+}
+
+class _PlayerShortcutHint extends StatelessWidget {
+  const _PlayerShortcutHint({required this.family});
+  final ControllerFamily family;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = EchoColors.of(context).foreground;
+    final (first, second, label) = switch (family) {
+      ControllerFamily.xbox => (Icons.filter_none, Icons.menu, 'View and Menu'),
+      ControllerFamily.playStation => (
+          Icons.flare,
+          Icons.menu,
+          'Create or Share and Options'
+        ),
+      ControllerFamily.nintendo => (Icons.remove, Icons.add, 'Minus and Plus'),
+    };
+    return Semantics(
+      label: 'Hold $label for player controls',
+      excludeSemantics: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          children: [
+            const Positioned.fill(child: OriginMaterial(active: true)),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0x55d3e0f5)),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Hold ',
+                        style: TextStyle(fontSize: 14, color: foreground)),
+                    Icon(first, size: 16, color: foreground),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text('+',
+                          style: TextStyle(fontSize: 14, color: foreground)),
+                    ),
+                    Icon(second, size: 16, color: foreground),
+                    Flexible(
+                        child: Text(' for player controls',
+                            style: TextStyle(fontSize: 14, color: foreground))),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _MouseIcon extends CustomPainter {

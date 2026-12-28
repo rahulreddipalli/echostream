@@ -250,6 +250,11 @@ class _EchoScreenState extends State<EchoScreen>
   StreamSubscription<NativeOriginSession?>? nativeOriginSessionSubscription;
   StreamFormat? demoSessionFormat;
   bool demoFullscreen = false;
+  bool _demoControlsOpen = false;
+
+  void _toggleDemoControls() {
+    if (demoFullscreen) setState(() => _demoControlsOpen = !_demoControlsOpen);
+  }
   bool materialsActive = true;
   final displayedArtwork = ValueNotifier<DisplayedArtwork?>(null);
   Rect? cinematicSource;
@@ -2181,6 +2186,10 @@ class _EchoScreenState extends State<EchoScreen>
     ControllerNavigation.suspend(context,
         (demoFullscreen && !androidLayout) || _hostResumeOrigin != null || _nativeResumeFullscreen);
     ControllerNavigation.lockNavigation(context, androidLayout && launching != null);
+    ControllerNavigation.fullscreenPlayer(context,
+        active: androidLayout && demoFullscreen,
+        controlsOpen: androidLayout && demoFullscreen && _demoControlsOpen,
+        toggle: _toggleDemoControls);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
       actions: {
@@ -2325,7 +2334,11 @@ class _EchoScreenState extends State<EchoScreen>
         if (initialLaunchPhase != null) {
           closeLaunch();
         } else if (demoFullscreen) {
-          minimizeDemoSession();
+          if (_demoControlsOpen) {
+            _toggleDemoControls();
+          } else {
+            minimizeDemoSession();
+          }
         } else if (_nativeResumeFullscreen) {
           _finishNativeResumeReturn();
         } else if (launching != null) {
@@ -3232,6 +3245,7 @@ class _EchoScreenState extends State<EchoScreen>
                   ? PreviewControls(
                       aspectRatio: aspect,
                       physicalController: ControllerNavigation.physicalControllerOf(context),
+                      controllerOpen: _demoControlsOpen,
                       videoBounds: fullscreenVideo,
                       safeInsets: screen?.hasCutout == true
                           ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
@@ -3239,7 +3253,7 @@ class _EchoScreenState extends State<EchoScreen>
                     )
                   : canExpand
                       ? ControllerFocusTarget(
-                          radius: 12,
+                          radius: 0,
                           child: Semantics(
                             label: 'Play fullscreen',
                             button: true,
@@ -4079,6 +4093,7 @@ class _EchoScreenState extends State<EchoScreen>
     cinematicSource = null;
     cinematicFromPreview = false;
     demoFullscreen = false;
+    _demoControlsOpen = false;
     _minimizingGame = false;
     _inlineFocusBeforeFullscreen = null;
     demoDisconnected = false;
@@ -4116,6 +4131,7 @@ class _EchoScreenState extends State<EchoScreen>
       cinematicSource = null;
       cinematicFromPreview = false;
       demoFullscreen = false;
+      _demoControlsOpen = false;
       page = EchoPage.library;
     });
     if (!animate) WidgetsBinding.instance.addPostFrameCallback((_) {

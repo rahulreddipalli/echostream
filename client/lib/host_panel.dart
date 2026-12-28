@@ -84,7 +84,7 @@ const hostAmber = Color(0xffd49443);
 class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   static const _row = 'row', _primary = 'primary', _secondary = 'secondary';
   static const _manage = 'manage', _add = 'add';
-  static const _detailsBack = 'details back', _gameDetails = 'game details';
+  static const _detailsBack = 'details back';
   final _scope = FocusScopeNode(
       debugLabel: 'Host panel',
       directionalTraversalEdgeBehavior: TraversalEdgeBehavior.stop);
@@ -162,7 +162,10 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
   var _lastAction = _primary;
   bool _managing = false, _controller = false;
   bool _showDetails = false;
-  bool get _canShowDetails => widget.hostName != null && !widget.pending && !widget.closing;
+  bool get _canSelectIdentity =>
+      (widget.hostName != null || widget.onDetails != null) &&
+      !widget.pending && !widget.closing;
+  bool get _canShowDetails => _canSelectIdentity && widget.onDetails == null;
   String? _held, _touchSource;
   List<String>? _draft;
   String? _localFocusPc;
@@ -377,7 +380,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                   ? _secondary
                   : _row;
       final next = switch (direction) {
-        TraversalDirection.up when _canShowDetails => _row,
+        TraversalDirection.up when _canSelectIdentity => _row,
         TraversalDirection.down when id == _row => bottom,
         TraversalDirection.left
             when id == _primary && widget.secondary != null =>
@@ -606,7 +609,7 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
           child: hasTopAction
               ? null
               : Icon(
-                  expanded && (_canShowDetails || widget.onDetails != null)
+                  expanded && _canSelectIdentity
                       ? Icons.chevron_right
                       : expanded
                           ? Icons.expand_more
@@ -614,18 +617,16 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
                   color: palette.secondaryText)),
       const SizedBox(width: 6),
     ]);
-    final tap =
-        expanded ? widget.onDetails ?? widget.onToggle : widget.onToggle;
     final row = SizedBox(
       height: rowHeight,
       child: Padding(
         padding: EdgeInsets.only(right: hasTopAction ? topActionWidth : 0),
-        child: expanded && _canShowDetails
-            ? _target(_row, body, onTap: _openDetails)
+        child: expanded && _canSelectIdentity
+            ? _target(_row, body, onTap: widget.onDetails ?? _openDetails)
             : ExcludeFocus(
                 excluding: controller,
                 child: InkWell(focusNode: widget.collapsedFocus,
-                    onTap: pendingRow ? null : tap, child: body)),
+                    onTap: widget.pending || widget.closing ? null : widget.onToggle, child: body)),
       ),
     );
     // Keep the primary input mounted while it moves between the compact row
@@ -901,11 +902,6 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
               ],
             ),
           ),
-        if (widget.onDetails != null)
-          _target(_gameDetails, const Padding(
-            padding: EdgeInsets.all(8),
-            child: Text('View game details'),
-          ), onTap: widget.onDetails),
       ],
     ),
   );
