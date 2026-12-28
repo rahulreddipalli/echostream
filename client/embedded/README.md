@@ -1,24 +1,19 @@
 # Echo Android engine integration
 
-This is a modified combined application, not an official Artemis release. Echo's
-Flutter library UI runs as the launcher of the native Artemis application. The
-native stream settings, pairing, host management, profiles, controller support,
-virtual-display preferences, network protocol and video/audio playback are
-provided by the pinned upstream code. No separate Artemis install is needed.
+The integrated Android app lives in [client/android_engine](../android_engine/UPSTREAM.md). The
+Flutter library runs as the launcher alongside the native settings, pairing, host
+management, controller input, network protocol and playback code. Edit the Gradle project
+directly for native Android changes.
 
-- Upstream: https://github.com/ClassicOldSong/moonlight-android
-- Source revision: `c5cf27f4dc822db0e863c4691e7a70c74bea977a`, including recursive
-  native submodules.
-- Credits: Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew
-  (andrewanyname), ClassicOldSong, and the Moonlight and Artemis contributors;
-  see the upstream README and Git history.
-- Changes for Nightshift: custom launcher and method channel, app identity,
-  preview signing/ABI configuration, launcher icon, settings accent, and local
-  Android AAR build integration. No edits to the streaming algorithms.
-- Each Android release includes a complete corresponding source archive with
-  pinned upstream source, recursive submodules, Echo client source, build scripts
-  and original upstream notices. The release targets modern ARM64 non-root
-  Android and is not a root-only build.
+From the repository root, with the Android SDK, JDK 17 and Flutter installed:
+
+```sh
+python client/embedded/build.py --output Nightshift-Echo.apk
+```
+
+The APK targets ARM64, Android 7.0+, and uses debug signing for previews.
+Each preview ships the corresponding client source archive with the exact native tree,
+Flutter sources, build scripts, and notices. That archive builds with the same command.
 
 ## Testing
 

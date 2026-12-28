@@ -1,43 +1,30 @@
-import tempfile
+"""Check the resources assembled into the Android app."""
+import re
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from branding import BRAND, NAME_ONLY, OVERRIDES, patch_branding
+RESOURCES = Path(__file__).resolve().parents[1] / "android_engine/app/src/main/res"
 
 
 class BrandingTest(unittest.TestCase):
-    def test_rewrite_and_locale_fallback(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            res = root / "app/src/main/res"
-            (res / "values").mkdir(parents=True)
-            (res / "values-fr").mkdir()
-            base = res / "values/strings.xml"
-            base.write_text("<resources><!-- Upstream Artemis copyright -->" + "".join(
-                f'<string name="{name}">Artemis / Apollo</string>'
-                if name in OVERRIDES else f'<string name="{name}">Artemis</string>'
-                for name in sorted(set(OVERRIDES) | NAME_ONLY)
-            ) + '<string name="unrelated">Unchanged</string></resources>', encoding="utf-8")
-            local = res / "values-fr/strings.xml"
-            local.write_text("""<resources>
-                <string name="summary_language_list">Langue pour Artemis</string>
-                <string name="summary_software_update">Artemis</string>
-                <string name="summary_custom_refresh_rate">Apollo</string>
-                <string name="unrelated">Inchangé</string>
-                </resources>""", encoding="utf-8")
-            patch_branding(root)
-            self.assertIn("Upstream Artemis copyright", base.read_text())
-            values = {el.attrib["name"]: el.text or "" for el in ET.parse(base).getroot()}
-            self.assertFalse(any(BRAND.search(v) for v in values.values()))
-            self.assertIn("Echostream", values["summary_software_update"])
-            self.assertEqual(values["email_recipient"], "")
-            self.assertIn("host support", values["summary_custom_refresh_rate"])
-            translated = {el.attrib["name"]: el.text for el in ET.parse(local).getroot()}
-            self.assertEqual(translated["summary_language_list"], "Langue pour Echostream")
-            self.assertNotIn("summary_software_update", translated)
-            self.assertNotIn("summary_custom_refresh_rate", translated)
-            self.assertEqual(translated["unrelated"], "Inchangé")
+    def test_default_strings_keep_echo_branding(self):
+        strings = ET.parse(RESOURCES / "values/strings.xml").getroot()
+        values = {element.attrib["name"]: "".join(element.itertext())
+                  for element in strings.findall("string")}
+        self.assertFalse(any(re.search(r"\bArtemis\b", value, re.IGNORECASE)
+                             for value in values.values()))
+        self.assertIn("Echostream", values["summary_software_update"])
+        self.assertEqual(values["email_recipient"], "")
+        self.assertIn("host support", values["summary_custom_refresh_rate"])
+
+    def test_unreviewed_french_strings_fall_back_to_english(self):
+        strings = ET.parse(RESOURCES / "values-fr/strings.xml").getroot()
+        values = {element.attrib["name"]: "".join(element.itertext())
+                  for element in strings.findall("string")}
+        self.assertIn("Echostream", values["summary_language_list"])
+        self.assertNotIn("summary_software_update", values)
+        self.assertNotIn("summary_custom_refresh_rate", values)
 
 
 if __name__ == "__main__":

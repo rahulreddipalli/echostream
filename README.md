@@ -77,18 +77,15 @@ The bootstrap produces standard Android and Windows build scaffolding, then inst
 flutter build windows --release
 ```
 
-The standalone Flutter Android bootstrap is retained for development of the library UI; it is not the integrated release build. GitHub Actions uses the pinned Artemis source with recursive submodules and builds Echo as a Flutter AAR embedded in that native app. The Android release is signed with an ephemeral test identity, not a store key.
+The standalone Flutter Android bootstrap is retained for development of the library UI. The integrated APK builds the Flutter UI into the native streaming app in [client/android_engine](client/android_engine/UPSTREAM.md). That directory includes the native dependency sources and Echo's Android integration. The APK uses a debug signing identity.
 
-To reproduce the integrated build with Flutter, Java 17, Android SDK platform 36, and NDK 27.0.12077973 installed, from the Nightshift root:
+To build the integrated APK, install Flutter, Python 3, Java 17, Android SDK platform 36 and NDK 27.0.12077973. Run from the repository root:
 
 ```sh
-git clone --recursive https://github.com/ClassicOldSong/moonlight-android.git artemis-engine
-git -C artemis-engine checkout c5cf27f4dc822db0e863c4691e7a70c74bea977a
-git -C artemis-engine submodule update --init --recursive
-python3 client/embedded/build.py --artemis artemis-engine --module echo_module --output Nightshift-Echo.apk
+python client/embedded/build.py --output Nightshift-Echo.apk
 ```
 
-The build script modifies its provided disposable upstream checkout in place. For the complete corresponding release source archive, extract it and run the same script using `--from-source-archive`, the included `artemis` folder, and a new module directory. Native source is unmodified in the archive; the included script applies all Echo integration changes. See [client/embedded/README.md](client/embedded/README.md).
+The build creates a temporary Flutter module. Pass `--module` with a new directory to keep it for inspection. The release source archive has the same layout and uses the same command. The Android SDK and ordinary Flutter and Gradle dependencies are still required. See [Android integration](client/embedded/README.md).
 
 On Windows, open Origin and enter the companion host details. On Android, select or pair a PC from the Origin directory instead. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from Echo Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
 

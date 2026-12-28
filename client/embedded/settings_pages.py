@@ -1,4 +1,4 @@
-"""Validate the settings inventory against the pinned native XML and generate Java routing."""
+"""Validate the settings inventory against the native XML and generate Java routing."""
 from __future__ import annotations
 
 from collections import Counter
@@ -64,3 +64,9 @@ def generate_routes(xml: Path, java: Path) -> None:
 }
 """]
     java.write_text("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main = DIR.parent / "android_engine/app/src/main"
+    generate_routes(main / "res/xml/preferences.xml",
+                    main / "java/com/limelight/preferences/EchoSettingsPages.java")

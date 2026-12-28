@@ -64,7 +64,9 @@ with tempfile.TemporaryDirectory() as temp:
     shutil.copyfile(root / "native/MainActivity.kt", dest)
     controller_java = root / "android/app/src/main/java/com/nightshift/gaming"
     controller_java.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(root / "embedded/EchoControllerNavigation.java", controller_java / "EchoControllerNavigation.java")
+    controller_source = root / "android_engine/app/src/main/java/com/nightshift/gaming"
+    shutil.copyfile(controller_source / "EchoControllerNavigation.java",
+                    controller_java / "EchoControllerNavigation.java")
 
     manifest = root / "android/app/src/main/AndroidManifest.xml"
     ns = "http://schemas.android.com/apk/res/android"

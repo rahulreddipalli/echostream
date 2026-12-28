@@ -11,6 +11,8 @@ class VideoFitTest(unittest.TestCase):
     def test_shared_placement_fixtures(self):
         embedded = Path(__file__).resolve().parent
         fixture = embedded.parent / "test/fixtures/cutout_fit.csv"
+        implementation = (embedded.parent / "android_engine/app/src/main/java"
+                          / "com/nightshift/gaming/EchoVideoFit.java")
         with tempfile.TemporaryDirectory() as directory:
             runner = Path(directory) / "Fixture.java"
             runner.write_text("""
@@ -41,7 +43,7 @@ class Fixture {
     }
 }
 """, encoding="utf-8")
-            subprocess.run(["javac", "-d", directory, embedded / "EchoVideoFit.java", runner],
+            subprocess.run(["javac", "-d", directory, implementation, runner],
                            check=True)
             subprocess.run(["java", "-cp", directory, "com.nightshift.gaming.Fixture", fixture],
                            check=True)
