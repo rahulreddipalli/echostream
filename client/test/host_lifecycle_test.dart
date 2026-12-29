@@ -92,6 +92,63 @@ Future<void> flush(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Selecting an offline PC browses its cache until an explicit wake launch',
+      (tester) async {
+    final storage = setup(tester)..selected = null;
+    final wake = Completer<void>();
+    final commands = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot();
+        case 'originWake':
+          commands.add(call.method);
+          await wake.future;
+          return null;
+        case 'originProbe':
+        case 'originLibrary':
+          commands.add(call.method);
+          return null;
+        default:
+          return null;
+      }
+    });
+
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gaming PC'));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(storage.selected, 'pc');
+    expect(find.text('Cached game'), findsOneWidget);
+    expect(find.text('Switch PC'), findsOneWidget);
+    expect(commands, isEmpty);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await flush(tester);
+    expect(find.text('Switch PC'), findsOneWidget);
+    expect(commands, isEmpty);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cached game'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    await tester.pump();
+    expect(find.text('Waking host…'), findsOneWidget);
+    expect(commands, ['originWake']);
+    await tester.pumpWidget(const SizedBox());
+    wake.complete();
+    await tester.pump();
+  });
+
   testWidgets('Pull refresh reports changes to the full published library',
       (tester) async {
     final storage = setup(tester);
@@ -382,22 +439,23 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'Offline Wake can be cancelled and cannot refresh after a stale probe',
+  testWidgets('Manual Wake is inline and discovery connects only the selected PC',
       (tester) async {
-    final storage = setup(tester);
-    var probes = 0, woke = 0, refreshes = 0;
-    final stale = Completer<Map<String, Object?>?>();
+    final storage = setup(tester)..selected = null;
+    var online = true;
+    var wakes = 0, probes = 0, refreshes = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
         (call) async {
       switch (call.method) {
         case 'originSnapshot':
-          return snapshot(online: woke > 0);
-        case 'originProbe':
-          if (++probes == 1) throw PlatformException(code: 'offline');
-          return stale.future;
+          return snapshot(online: online);
         case 'originWake':
-          woke++;
+          wakes++;
+          expect(call.arguments['uuid'], 'pc');
+          return null;
+        case 'originProbe':
+          probes++;
+          expect(call.arguments['uuid'], 'pc');
           return null;
         case 'originLibrary':
           refreshes++;
@@ -411,39 +469,54 @@ void main() {
         embeddedHostOverride: true,
         hostStorage: storage));
     await flush(tester);
-    expect(woke, 0);
+    expect(probes, 0);
+    online = false;
+    await tester.pump(const Duration(seconds: 2));
+    await flush(tester);
     await tester.tap(find.byKey(const ValueKey('origin-bubble')));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Gaming PC'));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Cached game'), findsOneWidget);
     expect(find.text('Switch PC'), findsOneWidget);
-    expect(find.text('Disconnect'), findsNothing);
-    expect(find.byWidgetPredicate((w) => w is Text && (w.data?.toLowerCase().contains('synced') ?? false)), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('Cached game'), findsOneWidget,
-        reason:
-            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
-    await tester.tap(find.byTooltip('Wake'));
+    expect(find.byTooltip('Connect'), findsNothing);
+
+    await tester.tap(find.byTooltip('Wake PC'));
     await tester.pump();
-    await flush(tester);
-    expect(woke, 1);
-    expect(find.byTooltip('Cancel'), findsOneWidget);
-    await tester.tap(find.byTooltip('Cancel'));
-    await tester.pump();
-    stale.complete(null);
-    await flush(tester);
-    expect(refreshes, 0);
-    expect(find.text('Cached game'), findsOneWidget,
-        reason:
-            'Visible labels: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}');
-    expect(find.byTooltip('Wake'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Wake'));
+    expect(wakes, 1);
+    expect(probes, 0);
+    expect(find.text('Waking PC · 10s'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsNothing);
+    expect(find.text('Switch PC'), findsOneWidget);
+    final disabled = find.ancestor(
+        of: find.byTooltip('Waking PC · 10s'), matching: find.byType(InkWell));
+    expect(tester.widget<InkWell>(disabled.first).onTap, isNull);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(find.byTooltip('Switch PC'));
     await flush(tester);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Gaming PC'));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Waking PC · 7s'), findsOneWidget);
+    expect(find.byTooltip('Wake PC'), findsNothing);
+    expect(wakes, 1);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Waking PC · 1s'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byTooltip('Wake PC'), findsOneWidget);
+    expect(probes, 0);
+
+    online = true;
+    await tester.pump(const Duration(seconds: 2));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(wakes, 1);
+    expect(probes, 1);
     expect(refreshes, 1);
-    expect(find.byTooltip('Disconnect'), findsOneWidget);
-    expect(find.byTooltip('Sleep PC'), findsOneWidget);
+    expect(find.text('Fresh game'), findsOneWidget);
+    expect(find.text('Disconnect'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

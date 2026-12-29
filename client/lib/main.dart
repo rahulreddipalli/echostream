@@ -157,7 +157,7 @@ class _EchoAppState extends State<EchoApp> {
 
 enum EchoPage { library, favorites, settings }
 
-enum _HostOperation { checking, waking, connecting, reconnecting }
+enum _HostOperation { loadingCache, checking, waking, connecting, reconnecting }
 enum SortMode { alphabetical, recent }
 enum _InitialLaunchPhase { fade, expand, covered, reveal }
 
@@ -341,6 +341,7 @@ class _EchoScreenState extends State<EchoScreen>
   _HostOperation? _hostOperation;
   bool _companionDisconnected = false;
   bool _hostOnline = false, _closingHostGame = false, _resumingHostGame = false;
+  bool _browseOfflineHost = false;
   bool _healthProbe = false, _demoHostSelected = true;
   bool _hostOperationFromGrid = false;
   OriginHost? _pendingPair;
@@ -354,6 +355,8 @@ class _EchoScreenState extends State<EchoScreen>
   DateTime? _demoSyncedAt;
   final _hostClock = ValueNotifier(DateTime.now());
   Timer? _hostTimeTimer;
+  static const _wakeCooldownSeconds = 10;
+  final _hostWakeCooldowns = <String, Timer>{};
 
   OriginHost? get _selectedPc =>
       origins.hosts.where((pc) => pc.uuid == selectedOrigin).firstOrNull ??
@@ -542,6 +545,9 @@ class _EchoScreenState extends State<EchoScreen>
     }
     discoveryTimer?.cancel();
     _hostTimeTimer?.cancel();
+    for (final timer in _hostWakeCooldowns.values) {
+      timer.cancel();
+    }
     _hostClock.dispose();
     unawaited(nativeOriginSessionSubscription?.cancel());
     if (embeddedStreaming) unawaited(stopOriginDiscovery().catchError((Object _) {}));
@@ -576,7 +582,9 @@ class _EchoScreenState extends State<EchoScreen>
       if (embeddedStreaming && !demo) {
         unawaited(beginDiscovery());
         if (_hostOnline) unawaited(_checkHostHealth());
-        else if (selectedOrigin != null && !busy && _hostOperation == null) unawaited(_connectSelected());
+        else if (selectedOrigin != null && !_browseOfflineHost && !busy && _hostOperation == null) {
+          unawaited(_connectSelected(keepPanelOpen: true));
+        }
       } else if (!busy && !demo) {
         unawaited(sync());
       }
@@ -780,7 +788,7 @@ class _EchoScreenState extends State<EchoScreen>
         unawaited(storage.readOriginCache(uuid).then<void>((cache) async {
           if (!_hostCurrent(epoch, uuid)) return;
           setState(() => library = cache);
-          await _connectSelected();
+          if (!_browseOfflineHost) await _connectSelected();
         }));
       } else if (!_hostExpanded) {
         _toggleHost();
@@ -994,7 +1002,8 @@ class _EchoScreenState extends State<EchoScreen>
         status = 'Online';
         _hostOperation = null;
         _hostOperationFromGrid = false;
-        if (!keepPanelOpen) _hostExpanded = false;
+        if (!keepPanelOpen && !reconnect && !_browseOfflineHost) _hostExpanded = false;
+        _browseOfflineHost = false;
       });
       unawaited(_writeHosts(() => storage.rememberConnectedHost(uuid)).catchError((Object _) {}));
       if (!refresh) return true;
@@ -1028,6 +1037,30 @@ class _EchoScreenState extends State<EchoScreen>
     if (!current()) return;
     setState(() => _hostOperation = _HostOperation.waking);
     await wakeSavedOrigin(uuid);
+  }
+
+  Future<void> _requestHostWake() async {
+    final pc = _selectedPc;
+    if (pc == null || !pc.canWake || _hostOnline || _hostWakeCooldowns.containsKey(pc.uuid)) return;
+    final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (timer.tick >= _wakeCooldownSeconds) {
+        timer.cancel();
+        _hostWakeCooldowns.remove(pc.uuid);
+      }
+      if (!demo && selectedOrigin == pc.uuid) setState(() {});
+    });
+    setState(() {
+      _hostWakeCooldowns[pc.uuid] = timer;
+      originError = null;
+    });
+    try {
+      await wakeSavedOrigin(pc.uuid);
+    } catch (_) {
+      if (mounted && !demo && selectedOrigin == pc.uuid &&
+          identical(_hostWakeCooldowns[pc.uuid], timer)) {
+        setState(() => originError = "Couldn't send wake request");
+      }
+    }
   }
 
   Future<NativeOriginSession?> _probeAfterWake(String uuid, bool Function() current) async {
@@ -1122,9 +1155,11 @@ class _EchoScreenState extends State<EchoScreen>
     final epoch = ++_hostEpoch;
     setState(() {
       selectedOrigin = host.uuid;
-      _hostOperation = _HostOperation.checking;
+      _browseOfflineHost = !host.online;
+      _hostOperation = _HostOperation.loadingCache;
       _hostOperationFromGrid = true;
       _hostOnline = false;
+      status = 'Offline';
       _libraryRefresh = null;
       library = null;
       error = null;
@@ -1133,19 +1168,28 @@ class _EchoScreenState extends State<EchoScreen>
       _lastFocusedPc = host.uuid;
     });
     try {
+      final cached = await storage.readOriginCache(host.uuid);
+      if (!_hostCurrent(epoch, host.uuid)) return;
+      setState(() { library = cached; libraryRecent = List.of(recent); });
       await _writeHosts(() async {
         await storage.setLiveHostsEnabled(true);
         await storage.saveSelectedOrigin(host.uuid);
       });
-      final cached = await storage.readOriginCache(host.uuid);
-      if (!_hostCurrent(epoch, host.uuid) || _hostOperation == null) return;
-      setState(() { library = cached; _hostOperation = null; libraryRecent = List.of(recent); });
-      await _connectSelected(wakeAllowed: true);
+      if (!_hostCurrent(epoch, host.uuid)) return;
+      setState(() {
+        _hostOperation = null;
+        if (!host.online) _hostOperationFromGrid = false;
+      });
+      if (host.online) {
+        await _connectSelected();
+      } else if (_selectedPc?.online == true) {
+        await _connectSelected(reconnect: true);
+      }
     } catch (_) {
       if (_hostCurrent(epoch, host.uuid)) setState(() {
         _hostOperation = null;
         _hostOperationFromGrid = false;
-        originError = "Couldn't connect";
+        originError = "Couldn't load saved PC";
       });
     }
   }
@@ -1161,6 +1205,7 @@ class _EchoScreenState extends State<EchoScreen>
       originError = null;
       if (returnToGrid) {
         selectedOrigin = null;
+        _browseOfflineHost = false;
         library = null;
         _hostExpanded = true;
       }
@@ -1190,7 +1235,7 @@ class _EchoScreenState extends State<EchoScreen>
       await sync(showError: true);
       return;
     }
-    if (host.saved && originError != 'Pairing required' && (host.paired || !host.online)) {
+    if (host.saved && (!host.online || (host.paired && originError != 'Pairing required'))) {
       await chooseOrigin(host);
       return;
     }
@@ -1357,6 +1402,7 @@ class _EchoScreenState extends State<EchoScreen>
       setState(() {
         _lastFocusedPc = uuid;
         selectedOrigin = null;
+        _browseOfflineHost = false;
         _hostOnline = false;
         _libraryRefresh = null;
         library = null;
@@ -2886,6 +2932,7 @@ class _EchoScreenState extends State<EchoScreen>
     final critical = operation != null || _pendingPair != null || _resumingHostGame && _hostResumeOrigin == null;
     final wakeAvailable = demo || (embeddedStreaming ? pc?.canWake == true : settings.mac.isNotEmpty);
     final pendingStatus = switch (operation) {
+      _HostOperation.loadingCache => 'Loading cached games…',
       _HostOperation.checking || _HostOperation.connecting => 'Connecting…',
       _HostOperation.waking => 'Waking PC…',
       _HostOperation.reconnecting => 'Reconnecting…',
@@ -2915,12 +2962,19 @@ class _EchoScreenState extends State<EchoScreen>
           });
         }));
       } else if (embeddedStreaming) {
-        unawaited(_connectSelected(wakeAllowed: true, keepPanelOpen: true));
+        unawaited(_requestHostWake());
       } else {
         unawaited(wakeOrigin());
       }
     }
 
+    final wakeCooldown = _hostWakeCooldowns[selectedOrigin];
+    final wakeAction = embeddedStreaming && !demo
+        ? wakeCooldown != null
+            ? HostPanelAction('Waking PC · ${_wakeCooldownSeconds - wakeCooldown.tick}s',
+                Icons.power_settings_new, null)
+            : HostPanelAction('Wake PC', Icons.power_settings_new, wakeOrRetry)
+        : HostPanelAction('Wake', Icons.power_settings_new, wakeOrRetry);
     HostPanelAction? primary, secondary;
     if (operation != null) {
       primary = HostPanelAction('Cancel', Icons.close, _cancelHostOperation);
@@ -2934,6 +2988,8 @@ class _EchoScreenState extends State<EchoScreen>
           }
           secondary = HostPanelAction('Close game', Icons.stop_rounded,
             () => unawaited(_requestCloseGame(running)), destructive: true);
+        } else if (embeddedStreaming && !demo) {
+          if (wakeAvailable) primary = wakeAction;
         } else {
           primary = HostPanelAction('Retry', Icons.refresh, wakeOrRetry);
         }
@@ -2942,10 +2998,12 @@ class _EchoScreenState extends State<EchoScreen>
         if (!online) {
           if (originError == 'Pairing required' && pc != null) {
             primary = HostPanelAction('Retry', Icons.refresh, () => unawaited(connectOrigin(pc)));
+          } else if (embeddedStreaming && !demo) {
+            if (wakeAvailable) primary = wakeAction;
           } else if (originError != null && (wakeAvailable || originError == "Couldn't connect")) {
             primary = HostPanelAction('Retry', Icons.refresh, wakeOrRetry);
           } else if (wakeAvailable) {
-            primary = HostPanelAction('Wake', Icons.power_settings_new, wakeOrRetry);
+            primary = wakeAction;
           }
         }
       }
@@ -4144,7 +4202,7 @@ class _EchoScreenState extends State<EchoScreen>
         ? launchStep < 2
         : _hostOperation != null || status == 'Connecting stream');
     final label = closing ? 'Closing game\u2026'
-        : pending ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…'
+        : pending ? cancelled ? 'Cancelling…' : waking ? (demo ? 'Waking PC…' : 'Waking host…') : connecting ? 'Connecting…'
             : status == 'Waiting for game' ? 'Waiting for game…' : 'Launching…'
         : switching ? 'Switch game'
         : disconnected ? 'Reconnect'
