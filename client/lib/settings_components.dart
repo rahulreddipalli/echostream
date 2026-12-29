@@ -24,6 +24,11 @@ abstract final class SettingsStyle {
   static TextStyle number(BuildContext context) => TextStyle(
       fontSize: 16, fontWeight: FontWeight.w600,
       color: Theme.of(context).colorScheme.primary);
+  static ButtonStyle segmented(BuildContext context) => SegmentedButton.styleFrom(
+    padding: EdgeInsets.zero,
+    minimumSize: const Size(0, touch),
+    textStyle: Theme.of(context).textTheme.bodyLarge!.merge(radio),
+  );
 }
 
 class SettingsDivider extends StatelessWidget {

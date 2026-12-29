@@ -82,6 +82,8 @@ final class EchoEmbeddedStream {
             }
             switch (call.method) {
                 case "gameReady": checkGame(current, result); return;
+                case "gameFocus": checkFocus(current, result, false); return;
+                case "refocusGame": checkFocus(current, result, true); return;
                 case "inputMode":
                     current.setMode(call.argument("mode"));
                     break;
@@ -96,6 +98,35 @@ final class EchoEmbeddedStream {
         } catch (RuntimeException error) {
             result.error("embedded_player", "Echo could not prepare the player.", null);
         }
+    }
+
+    private void checkFocus(Session current, MethodChannel.Result result, boolean refocus) {
+        if (!current.connected || current.target == null || current.appUuid.isEmpty()) {
+            result.success(refocus ? false : null);
+            return;
+        }
+        final EchoHostBridge.EmbeddedTarget target = current.target;
+        network.execute(() -> {
+            Object response = refocus ? false : null;
+            try {
+                if (refocus) {
+                    response = target.status.refocusEchoGame(current.appUuid);
+                } else {
+                    String info = target.status.getEchoServerInfo();
+                    String state = target.status.getEchoGameFocus(info);
+                    if (state != null && current.appUuid.equals(target.status.getCurrentGameUUID(info))) {
+                        Map<String, String> focus = new HashMap<>();
+                        focus.put("state", state);
+                        focus.put("foregroundApp", target.status.getEchoForegroundApp(info));
+                        response = focus;
+                    }
+                }
+            } catch (Exception ignored) {
+                // Older hosts and interrupted requests keep the previous focus state.
+            }
+            final Object value = response;
+            main.post(() -> result.success(session == current ? value : null));
+        });
     }
 
     private void start(MethodCall call, MethodChannel.Result result) {
@@ -218,6 +249,7 @@ final class EchoEmbeddedStream {
         KeyboardTranslator keyboard;
         String mode = "preview";
         boolean connected, firstFrame, mouseDown;
+        final boolean invertFaceButtons;
         volatile String failure;
         KeyEvent pendingChordKey;
 
@@ -229,6 +261,7 @@ final class EchoEmbeddedStream {
             appUuid = uuid == null ? "" : uuid;
             profile = call.argument("profile");
             resumeOnly = Boolean.TRUE.equals(call.argument("resumeOnly"));
+            invertFaceButtons = Boolean.TRUE.equals(call.argument("invertFaceButtons"));
             texture.surfaceTexture().setDefaultBufferSize(width, height);
             surface = new Surface(texture.surfaceTexture());
         }
@@ -239,6 +272,7 @@ final class EchoEmbeddedStream {
                     ? PreferenceManager.getDefaultSharedPreferences(activity)
                     : EchoGameProfile.editor(activity, profile);
             PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity, values);
+            if (invertFaceButtons) prefs.flipFaceButtons = false;
             String gl = GlPreferences.readPreferences(activity).glRenderer;
             MediaCodecHelper.initialize(activity, gl);
             boolean metered = activity.getSystemService(ConnectivityManager.class).isActiveNetworkMetered();
@@ -276,6 +310,8 @@ final class EchoEmbeddedStream {
                     .setRemoteConfiguration(StreamConfiguration.STREAM_CFG_AUTO)
                     .setSupportedVideoFormats(codecs)
                     .setAttachedGamepadMask(ControllerHandler.getAttachedControllerMask(activity))
+                    .setEchoControllerProfiles(ControllerHandler.getEchoControllerProfiles(activity))
+                    .setEchoInvertFaceButtons(invertFaceButtons)
                     .setAudioConfiguration(prefs.audioConfiguration)
                     .setColorSpace(decoder.getPreferredColorSpace())
                     .setColorRange(decoder.getPreferredColorRange())
@@ -286,7 +322,6 @@ final class EchoEmbeddedStream {
             connection.enableEchoEmbeddedPlayback();
             connection.setEchoResumeOnly(resumeOnly);
             controller = new ControllerHandler(activity, connection, () -> event("keyboard", null), prefs);
-            controller.setEchoButtonMap(values.getAll());
             keyboard = new KeyboardTranslator(prefs);
             connection.start(new AndroidAudioRenderer(activity, prefs.playHostAudio), decoder, this);
         }
@@ -453,6 +488,7 @@ final class EchoEmbeddedStream {
         @Override public void connectionStarted() {
             main.post(() -> {
                 if (session != this) return;
+                controller.announceEchoControllers();
                 connected = true;
                 event("connected", null);
             });

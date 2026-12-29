@@ -249,7 +249,7 @@
   {
     "id": "controller",
     "title": "Controller",
-    "summary": "Gamepads, vibration and button mapping",
+    "summary": "Gamepads and vibration",
     "basic": [
       "seekbar_deadzone",
       "checkbox_multi_controller",

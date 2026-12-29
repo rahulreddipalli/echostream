@@ -539,10 +539,10 @@ class HostPanelState extends State<HostPanel> with TickerProviderStateMixin {
     final topActionWidth = narrow || action?.label == 'Cancel' ? 48.0 : 101.0;
     final body = Row(children: [
       const SizedBox(width: 12),
-      if (controller && !expanded) ...[
-        const ControllerHint('X'),
-        const SizedBox(width: 5),
-      ],
+      ControllerHintReveal('X',
+        visible: controller && !expanded,
+        padding: const EdgeInsetsDirectional.only(end: 5),
+      ),
       SizedBox(
           width: 48,
           height: rowHeight,

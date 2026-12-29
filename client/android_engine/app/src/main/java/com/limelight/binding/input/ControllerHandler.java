@@ -365,6 +365,50 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         return device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC;
     }
 
+    public static byte getControllerType(InputDevice device) {
+        int vendor = device.getVendorId();
+        String name = device.getName().toLowerCase(java.util.Locale.ROOT);
+        if (vendor == 0x054c || name.contains("dualsense") ||
+                name.contains("dualshock") || name.contains("playstation"))
+            return MoonBridge.LI_CTYPE_PS;
+        if (vendor == 0x057e || name.contains("nintendo") ||
+                name.contains("joy-con") || name.contains("switch pro"))
+            return MoonBridge.LI_CTYPE_NINTENDO;
+        if (vendor == 0x045e || name.contains("xbox"))
+            return MoonBridge.LI_CTYPE_XBOX;
+        return MoonBridge.guessControllerType(vendor, device.getProductId());
+    }
+
+    public static String getEchoControllerProfiles(Context context) {
+        InputManager manager = context.getSystemService(InputManager.class);
+        StringBuilder profiles = new StringBuilder();
+        for (int id : manager.getInputDeviceIds()) {
+            InputDevice device = manager.getInputDevice(id);
+            if (device == null || device.isVirtual() || !hasJoystickAxes(device)) continue;
+            byte type = getControllerType(device);
+            profiles.append(type == MoonBridge.LI_CTYPE_PS ? 'p' :
+                    type == MoonBridge.LI_CTYPE_XBOX ? 'x' : 'g');
+            if (profiles.length() == MAX_GAMEPADS) break;
+        }
+        return profiles.toString();
+    }
+
+    public void announceEchoControllers() {
+        InputManager manager = activityContext.getSystemService(InputManager.class);
+        int announced = 0;
+        for (int id : manager.getInputDeviceIds()) {
+            InputDevice device = manager.getInputDevice(id);
+            if (device == null || device.isVirtual() || !hasJoystickAxes(device)) continue;
+            InputDeviceContext context = inputDeviceContexts.get(id);
+            if (context == null) {
+                context = createInputDeviceContextForDevice(device);
+                inputDeviceContexts.put(id, context);
+            }
+            assignControllerNumberIfNeeded(context);
+            if (++announced == MAX_GAMEPADS || !prefConfig.multiController) break;
+        }
+    }
+
     public static short getAttachedControllerMask(Context context) {
         int count = 0;
         short mask = 0;
@@ -2469,18 +2513,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
-    public void setEchoButtonMap(Map<String, ?> profile) {
-        echoButtonMap.clear();
-        for (Map.Entry<String, ?> entry : profile.entrySet()) {
-            if (entry.getKey().startsWith("echo_button_") && entry.getValue() instanceof Integer) {
-                int source = Integer.parseInt(entry.getKey().substring("echo_button_".length()));
-                echoButtonMap.put(source, (Integer) entry.getValue());
-            }
-        }
-    }
-
-    private final Map<Integer, Integer> echoButtonMap = new java.util.HashMap<>();
-
     public boolean handleButtonUp(KeyEvent event) {
         InputDeviceContext context = getContextForEvent(event);
         if (context == null) {
@@ -2495,7 +2527,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         if (prefConfig.flipFaceButtons) {
             keyCode = handleFlipFaceButtons(keyCode);
         }
-        keyCode = echoButtonMap.getOrDefault(keyCode, keyCode);
 
         // If the button hasn't been down long enough, sleep for a bit before sending the up event
         // This allows "instant" button presses (like OUYA's virtual menu button) to work. This
@@ -2743,7 +2774,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         if (prefConfig.flipFaceButtons) {
             keyCode = handleFlipFaceButtons(keyCode);
         }
-        keyCode = echoButtonMap.getOrDefault(keyCode, keyCode);
 
         switch (keyCode) {
         case KeyEvent.KEYCODE_BUTTON_MODE:
@@ -3267,22 +3297,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         @Override
         public void sendControllerArrival() {
-            byte type;
-            switch (inputDevice.getVendorId()) {
-                case 0x045e: // Microsoft
-                    type = MoonBridge.LI_CTYPE_XBOX;
-                    break;
-                case 0x054c: // Sony
-                    type = MoonBridge.LI_CTYPE_PS;
-                    break;
-                case 0x057e: // Nintendo
-                    type = MoonBridge.LI_CTYPE_NINTENDO;
-                    break;
-                default:
-                    // Consult SDL's controller type list to see if it knows
-                    type = MoonBridge.guessControllerType(inputDevice.getVendorId(), inputDevice.getProductId());
-                    break;
-            }
+            byte type = getControllerType(inputDevice);
 
             int supportedButtonFlags = 0;
             for (Map.Entry<Integer, Integer> entry : ANDROID_TO_LI_BUTTON_MAP.entrySet()) {

@@ -152,7 +152,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final outcome in ['Echo close', 'in-game exit', 'dropped stream']) {
+  for (final outcome in ['Echo close', 'in-game exit', 'dropped stream', 'refocus']) {
     testWidgets('Live startup waits for the game and handles $outcome',
         (tester) async {
       final storage = setup(tester);
@@ -164,7 +164,10 @@ void main() {
       var closeCovered = false;
       var streamEnded = false;
       var gameExited = false;
+      var gameFocused = true;
       var endProbes = 0;
+      var refocusAttempts = 0;
+      final inputModes = <String>[];
       messenger.setMockMethodCallHandler(player, (call) async {
         switch (call.method) {
           case 'available':
@@ -174,6 +177,18 @@ void main() {
             return 41;
           case 'gameReady':
             return hostReady;
+          case 'gameFocus':
+            return gameFocused
+                ? {'state': 'ready'}
+                : {'state': 'lost', 'foregroundApp': 'Steam'};
+          case 'refocusGame':
+            refocusAttempts++;
+            if (refocusAttempts == 1) return false;
+            gameFocused = true;
+            return true;
+          case 'inputMode':
+            inputModes.add(call.arguments['mode'] as String);
+            return null;
           default:
             return null;
         }
@@ -227,6 +242,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
+      if (outcome == 'refocus') {
+        gameFocused = false;
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.text('Game not in focus'), findsOneWidget);
+        expect(find.text('Steam'), findsOneWidget);
+        expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
+        expect(tester.widget<Texture>(find.byType(Texture)).freeze, isTrue);
+        expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Refocus game'))
+            .focusNode!.hasPrimaryFocus, isTrue);
+        expect(inputModes.last, 'blocked');
+        await tester.tap(find.text('Refocus game'));
+        await tester.pumpAndSettle();
+        expect(find.text('Select the game on your PC'), findsOneWidget);
+        await tester.tap(find.text('Refocus game'));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.text('Game not in focus'), findsNothing);
+        expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
+        expect(inputModes.last, 'gameplay');
+        expect(refocusAttempts, 2);
+        await tester.pumpWidget(const SizedBox());
+        return;
+      }
       if (outcome != 'Echo close') {
         streamEnded = true;
         await messenger.handlePlatformMessage(

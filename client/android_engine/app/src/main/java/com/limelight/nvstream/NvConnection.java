@@ -41,6 +41,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.input.MouseButtonPacket;
+import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 
 public class NvConnection {
@@ -649,7 +650,9 @@ public class NvConnection {
             final short rightStickX, final short rightStickY)
     {
         if (!isMonkey) {
-            MoonBridge.sendMultiControllerInput(controllerNumber, activeGamepadMask, buttonFlags,
+            int flags = context.streamConfig.getEchoInvertFaceButtons()
+                    ? ControllerPacket.invertFaceButtons(buttonFlags) : buttonFlags;
+            MoonBridge.sendMultiControllerInput(controllerNumber, activeGamepadMask, flags,
                     leftTrigger, rightTrigger, leftStickX, leftStickY, rightStickX, rightStickY);
         }
     }

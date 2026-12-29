@@ -39,6 +39,8 @@ void main() {
     expect(() => row(globalPages, 'checkbox_show_onscreen_controls'),
         throwsStateError);
     expect(() => row(gamePages, 'checkbox_usb_driver'), throwsStateError);
+    expect(() => row(globalPages, 'echo_button_0'), throwsStateError);
+    expect(() => row(gamePages, 'echo_button_0'), throwsStateError);
     expect(() => row(gamePages, 'checkbox_host_audio'), throwsStateError);
     expect(
         row(gamePages, 'checkbox_mouse_local_cursor')['overridden'], isFalse);
@@ -56,10 +58,6 @@ void main() {
     expect(row(await b.snapshot(), 'list_audio_config')['value'], '71');
     expect(row(await a.snapshot(), 'list_fps')['value'], '59.94');
     expect(row(await b.snapshot(), 'list_fps')['value'], '72');
-    final mapped = await a.change('echo_button_0', '1');
-    expect(row(mapped, 'echo_button_0')['value'], '1');
-    expect(row(mapped, 'echo_button_1')['value'], '0');
-    expect(row(await b.snapshot(), 'echo_button_0')['value'], '0');
     await global.change('list_audio_config', '2');
     final reset = await a.reset();
     expect(row(reset, 'list_audio_config')['value'], '2');

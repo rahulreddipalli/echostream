@@ -226,15 +226,18 @@ class _GameSwitchCard extends StatelessWidget {
                                 child: Text('Switch games?',
                                     style: typography.titleLarge)),
                             const SizedBox(height: 16),
-                            _GameSwitchRow(
-                                game: running,
+                            GameTransitionRow(
+                              from: GameTransitionTile(
+                                image: GameCover(game: running),
                                 title: runningTitle,
-                                label: 'Currently running'),
-                            const SizedBox(height: 10),
-                            _GameSwitchRow(
-                                game: next,
+                                label: 'Currently running',
+                              ),
+                              to: GameTransitionTile(
+                                image: GameCover(game: next),
                                 title: nextTitle,
-                                label: 'Launch next'),
+                                label: 'Launch next',
+                              ),
+                            ),
                             const SizedBox(height: 16),
                             Semantics(
                               liveRegion: closing || error != null,
@@ -308,11 +311,32 @@ class _GameSwitchCard extends StatelessWidget {
   }
 }
 
-class _GameSwitchRow extends StatelessWidget {
-  const _GameSwitchRow(
-      {required this.game, required this.title, required this.label});
+class GameTransitionRow extends StatelessWidget {
+  const GameTransitionRow({super.key, required this.from, required this.to});
 
-  final Game game;
+  final Widget from, to;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Expanded(child: from),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Icon(Icons.arrow_forward_rounded,
+              color: EchoColors.of(context).secondaryText),
+        ),
+        Expanded(child: to),
+      ]);
+}
+
+class GameTransitionTile extends StatelessWidget {
+  const GameTransitionTile({
+    super.key,
+    required this.image,
+    required this.title,
+    required this.label,
+  });
+
+  final Widget image;
   final String title, label;
 
   @override
@@ -327,8 +351,8 @@ class _GameSwitchRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Row(children: [
-          SizedBox(width: 32, height: 48, child: GameCover(game: game)),
-          const SizedBox(width: 12),
+          SizedBox(width: 32, height: 48, child: image),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,6 +368,98 @@ class _GameSwitchRow extends StatelessWidget {
             ),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+class RefocusGameCard extends StatelessWidget {
+  const RefocusGameCard({
+    super.key,
+    required this.foregroundApp,
+    required this.game,
+    required this.requesting,
+    required this.denied,
+    required this.focusNode,
+    required this.onRefocus,
+  });
+
+  final String foregroundApp;
+  final Game game;
+  final bool requesting, denied;
+  final FocusNode focusNode;
+  final VoidCallback onRefocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = EchoColors.of(context);
+    final typography = Theme.of(context).textTheme;
+    final title = CatalogScope.watch(context)!.titleFor(game);
+    final shape = BorderRadius.circular(24);
+    return Center(
+      child: SafeArea(
+        minimum: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: ClipRRect(
+            borderRadius: shape,
+            child: Stack(children: [
+              const Positioned.fill(child: OriginMaterial(active: true)),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: shape,
+                  border: Border.all(color: colors.edge),
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text('Game not in focus', style: typography.titleLarge),
+                      ),
+                      const SizedBox(height: 16),
+                      GameTransitionRow(
+                        from: GameTransitionTile(
+                          image: const Icon(Icons.window_outlined),
+                          title: foregroundApp,
+                          label: 'In front on PC',
+                        ),
+                        to: GameTransitionTile(
+                          image: GameCover(game: game),
+                          title: title,
+                          label: 'Return to',
+                        ),
+                      ),
+                      if (denied) ...[
+                        const SizedBox(height: 12),
+                        Semantics(
+                          liveRegion: true,
+                          child: const Text('Select the game on your PC'),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: ControllerFocusTarget(
+                          radius: 10,
+                          child: FilledButton(
+                            autofocus: true,
+                            focusNode: focusNode,
+                            onPressed: requesting ? () {} : onRefocus,
+                            child: const Text('Refocus game'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
       ),
     );
   }

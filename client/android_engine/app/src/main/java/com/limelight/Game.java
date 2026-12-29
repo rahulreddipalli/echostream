@@ -840,8 +840,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 PlatformBinding.getCryptoProvider(this, getIntent().getStringExtra(EXTRA_PC_UUID)), serverCert);
         conn.setEchoResumeOnly(getIntent().getBooleanExtra(com.nightshift.gaming.EchoLaunch.RESUME_ONLY, false));
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
-        controllerHandler.setEchoButtonMap(
-            ProfilesManager.getInstance().getOverlayingSharedPreferences(this).getAll());
         keyboardTranslator = new KeyboardTranslator(prefConfig);
 
         InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);

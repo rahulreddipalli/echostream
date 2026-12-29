@@ -26,6 +26,8 @@ public class StreamConfiguration {
     private MoonBridge.AudioConfiguration audioConfiguration;
     private int supportedVideoFormats;
     private int attachedGamepadMask;
+    private String echoControllerProfiles = "";
+    private boolean echoInvertFaceButtons;
     private int encryptionFlags;
     private int colorRange;
     private int colorSpace;
@@ -98,6 +100,16 @@ public class StreamConfiguration {
 
         public StreamConfiguration.Builder setAttachedGamepadMask(int attachedGamepadMask) {
             config.attachedGamepadMask = attachedGamepadMask;
+            return this;
+        }
+
+        public StreamConfiguration.Builder setEchoControllerProfiles(String profiles) {
+            config.echoControllerProfiles = profiles;
+            return this;
+        }
+
+        public StreamConfiguration.Builder setEchoInvertFaceButtons(boolean invert) {
+            config.echoInvertFaceButtons = invert;
             return this;
         }
 
@@ -237,6 +249,14 @@ public class StreamConfiguration {
 
     public int getAttachedGamepadMask() {
         return attachedGamepadMask;
+    }
+
+    public String getEchoControllerProfiles() {
+        return echoControllerProfiles;
+    }
+
+    public boolean getEchoInvertFaceButtons() {
+        return echoInvertFaceButtons;
     }
 
     public boolean getPersistGamepadsAfterDisconnect() {

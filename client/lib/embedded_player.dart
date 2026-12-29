@@ -12,6 +12,10 @@ class EmbeddedPlayer extends ChangeNotifier {
   bool firstFrame = false;
   double? aspectRatio;
   String? failure;
+  String? foregroundApp;
+  bool get focusLost => foregroundApp != null;
+  Timer? _focusTimer;
+  bool _checkingFocus = false;
   VoidCallback? onOverlayShortcut;
   VoidCallback? onKeyboardShortcut;
   VoidCallback? onDisconnected;
@@ -31,7 +35,7 @@ class EmbeddedPlayer extends ChangeNotifier {
   }
 
   Future<void> start(Game game, String hostUuid, String profile, int width,
-      int height, {required bool resumeOnly}) async {
+      int height, {required bool resumeOnly, bool invertFaceButtons = false}) async {
     await stop();
     if (_disposed) return;
     if (!_listening) {
@@ -49,6 +53,7 @@ class EmbeddedPlayer extends ChangeNotifier {
       'width': width,
       'height': height,
       'resumeOnly': resumeOnly,
+      if (invertFaceButtons) 'invertFaceButtons': true,
     });
     if (id == null) throw StateError('Echo did not create the stream.');
     if (_disposed || revision != _revision) {
@@ -67,6 +72,8 @@ class EmbeddedPlayer extends ChangeNotifier {
     switch (event['type']) {
       case 'frame':
         firstFrame = true;
+        _focusTimer ??= Timer.periodic(const Duration(milliseconds: 450),
+            (_) => unawaited(_checkFocus()));
       case 'format':
         final size = event['value'] as Map;
         final width = size['width'] as num;
@@ -82,6 +89,7 @@ class EmbeddedPlayer extends ChangeNotifier {
         failure = event['value'] as String? ?? 'The stream disconnected.';
         texture = null;
         firstFrame = false;
+        _clearFocus();
         onDisconnected?.call();
     }
     notifyListeners();
@@ -92,6 +100,46 @@ class EmbeddedPlayer extends ChangeNotifier {
     if (id == null || !firstFrame) return false;
     return await _channel.invokeMethod<bool>('gameReady', {'texture': id}) ??
         false;
+  }
+
+  Future<void> _checkFocus() async {
+    final id = texture;
+    final revision = _revision;
+    if (id == null || _checkingFocus) return;
+    _checkingFocus = true;
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(
+          'gameFocus', {'texture': id});
+      if (_disposed || revision != _revision || texture != id || result == null) return;
+      final app = switch (result['state']) {
+        'lost' => result['foregroundApp'] as String? ?? 'Windows',
+        'ready' => null,
+        _ => foregroundApp,
+      };
+      if (app != foregroundApp) {
+        foregroundApp = app;
+        notifyListeners();
+      }
+    } on PlatformException {
+      // The previous confirmed state still applies during a transient request failure.
+    } on MissingPluginException {
+      _focusTimer?.cancel();
+      _focusTimer = null;
+    } finally {
+      _checkingFocus = false;
+    }
+  }
+
+  Future<bool> refocusGame() async {
+    final id = texture;
+    if (id == null || !focusLost) return false;
+    return await _channel.invokeMethod<bool>('refocusGame', {'texture': id}) ?? false;
+  }
+
+  void _clearFocus() {
+    _focusTimer?.cancel();
+    _focusTimer = null;
+    foregroundApp = null;
   }
 
   void inputMode(String mode) => _send('inputMode', {'mode': mode});
@@ -112,6 +160,7 @@ class EmbeddedPlayer extends ChangeNotifier {
     ++_revision;
     final wasRunning = texture != null;
     texture = null;
+    _clearFocus();
     firstFrame = false;
     aspectRatio = null;
     if (wasRunning && !_disposed) notifyListeners();

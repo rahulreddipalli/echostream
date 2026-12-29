@@ -181,6 +181,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('Echostream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
           ] else ...settingsSeparated([
+            if (!advanced && category == 'controller' && widget.gameName == null)
+              const _ControllerLayoutSettings(),
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
                 widget.resolutionPage!(
@@ -328,6 +330,50 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
 
 class _SettingsFocusMemory {
   int? index;
+}
+
+class _ControllerLayoutSettings extends StatelessWidget {
+  const _ControllerLayoutSettings();
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = ControllerNavigation.layoutOf(context);
+    final effectiveLayout = ControllerNavigation.effectiveLayoutOf(context);
+    final connected = ControllerNavigation.physicalControllerOf(context);
+    final family = layout == ControllerLayout.auto
+        ? ControllerNavigation.connectedFamilyOf(context) ?? effectiveLayout.family!
+        : effectiveLayout.family!;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: SettingsStyle.headingGap),
+      Text('Layout profile', style: SettingsStyle.heading(context)),
+      const SizedBox(height: SettingsStyle.headingGap),
+      SizedBox(width: double.infinity, child: SegmentedButton<ControllerLayout>(
+        showSelectedIcon: false,
+        expandedInsets: EdgeInsets.zero,
+        style: SettingsStyle.segmented(context),
+        segments: [
+          for (final profile in ControllerLayout.values)
+            ButtonSegment(value: profile, label: Text(profile.label)),
+        ],
+        selected: {layout},
+        onSelectionChanged: (selection) =>
+            ControllerNavigation.setLayout(context, selection.single),
+      )),
+      const SizedBox(height: SettingsStyle.headingGap),
+      Text(
+        connected ? '${family.label} Connected' : 'No controller connected',
+        style: SettingsStyle.supporting(context),
+      ),
+      SettingsSwitch(
+        title: 'Swap face buttons',
+        description: 'Match Switch button labels to Xbox-style prompts in streamed games.',
+        value: ControllerNavigation.invertSwitchButtonsOf(context),
+        onChanged: effectiveLayout == ControllerLayout.nintendo
+            ? (invert) => ControllerNavigation.setInvertSwitchButtons(context, invert)
+            : null,
+      ),
+    ]);
+  }
 }
 
 class _SettingsFocusPage extends StatefulWidget {

@@ -21,17 +21,6 @@ class DemoSettingsInventory {
     _inventory = _maps(jsonDecode(json) as List);
   }
 
-  static const _buttons = [
-    'A',
-    'B',
-    'X',
-    'Y',
-    'Left bumper',
-    'Right bumper',
-    'Left stick',
-    'Right stick',
-  ];
-
   static SettingsRows _maps(List raw) =>
       raw.map((row) => Map<String, dynamic>.from(row as Map)).toList();
 
@@ -83,27 +72,6 @@ class DemoSettingsInventory {
     };
   }
 
-  Future<Map<int, int>> _mapping(String? scope) async {
-    final free = {for (var i = 0; i < _buttons.length; i++) i};
-    final result = <int, int>{};
-    final defaults = scope == null ? null : await _mapping(null);
-    for (var i = 0; i < _buttons.length; i++) {
-      final assigned = int.tryParse(await _read('echo_button_$i', scope) ?? '');
-      if (assigned != null && free.remove(assigned)) result[i] = assigned;
-    }
-    for (var i = 0; i < _buttons.length; i++) {
-      final inherited = defaults?[i] ?? i;
-      if (!result.containsKey(i) && free.remove(inherited))
-        result[i] = inherited;
-    }
-    for (var i = 0; i < _buttons.length; i++) {
-      if (result.containsKey(i)) continue;
-      result[i] = free.first;
-      free.remove(free.first);
-    }
-    return result;
-  }
-
   Future<SettingsRows> snapshot() async {
     final pages = <Map<String, dynamic>>[];
     if (_inventory == null) await initialize();
@@ -122,21 +90,6 @@ class DemoSettingsInventory {
             (page['advanced'] as List).contains(key) ? advanced : basic;
         list.add(await _row(seed));
       }
-      if (page['id'] == 'controller') {
-        final mapped = await _mapping(game);
-        for (var i = 0; i < _buttons.length; i++) {
-          basic.add({
-            'key': 'echo_button_$i',
-            'title': _buttons[i],
-            'kind': 'compactChoice',
-            'value': '${mapped[i]}',
-            'options': [
-              for (var j = 0; j < _buttons.length; j++)
-                {'label': _buttons[j], 'value': '$j'},
-            ],
-          });
-        }
-      }
       pages.add({
         'id': page['id'],
         'title': page['title'],
@@ -154,19 +107,6 @@ class DemoSettingsInventory {
       if (rate == null)
         throw const FormatException('Enter a refresh rate from 30 to 120 Hz.');
       await store.save(_storageKey('list_fps', game), '$rate Hz');
-    } else if (key.startsWith('echo_button_')) {
-      final source = int.parse(key.substring('echo_button_'.length));
-      final target = int.parse('$value');
-      final mapping = await _mapping(game);
-      final old = mapping[source];
-      if (old == null || !mapping.containsKey(target))
-        throw const FormatException('Invalid mapping.');
-      if (old != target) {
-        final displaced =
-            mapping.entries.firstWhere((entry) => entry.value == target).key;
-        await store.save(_storageKey(key, game), '$target');
-        await store.save(_storageKey('echo_button_$displaced', game), '$old');
-      }
     } else {
       final raw = key == 'seekbar_bitrate_kbps'
           ? '${(value as num) / 1000} Mbps'
@@ -183,9 +123,6 @@ class DemoSettingsInventory {
       for (final key in (page['game'] as List).cast<String>()) {
         await store.save(_storageKey(key, game), null);
       }
-    }
-    for (var i = 0; i < _buttons.length; i++) {
-      await store.save(_storageKey('echo_button_$i', game), null);
     }
     return snapshot();
   }

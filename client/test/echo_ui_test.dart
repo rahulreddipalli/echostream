@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
 import 'package:nightshift/artwork.dart';
 import 'package:nightshift/demo_session.dart';
+import 'package:nightshift/game_catalog.dart' show GameAsset;
 import 'package:nightshift/host_resume_transition.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,9 +35,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('DEMO'), findsOneWidget);
     expect(find.text('Cyberpunk 2077'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'Hollow');
+    await tester.enterText(find.byType(TextField).first, 'Expedition 33');
     await tester.pump();
-    expect(find.text('Hollow Knight'), findsOneWidget);
+    expect(find.text('Clair Obscur: Expedition 33'), findsOneWidget);
     expect(find.text('Cyberpunk 2077'), findsNothing);
   });
   testWidgets('Light mode persists and updates the open glass settings in place', (tester) async {
@@ -536,6 +537,12 @@ void main() {
     expect(find.text('Close & launch'), findsOneWidget);
     expect(find.text('Currently running'), findsOneWidget);
     expect(find.text('Launch next'), findsOneWidget);
+    final switchArrow = find.descendant(
+        of: switchDialog, matching: find.byIcon(Icons.arrow_forward_rounded));
+    final currentLabel = tester.getCenter(find.text('Currently running'));
+    final nextLabel = tester.getCenter(find.text('Launch next'));
+    expect(tester.getCenter(switchArrow).dx, inExclusiveRange(currentLabel.dx, nextLabel.dx));
+    expect(currentLabel.dy, closeTo(nextLabel.dy, 1));
     expect(find.text('Unsaved progress in Cyberpunk 2077 may be lost.'), findsOneWidget);
     expect(find.descendant(of: switchDialog, matching: find.byType(GameCover)), findsNWidgets(2));
     expect(find.textContaining('Steam app'), findsNothing);
@@ -1216,6 +1223,52 @@ void main() {
     }
   });
 
+  for (final viewport in [const Size(820, 350), const Size(820, 462)]) {
+    testWidgets('Wide library artwork travels to the banner and back at ${viewport.height} dp',
+        (tester) async {
+      tester.view.physicalSize = viewport;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+      await tester.pumpAndSettle();
+
+      final covers = find.descendant(of: find.byType(GameCard), matching: find.byType(GameCover));
+      final tile = covers.first;
+      final source = tester.getRect(tile);
+      expect(tester.widget<GameCover>(tile).asset, GameAsset.landscape);
+      final title = find.descendant(of: find.byType(GameCard).first, matching: find.byType(Text));
+      expect(tester.widget<Text>(title).maxLines, 2);
+      expect(tester.getSize(title).height, greaterThanOrEqualTo(2 * 14 * 1.2));
+      expect(source.width / source.height, closeTo(16 / 9, .001));
+      expect(source.width, closeTo((820 - 40 - 3 * 14) / 4, .001));
+      expect(tester.getTopLeft(covers.at(3)).dy, source.top);
+      expect(tester.getTopRight(covers.at(3)).dx, closeTo(800, .001));
+      expect(tester.getTopLeft(covers.at(4)).dy, greaterThan(source.bottom));
+      await tester.tap(tile);
+      await tester.pump();
+      await tester.pump();
+
+      final flight = find.byKey(const ValueKey('travelling-game-cover'));
+      expect(tester.widget<GameCover>(flight).asset, GameAsset.landscape);
+      expect(tester.getRect(flight), source);
+      await tester.pumpAndSettle();
+      final banner = tester.getRect(find.byKey(const ValueKey('game-player')));
+      final header = find.descendant(of: find.byType(InlineGamePlayer), matching: find.byType(GameCover));
+      expect(tester.widget<GameCover>(header).asset, GameAsset.portrait);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 8));
+      expect((tester.getCenter(flight) - banner.center).distance, lessThan(1));
+      await tester.pump(const Duration(milliseconds: 122));
+      final width = tester.getSize(flight).width;
+      expect((width - source.width) * (width - banner.width), lessThan(0));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(tile), source);
+    });
+  }
+
   testWidgets('Portrait cover travels to the header and favourites are managed on the game page', (tester) async {
     tester.view.physicalSize = const Size(430, 900);
     tester.view.devicePixelRatio = 1;
@@ -1261,7 +1314,7 @@ void main() {
     expect((flight.width - source.width) * (flight.width - destination.width), lessThan(0));
     await tester.pumpAndSettle();
     expect(tester.getRect(tileCover), source);
-    await tester.tap(find.widgetWithText(FilterChip, 'Favourites'));
+    await tester.tap(find.byKey(const ValueKey('compact-library-favourites')));
     await tester.pumpAndSettle();
     expect(find.byType(GameCard), findsOneWidget);
     await tester.tap(tile);

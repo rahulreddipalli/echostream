@@ -15,14 +15,15 @@ class CatalogScope extends InheritedNotifier<GameCatalog> {
 }
 
 class GameCover extends StatelessWidget {
-  const GameCover({super.key, required this.game});
+  const GameCover({super.key, required this.game, this.asset = GameAsset.portrait});
 
   final Game game;
+  final GameAsset asset;
 
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: GameArtwork(game: game, asset: GameAsset.portrait),
+        child: GameArtwork(game: game, asset: asset),
       );
 }
 

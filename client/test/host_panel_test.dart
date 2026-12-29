@@ -367,20 +367,33 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host game');
     await controller(tester, 'up', family: 'nintendo');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host manage');
-    await controller(tester, 'a', family: 'nintendo');
+    await controller(tester, 'b', family: 'nintendo');
     expect(find.text('Move'), findsOneWidget);
     expect(find.text('Forget'), findsOneWidget);
-    expect(find.widgetWithText(ControllerHint, 'X'), findsOneWidget);
-    await controller(tester, 'a', family: 'nintendo');
+    final forgetHint = find.byWidgetPredicate(
+        (widget) => widget is ControllerHint && widget.letter == 'Y');
+    final forgetGlyph = find.descendant(
+        of: forgetHint, matching: find.byType(ControllerPromptGlyph));
+    expect(tester.widget<ControllerPromptGlyph>(forgetGlyph).assetName,
+        'assets/controller_prompts/switch_x.svg');
+    String promptAsset(String button) => tester.widget<ControllerPromptGlyph>(
+        find.descendant(
+          of: find.byWidgetPredicate(
+              (widget) => widget is ControllerHint && widget.letter == button),
+          matching: find.byType(ControllerPromptGlyph),
+        )).assetName;
+    expect(promptAsset('A'), 'assets/controller_prompts/switch_a.svg');
+    expect(promptAsset('B'), 'assets/controller_prompts/switch_b.svg');
+    await controller(tester, 'b', family: 'nintendo');
     await controller(tester, 'right', family: 'nintendo');
     await controller(tester, 'y', family: 'nintendo');
     expect(find.text('Forget Gaming PC?'), findsNothing);
-    await controller(tester, 'b', family: 'nintendo');
+    await controller(tester, 'a', family: 'nintendo');
     expect(key.currentState!.devices.take(3).map((pc) => pc.uuid),
         ['game', 'desk', 'book']);
-    await controller(tester, 'a', family: 'nintendo');
+    await controller(tester, 'b', family: 'nintendo');
     await controller(tester, 'right', family: 'nintendo');
-    await controller(tester, 'a', family: 'nintendo');
+    await controller(tester, 'b', family: 'nintendo');
     expect(key.currentState!.devices.take(3).map((pc) => pc.uuid),
         ['desk', 'game', 'book']);
     await controller(tester, 'y', family: 'playStation');

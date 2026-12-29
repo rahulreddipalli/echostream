@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -155,6 +156,7 @@ class _EchoAppState extends State<EchoApp> {
 }
 
 enum EchoPage { library, favorites, settings }
+
 enum _HostOperation { checking, waking, connecting, reconnecting }
 enum SortMode { alphabetical, recent }
 enum _InitialLaunchPhase { fade, expand, covered, reveal }
@@ -178,7 +180,7 @@ class _EchoScreenState extends State<EchoScreen>
   final searchFocus = FocusNode(debugLabel: 'Library search');
   final searchFieldKey = GlobalKey();
   double? searchReturnOffset;
-  ({FocusNode? focus, double offset, double? x, String query})? _searchShortcutReturn;
+  ({FocusNode? focus, double offset, String query})? _searchShortcutReturn;
   bool _restoringSearch = false;
   int _libraryMoveGeneration = 0;
   bool _offscreenGridMove = false;
@@ -230,6 +232,7 @@ class _EchoScreenState extends State<EchoScreen>
   late final gamePageAnimation = AnimationController(vsync: this, value: 1);
   Rect? gamePageSource;
   Rect? gamePageDestination;
+  bool _detailUsesLandscapeArtwork = false;
   bool settingsOpen = false;
   FocusNode? returnFocus;
   final _hostCardFocus = FocusNode(debugLabel: 'Floating host', skipTraversal: true);
@@ -244,6 +247,9 @@ class _EchoScreenState extends State<EchoScreen>
   final _libraryRefreshView = GlobalKey<LibraryRefreshState>();
   bool _scrollingToRefresh = false;
   final _sortFocus = FocusNode(debugLabel: 'Library sort');
+  final _refreshFocus = FocusNode(debugLabel: 'Library refresh');
+  FocusNode? _compactLibraryActionPreview;
+  Timer? _compactLibraryActionPreviewTimer;
   final _allGamesFocus = FocusNode(debugLabel: 'All Games');
   final _favouritesFocus = FocusNode(debugLabel: 'Favourites');
   final _librarySettingsFocus = FocusNode(debugLabel: 'Library Settings');
@@ -265,15 +271,39 @@ class _EchoScreenState extends State<EchoScreen>
   bool _showStartupPromptHint = false;
   bool _inlinePlayer = false;
   bool _playerKeyboardFocused = false;
+  bool _refocusingGame = false, _refocusDenied = false;
+  final _refocusGameFocus = FocusNode(debugLabel: 'Refocus game');
   final _playerKeyboard = ValueNotifier<int>(0);
 
+  bool get _playerFocusBlocked => !demo && demoFullscreen && _embeddedPlayer.focusLost;
+
   void _toggleDemoControls() {
-    if (demoFullscreen) {
+    if (demoFullscreen && !_playerFocusBlocked) {
       setState(() => _demoControlsOpen = !_demoControlsOpen);
       if (!demo) {
         _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
       }
     }
+  }
+
+  Future<void> _refocusGame() async {
+    if (_refocusingGame || !_playerFocusBlocked) return;
+    final revision = _embeddedPlayer.revision;
+    setState(() {
+      _refocusingGame = true;
+      _refocusDenied = false;
+    });
+    var accepted = false;
+    try {
+      accepted = await _embeddedPlayer.refocusGame();
+    } on PlatformException {
+      // The host may have stopped or Windows may have denied activation.
+    }
+    if (!mounted || revision != _embeddedPlayer.revision) return;
+    setState(() {
+      _refocusingGame = false;
+      _refocusDenied = !accepted && _playerFocusBlocked;
+    });
   }
   bool materialsActive = true;
   final displayedArtwork = ValueNotifier<DisplayedArtwork?>(null);
@@ -471,9 +501,11 @@ class _EchoScreenState extends State<EchoScreen>
 
   @override
   void dispose() {
+    _compactLibraryActionPreviewTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _embeddedPlayer.dispose();
     _playerKeyboard.dispose();
+    _refocusGameFocus.dispose();
     catalog.removeListener(_catalogChanged);
     unawaited(resolutionDisplaySubscription?.cancel());
     resolutionDisplayDebounce?.cancel();
@@ -501,6 +533,7 @@ class _EchoScreenState extends State<EchoScreen>
     displayedArtwork.dispose();
     libraryScroll.dispose();
     _sortFocus.dispose();
+    _refreshFocus.dispose();
     _allGamesFocus.dispose();
     _favouritesFocus.dispose();
     _librarySettingsFocus.dispose();
@@ -1790,17 +1823,16 @@ class _EchoScreenState extends State<EchoScreen>
           searchFocus.hasFocus || ControllerTextField.hasNavigationFocus(searchFocus) ||
           (!fromDetails && FocusManager.instance.primaryFocus != source &&
            FocusManager.instance.primaryFocus is! FocusScopeNode)) return;
-      final available = focus != null && filteredGames().any((game) => gameFocus[game.id] == focus);
+      final games = filteredGames();
+      final available = focus != null && games.any((game) => fromDetails
+          ? _visibleLibraryGameFocus(game) == focus
+          : gameFocus[game.id] == focus);
       final focusContext = available ? focus.context : null;
       if (focusContext != null && focus!.canRequestFocus) {
         focus.requestFocus();
         if (scrollIntoView) Scrollable.ensureVisible(focusContext, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
       } else if (fromDetails && ControllerNavigation.activeOf(context)) {
-        if (_allGamesFocus.context != null && _allGamesFocus.canRequestFocus) {
-          unawaited(_revealLibraryTarget(_allGamesFocus.requestFocus, headerTarget: _allGamesFocus));
-        } else {
-          ControllerTextField.focusForNavigation(searchFocus, reveal: false);
-        }
+        _restoreLibraryFallback(games);
       }
     });
   }
@@ -1825,6 +1857,14 @@ class _EchoScreenState extends State<EchoScreen>
   Rect? libraryCoverBounds(String id) =>
       artworkBounds(libraryCoverKeys[id], androidViewportKey, fullyVisible: true);
 
+  bool _libraryTileUsesLandscapeArtwork(String id) {
+    final cover = libraryCoverKeys[id]?.currentWidget;
+    return cover is GameCover && cover.asset == GameAsset.landscape;
+  }
+
+  Rect? _gamePageArtworkBounds(bool landscape) => artworkBounds(
+      landscape ? inlineArtworkKey : headerCoverKey, androidViewportKey, fullyVisible: true);
+
   void clearDetails({bool keepLibraryPosition = false}) {
     final id = detailGameId;
     if (id == null || gamePageAnimation.status == AnimationStatus.reverse) return;
@@ -1833,7 +1873,7 @@ class _EchoScreenState extends State<EchoScreen>
     final duration = androidExpandDuration(context);
     void finish() {
       if (!mounted || detailGameId != id) return;
-      returnFocus = libraryCoverBounds(id) == null ? null : gameCardFocus(id);
+      returnFocus = gameFocus[id];
       setState(() {
         detailGameId = null;
         _detailGameSnapshot = null;
@@ -1853,10 +1893,12 @@ class _EchoScreenState extends State<EchoScreen>
       return;
     }
     final source = detailFromCompactSearch ? null : libraryCoverBounds(id);
-    final destination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
+    final landscape = !detailFromCompactSearch && _libraryTileUsesLandscapeArtwork(id);
+    final destination = _gamePageArtworkBounds(landscape);
     setState(() {
       gamePageSource = source;
       gamePageDestination = destination;
+      _detailUsesLandscapeArtwork = landscape;
     });
     ControllerNavigation.hideIndicator(context, true);
     gamePageAnimation.animateBack(0, duration: duration * gamePageAnimation.value).then((_) => finish());
@@ -1880,6 +1922,7 @@ class _EchoScreenState extends State<EchoScreen>
         detailGameId = game.id;
         _detailGameSnapshot = game;
         detailFromCompactSearch = fromCompactSearch;
+        _detailUsesLandscapeArtwork = !fromCompactSearch && _libraryTileUsesLandscapeArtwork(game.id);
         detailQuality = null;
         gamePageSource = duration == Duration.zero || fromCompactSearch ? null : libraryCoverBounds(game.id);
         gamePageDestination = null;
@@ -1890,7 +1933,7 @@ class _EchoScreenState extends State<EchoScreen>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || detailGameId != game.id) return;
           setState(() {
-            gamePageDestination = artworkBounds(headerCoverKey, androidViewportKey, fullyVisible: true);
+            gamePageDestination = _gamePageArtworkBounds(_detailUsesLandscapeArtwork);
           });
           gamePageAnimation.animateTo(1, duration: duration).then((_) {
             if (mounted && detailGameId == game.id) setState(() {});
@@ -1982,6 +2025,35 @@ class _EchoScreenState extends State<EchoScreen>
     return render.localToGlobal(render.size.center(Offset.zero));
   }
 
+  FocusNode? _visibleLibraryGameFocus(Game game) {
+    final focus = gameFocus[game.id];
+    if (_focusCenter(focus) == null || !libraryScroll.hasClients) return null;
+    final cover = artworkBounds(libraryCoverKeys[game.id], androidViewportKey, global: true);
+    final viewport = libraryScroll.position.context.notificationContext?.findRenderObject();
+    if (cover == null || viewport is! RenderBox || !viewport.attached || !viewport.hasSize) return null;
+    final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+    final visible = (_libraryGrid?.insets ?? EdgeInsets.zero).deflateRect(bounds);
+    return visible.overlaps(cover) ? focus : null;
+  }
+
+  void _restoreLibraryFallback(List<Game> games) {
+    for (final game in games) {
+      final focus = _visibleLibraryGameFocus(game);
+      if (focus == null) continue;
+      focus.requestFocus();
+      return;
+    }
+    if (_focusFirstLibraryGame(null)) return;
+    final filter = showingFavourites ? _favouritesFocus : _allGamesFocus;
+    unawaited(_revealLibraryTarget(() {
+      if (_focusCenter(filter) != null) {
+        filter.requestFocus();
+      } else {
+        ControllerTextField.focusForNavigation(searchFocus, reveal: false);
+      }
+    }, headerTarget: filter));
+  }
+
   bool get _hideLibraryIndicator => _offscreenGridMove || _minimizingGame ||
       _returningToLibrary || initialLaunchPhase != null ||
       (androidLayout && detailGameId != null && gamePageAnimation.value < 1);
@@ -2003,8 +2075,7 @@ class _EchoScreenState extends State<EchoScreen>
         !ControllerTextField.hasNavigationFocus(searchFocus)) {
       final focused = FocusManager.instance.primaryFocus;
       _cancelLibraryMove();
-      _searchShortcutReturn = (focus: focused, offset: libraryScroll.offset,
-        x: _focusCenter(focused)?.dx, query: search.text);
+      _searchShortcutReturn = (focus: focused, offset: libraryScroll.offset, query: search.text);
     }
     ControllerTextField.focusForNavigation(searchFocus, reveal: !androidLayout);
   }
@@ -2035,12 +2106,11 @@ class _EchoScreenState extends State<EchoScreen>
       final games = filteredGames();
       final isOldGame = gameFocus.containsValue(old);
       if (old is! FocusScopeNode && _focusCenter(old) != null &&
-          (!isOldGame || games.any((game) => gameFocus[game.id] == old))) {
+          (!isOldGame || games.any((game) => _visibleLibraryGameFocus(game) == old))) {
         old!.requestFocus();
         return;
       }
-      final nearest = _nearestLibraryControl(games.map((game) => gameCardFocus(game.id)), previous.x);
-      (nearest ?? _allGamesFocus).requestFocus();
+      _restoreLibraryFallback(games);
     });
     return true;
   }
@@ -2058,10 +2128,11 @@ class _EchoScreenState extends State<EchoScreen>
 
   bool _movingGridFocus = false;
   String? _pendingGridGame;
-  ({int columns, double stride, double gridStart, double cardHeight,
+  ({int columns, double stride, double gridStart, double cardHeight, double artworkHeight,
     double columnStride, double padding, EdgeInsets insets})? _libraryGrid;
 
-  bool _moveGridFocus(TraversalDirection direction, List<Game> games, int index) {
+  bool _moveGridFocus(TraversalDirection direction, List<Game> games, int index,
+      {bool compactControls = false}) {
     final grid = _libraryGrid;
     if (grid == null) return false;
     final pending = _pendingGridGame;
@@ -2084,9 +2155,13 @@ class _EchoScreenState extends State<EchoScreen>
       if (!androidLayout) return false;
       final x = _focusCenter(gameFocus[games[index].id])?.dx ?? _gridColumnCenter(column);
       if (_movingGridFocus) _cancelLibraryMove();
-      final header = _nearestLibraryControl([_allGamesFocus, _favouritesFocus, _sortFocus], x)
-          ?? _allGamesFocus;
-      unawaited(_revealLibraryTarget(header.requestFocus, headerTarget: header));
+      if (compactControls) {
+        _focusCompactLibraryBar(x);
+      } else {
+        final header = _nearestLibraryControl([_allGamesFocus, _favouritesFocus, _sortFocus], x)
+            ?? _allGamesFocus;
+        unawaited(_revealLibraryTarget(header.requestFocus, headerTarget: header));
+      }
     } else if (target != index) {
       unawaited(_focusGridGame(games[target].id, target));
     }
@@ -2110,24 +2185,20 @@ class _EchoScreenState extends State<EchoScreen>
     if (!position.hasContentDimensions) return;
     final gridRow = index ~/ grid.columns;
     final rowTop = grid.gridStart + gridRow * grid.stride;
-    final visibleCenter = (position.viewportDimension + grid.insets.top - grid.insets.bottom) / 2;
-    var offset = rowTop + grid.cardHeight / 2 - visibleCenter;
-    // A partial-width Host panel only reserves clearance for overlapping cards.
+    var lowerBound = position.viewportDimension - grid.insets.bottom;
     final host = _hostPanelKey.currentContext?.findRenderObject();
     final viewport = position.context.notificationContext?.findRenderObject();
-    final x = _gridColumnCenter(index % grid.columns);
-    if (grid.insets.bottom == 0 && x != null &&
-        host is RenderBox && host.attached && host.hasSize &&
+    if (host is RenderBox && host.attached && host.hasSize &&
         viewport is RenderBox && viewport.attached && viewport.hasSize) {
-      final hostTop = host.localToGlobal(Offset.zero);
-      final halfWidth = (grid.columnStride - 14) / 2;
-      final clearance = hostTop.dy - viewport.localToGlobal(Offset.zero).dy;
-      if (x + halfWidth > hostTop.dx &&
-          x - halfWidth < hostTop.dx + host.size.width &&
-          clearance - grid.insets.top >= grid.cardHeight) {
-        offset = math.max(offset, rowTop + grid.cardHeight + 5 - clearance);
+      final hostTop = viewport.globalToLocal(host.localToGlobal(Offset.zero)).dy;
+      if (hostTop > grid.insets.top && hostTop <= position.viewportDimension) {
+        lowerBound = hostTop;
       }
     }
+    final visibleCenter = (grid.insets.top + lowerBound) / 2;
+    final centeredOffset = rowTop + grid.artworkHeight / 2 - visibleCenter;
+    final titleClearanceOffset = rowTop + grid.cardHeight - lowerBound;
+    final offset = math.max(centeredOffset, titleClearanceOffset);
     final destination = offset.clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
     final generation = ++_libraryMoveGeneration;
     final source = FocusManager.instance.primaryFocus;
@@ -2142,7 +2213,7 @@ class _EchoScreenState extends State<EchoScreen>
       if (!isCurrent() || focus.context?.mounted != true || !focus.canRequestFocus) return false;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != source && primary != focus && primary is! FocusScopeNode) return false;
-      if (rowTop >= position.pixels + position.viewportDimension - grid.insets.bottom ||
+      if (rowTop >= position.pixels + lowerBound ||
           rowTop + grid.cardHeight <= position.pixels + grid.insets.top) return false;
       focus.requestFocus();
       _offscreenGridMove = false;
@@ -2190,7 +2261,11 @@ class _EchoScreenState extends State<EchoScreen>
   void _selectLibraryFilter(bool saved, {bool moveFocus = false}) {
     _cancelLibraryMove();
     final ticket = _libraryMoveGeneration;
-    setState(() => favouritesOnly = saved);
+    _compactLibraryActionPreviewTimer?.cancel();
+    setState(() {
+      favouritesOnly = saved;
+      _compactLibraryActionPreview = null;
+    });
     _scrollLibraryToTop();
     if (!moveFocus) return;
     final target = saved ? _favouritesFocus : _allGamesFocus;
@@ -2210,8 +2285,11 @@ class _EchoScreenState extends State<EchoScreen>
         ControllerNavigation.activeOf(context);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!canRestore()) return;
+      final games = filteredGames();
       final center = _focusCenter(focus);
-      if (center != null) {
+      final isGame = gameFocus.containsValue(focus);
+      if (center != null && (!androidLayout || !isGame ||
+          games.any((game) => _visibleLibraryGameFocus(game) == focus))) {
         final render = focus!.context!.findRenderObject();
         final Object? viewport = RenderAbstractViewport.maybeOf(render);
         if (viewport is! RenderBox ||
@@ -2220,17 +2298,7 @@ class _EchoScreenState extends State<EchoScreen>
           return;
         }
       }
-      final filter = favouritesOnly ? _favouritesFocus : _allGamesFocus;
-      if (!androidLayout) return;
-      _scrollLibraryToTop();
-      if (_focusCenter(filter) != null) {
-        filter.requestFocus();
-      } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (canRestore() && _focusCenter(filter) != null) filter.requestFocus();
-        });
-        WidgetsBinding.instance.ensureVisualUpdate();
-      }
+      if (androidLayout) _restoreLibraryFallback(games);
     });
   }
 
@@ -2265,12 +2333,10 @@ class _EchoScreenState extends State<EchoScreen>
         }
       case ControllerCommand.hostPanel:
         if (inLibrary) _toggleHost();
-      case ControllerCommand.refreshLibrary:
-        if (androidLayout && inLibrary) unawaited(_refreshFromController());
     }
   }
 
-  Future<void> _refreshFromController() async {
+  Future<void> _refreshFromLibraryControl() async {
     final refresh = _libraryRefreshView.currentState;
     if (_scrollingToRefresh || refresh == null || !refresh.canStart ||
         !libraryScroll.hasClients || searchFocus.hasFocus) return;
@@ -2285,8 +2351,7 @@ class _EchoScreenState extends State<EchoScreen>
         (position.pixels - position.minScrollExtent).abs() <= .5 &&
         !_hostExpanded && detailGameId == null && !settingsOpen &&
         !demoFullscreen && launching == null && _hostResumeOrigin == null &&
-        !searchFocus.hasFocus && canRefreshLibrary &&
-        ControllerNavigation.activeOf(context);
+        !searchFocus.hasFocus && canRefreshLibrary;
 
     _scrollingToRefresh = true;
     try {
@@ -2298,7 +2363,7 @@ class _EchoScreenState extends State<EchoScreen>
         final filter = favouritesOnly ? _favouritesFocus : _allGamesFocus;
         if (_focusCenter(filter) != null) filter.requestFocus();
       }
-      await refresh.refreshFromShortcut(isCurrent);
+      await refresh.refreshFromButton(isCurrent);
     } finally {
       _scrollingToRefresh = false;
     }
@@ -2312,7 +2377,7 @@ class _EchoScreenState extends State<EchoScreen>
         _gameSwitch?.awaitingConfirmation != true);
     ControllerNavigation.fullscreenPlayer(context,
         active: androidLayout && demoFullscreen,
-        controlsOpen: androidLayout && demoFullscreen && _demoControlsOpen,
+        controlsOpen: androidLayout && demoFullscreen && (_demoControlsOpen || _playerFocusBlocked),
         toggle: _toggleDemoControls);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
@@ -2391,32 +2456,76 @@ class _EchoScreenState extends State<EchoScreen>
 
   bool get _showLibraryHints => ControllerNavigation.activeOf(context) && !_hostExpanded;
 
-  Widget _filterHint(String label, String glyph) {
-    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
-    if (!_showLibraryHints) return text;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Flexible(child: text),
-      const SizedBox(width: 5),
-      ControllerHint(glyph),
+  Widget _filterHint(String label, String glyph, bool highlighted) =>
+    Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ControllerHintReveal(glyph,
+        visible: _showLibraryHints && !highlighted,
+        padding: const EdgeInsetsDirectional.only(start: 5),
+      ),
     ]);
-  }
 
-  Widget favouritesFilter({bool iconOnly = false}) => iconOnly
-      ? IconButton(
-          tooltip: 'Favourites',
-          isSelected: favouritesOnly,
-          icon: const Icon(Icons.favorite_border),
-          selectedIcon: Icon(Icons.favorite, color: EchoColors.of(context).accent),
-          onPressed: () => _selectLibraryFilter(!favouritesOnly),
-        )
-      : FilterChip(
-          label: _filterHint('Favourites', 'RB'),
-          focusNode: _favouritesFocus,
-          avatar: const Icon(Icons.favorite_border, size: 18),
-          showCheckmark: false,
-          selected: favouritesOnly,
-          onSelected: _selectLibraryFilter,
-        );
+  Widget _libraryChipLabel(Widget label, {required bool stretch, required bool iconOnly}) =>
+    stretch ? Align(
+      alignment: iconOnly ? Alignment.center : AlignmentDirectional.centerStart,
+      heightFactor: 1,
+      child: label,
+    ) : label;
+
+  Widget _collapsedLibraryFilterLabel(IconData icon, String shortcut, bool highlighted) =>
+    Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 18),
+      if (_showLibraryHints && !highlighted) Flexible(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: ControllerHintReveal(shortcut,
+            visible: true,
+            expand: false,
+            padding: const EdgeInsetsDirectional.only(start: 4),
+          ),
+        ),
+      ),
+    ]);
+
+  Widget _libraryAllGamesChip({bool iconOnly = false, bool stretch = false, Key? key}) =>
+    ControllerHintTarget(
+      focusNode: _allGamesFocus,
+      builder: (context, highlighted) => ChoiceChip(
+        key: key,
+        tooltip: 'All Games',
+        label: _libraryChipLabel(iconOnly
+            ? _collapsedLibraryFilterLabel(Icons.grid_view_rounded, 'LB', highlighted || !favouritesOnly)
+            : _filterHint('All Games', 'LB', highlighted || !favouritesOnly),
+            stretch: stretch, iconOnly: iconOnly),
+        padding: iconOnly ? const EdgeInsets.symmetric(horizontal: 3, vertical: 8) : null,
+        labelPadding: iconOnly ? EdgeInsets.zero : null,
+        avatar: stretch && !iconOnly ? const Icon(Icons.grid_view_rounded, size: 18) : null,
+        selected: !favouritesOnly,
+        focusNode: _allGamesFocus,
+        showCheckmark: false,
+        onSelected: (_) => _selectLibraryFilter(false),
+      ),
+    );
+
+  Widget _libraryFavouritesChip({bool iconOnly = false, bool stretch = false, Key? key}) =>
+    ControllerHintTarget(
+      focusNode: _favouritesFocus,
+      builder: (context, highlighted) => FilterChip(
+        key: key,
+        tooltip: 'Favourites',
+        label: _libraryChipLabel(iconOnly
+            ? _collapsedLibraryFilterLabel(Icons.favorite_border, 'RB', highlighted || favouritesOnly)
+            : _filterHint('Favourites', 'RB', highlighted || favouritesOnly),
+            stretch: stretch, iconOnly: iconOnly),
+        padding: iconOnly ? const EdgeInsets.symmetric(horizontal: 3, vertical: 8) : null,
+        labelPadding: iconOnly ? EdgeInsets.zero : null,
+        focusNode: _favouritesFocus,
+        avatar: iconOnly ? null : const Icon(Icons.favorite_border, size: 18),
+        showCheckmark: false,
+        selected: favouritesOnly,
+        onSelected: _selectLibraryFilter,
+      ),
+    );
 
   Widget buildAndroid(BuildContext context) {
     final media = MediaQuery.of(context);
@@ -2436,6 +2545,7 @@ class _EchoScreenState extends State<EchoScreen>
           (_hostOperation == null || ControllerNavigation.activeOf(context));
       final covered = launching != null || hostModal || selected != null || _hostResumeOrigin != null;
       final region = window.trailing;
+      final fullWidthHost = window.viewport.width < 600;
       final showLaunchOverlay = launching != null && selected == null;
       final keyboardOpen = media.viewInsets.bottom > 0;
       final searchInProgress = searchFocus.hasFocus || searchReturnOffset != null || searchActive;
@@ -2506,14 +2616,13 @@ class _EchoScreenState extends State<EchoScreen>
                       child: LibraryRefresh(
                        key: _libraryRefreshView,
                       onRefresh: canRefreshLibrary && !covered && !compactSearch ? refreshLibrary : null,
-                       builder: (context, physics, refreshVisible) => libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
+                      builder: (context, physics) => libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
+                        compactControls: window.compactPortrait,
                         physics: physics,
-                         showRefreshHint: canRefreshLibrary && !covered && !compactSearch &&
-                             !refreshVisible && ControllerNavigation.activeOf(context) &&
-                             ControllerNavigation.physicalControllerOf(context),
                         results: searchResults,
                         floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0,
-                        fullWidthHost: window.viewport.width < 600),
+                        fullWidthHost: fullWidthHost,
+                        landscapeArtwork: !fullWidthHost),
                     ))),
                     if (searchResults != null) compactLibrarySearch(searchResults),
                   ])
@@ -2549,6 +2658,7 @@ class _EchoScreenState extends State<EchoScreen>
                       child: GameCover(
                         key: const ValueKey('travelling-game-cover'),
                         game: selected,
+                        asset: _detailUsesLandscapeArtwork ? GameAsset.landscape : GameAsset.portrait,
                       ),
                     )),
                   ),
@@ -2586,7 +2696,7 @@ class _EchoScreenState extends State<EchoScreen>
                   child: IgnorePointer(
                     ignoring: _hostResumeOrigin != null,
                     child: originOverlay(originExpanded, region,
-                      compact: window.viewport.width >= 600),
+                      compact: !fullWidthHost),
                   ),
                 ),
               ),
@@ -2607,17 +2717,21 @@ class _EchoScreenState extends State<EchoScreen>
     ]));
   }
 
-  Widget androidLibrarySearch() => ColoredBox(
+  Widget androidLibrarySearch({required bool compactControls}) => ColoredBox(
     color: EchoColors.of(context).ink,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(children: [
-        Expanded(child: _libraryGridEntry(searchField(), routes: {
+        Expanded(child: compactControls
+            ? _compactSearchEntry(searchField(), isSearch: true)
+            : _libraryGridEntry(searchField(), routes: {
           TraversalDirection.down: _allGamesFocus,
           TraversalDirection.right: _librarySettingsFocus,
         })),
         const SizedBox(width: 8),
-        _libraryGridEntry(androidSettingsButton(), routes: {
+        if (compactControls)
+          _compactSearchEntry(androidSettingsButton(), isSearch: false)
+        else _libraryGridEntry(androidSettingsButton(), routes: {
           TraversalDirection.left: searchFocus,
           TraversalDirection.down: _sortFocus,
         }),
@@ -2625,27 +2739,36 @@ class _EchoScreenState extends State<EchoScreen>
     ),
   );
 
-  Widget androidSettingsButton() => SizedBox.square(
-    key: settingsButtonKey,
-    dimension: 48,
-    child: Stack(clipBehavior: Clip.none, children: [
-      Positioned.fill(child: IconButton(
-      tooltip: 'Settings',
-      focusNode: _librarySettingsFocus,
-      onPressed: loaded ? openAndroidSettings : null,
-      style: IconButton.styleFrom(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius)),
-      ),
-      icon: const Icon(Icons.settings_outlined),
-      )),
-      if (ControllerNavigation.activeOf(context) && !_hostExpanded)
-        const Positioned(right: -4, bottom: -3, child: IgnorePointer(child: ControllerHint('Menu'))),
-    ]),
+  Widget androidSettingsButton() => ControllerHintTarget(
+    focusNode: _librarySettingsFocus,
+    builder: (context, highlighted) => SizedBox.square(
+      key: settingsButtonKey,
+      dimension: 48,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(child: IconButton(
+          tooltip: 'Settings',
+          focusNode: _librarySettingsFocus,
+          onPressed: loaded ? openAndroidSettings : null,
+          style: IconButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(androidBubbleRadius)),
+          ),
+          icon: const Icon(Icons.settings_outlined),
+        )),
+        Positioned(right: -4, bottom: -3, child: IgnorePointer(
+          child: ControllerHintReveal('Menu',
+            visible: _showLibraryHints && !highlighted,
+            expand: false,
+          ),
+        )),
+      ]),
+    ),
   );
 
-  bool get canRefreshLibrary =>
-      !busy && (demo || (embeddedStreaming ? selectedOrigin != null : settings.configured));
+  bool get _libraryRefreshAvailable =>
+      demo || (embeddedStreaming ? selectedOrigin != null : settings.configured);
+
+  bool get canRefreshLibrary => !busy && _libraryRefreshAvailable;
 
   Future<LibraryRefreshResult?> refreshLibrary() async {
     if (!canRefreshLibrary) return null;
@@ -2677,7 +2800,8 @@ class _EchoScreenState extends State<EchoScreen>
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites))
         SizedBox(width: 236, child: searchField()),
       if (desktop && (page == EchoPage.library || page == EchoPage.favorites)) const SizedBox(width: 12),
-      IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
+      if (page == EchoPage.settings)
+        IconButton(tooltip: 'Refresh library', onPressed: busy || demo ? null : () => sync(showError: true), icon: const Icon(Icons.sync_rounded)),
     ]),
   );
   Future<void> openAndroidSettings({Game? game}) async {
@@ -2913,7 +3037,8 @@ class _EchoScreenState extends State<EchoScreen>
     },
     child: ControllerTextField(
     key: searchFieldKey,
-    shortcut: _hostControllerActive ? null : 'Y',
+    shortcut: 'Y',
+    shortcutEnabled: !_hostControllerActive,
     controller: search,
     focusNode: searchFocus,
     unfocusOnKeyboardDismiss: true,
@@ -3042,6 +3167,78 @@ class _EchoScreenState extends State<EchoScreen>
     return best;
   }
 
+  List<FocusNode> get _compactLibraryControls =>
+      [_allGamesFocus, _favouritesFocus, _refreshFocus, _sortFocus];
+
+  void _focusCompactLibraryBar(double? x) {
+    unawaited(_revealLibraryTarget(
+      () => _nearestLibraryControl(_compactLibraryControls, x)?.requestFocus(),
+      headerTarget: _allGamesFocus,
+    ));
+  }
+
+  Widget _compactSearchEntry(Widget child, {required bool isSearch}) => Actions(
+    actions: {
+      ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(onInvoke: (intent) {
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        final towardSettings = rtl ? TraversalDirection.left : TraversalDirection.right;
+        final towardSearch = rtl ? TraversalDirection.right : TraversalDirection.left;
+        if (intent.direction == TraversalDirection.down) {
+          final x = _focusCenter(FocusManager.instance.primaryFocus)?.dx;
+          if (isSearch) _searchShortcutReturn = null;
+          _focusCompactLibraryBar(x);
+        } else if (isSearch && intent.direction == towardSettings) {
+          _librarySettingsFocus.requestFocus();
+        } else if (!isSearch && intent.direction == towardSearch) {
+          ControllerTextField.focusForNavigation(searchFocus, reveal: false);
+        }
+        return true;
+      }),
+    },
+    child: child,
+  );
+
+  void _moveFromCompactLibraryControl(FocusNode source, TraversalDirection direction) {
+    final x = _focusCenter(source)?.dx;
+    switch (direction) {
+      case TraversalDirection.up:
+        final target = _nearestLibraryControl([searchFocus, _librarySettingsFocus], x);
+        if (target == searchFocus) {
+          ControllerTextField.focusForNavigation(searchFocus, reveal: false);
+        } else {
+          target?.requestFocus();
+        }
+      case TraversalDirection.down:
+        _focusFirstLibraryGame(x);
+      case TraversalDirection.left:
+      case TraversalDirection.right:
+        final controls = _compactLibraryControls.where((node) => _focusCenter(node) != null).toList();
+        final rtl = Directionality.of(context) == TextDirection.rtl;
+        final forwards = (direction == TraversalDirection.right) != rtl;
+        final index = controls.indexOf(source) + (forwards ? 1 : -1);
+        if (index >= 0 && index < controls.length) controls[index].requestFocus();
+    }
+  }
+
+  bool _focusFirstLibraryGame(double? x) {
+    final games = filteredGames();
+    final grid = _libraryGrid;
+    if (games.isEmpty || grid == null) return false;
+    var index = 0;
+    if (x != null) {
+      var distance = double.infinity;
+      for (var column = 0; column < grid.columns && column < games.length; column++) {
+        final center = _focusCenter(gameFocus[games[column].id])?.dx ?? _gridColumnCenter(column);
+        if (center != null && (center - x).abs() < distance) {
+          distance = (center - x).abs();
+          index = column;
+        }
+      }
+    }
+    unawaited(_focusGridGame(games[index].id, index));
+    return true;
+  }
+
   Widget _libraryGridEntry(Widget child, {Map<TraversalDirection, FocusNode> routes = const {}}) => Actions(
     actions: {
       ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
@@ -3066,22 +3263,8 @@ class _EchoScreenState extends State<EchoScreen>
             unawaited(_revealLibraryTarget(destination.requestFocus, headerTarget: destination));
             return true;
           }
-          final games = filteredGames();
-          if (intent.direction != TraversalDirection.down || games.isEmpty || _libraryGrid == null) return false;
-          final x = _focusCenter(FocusManager.instance.primaryFocus)?.dx;
-          var index = 0;
-          if (x != null) {
-            var distance = double.infinity;
-            for (var column = 0; column < _libraryGrid!.columns && column < games.length; column++) {
-              final center = _gridColumnCenter(column);
-              if (center != null && (center - x).abs() < distance) {
-                distance = (center - x).abs();
-                index = column;
-              }
-            }
-          }
-          unawaited(_focusGridGame(games[index].id, index));
-          return true;
+          return intent.direction == TraversalDirection.down &&
+              _focusFirstLibraryGame(_focusCenter(FocusManager.instance.primaryFocus)?.dx);
         },
       ),
     },
@@ -3111,8 +3294,7 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Widget _librarySortChip({bool iconOnly = false}) {
-    void changeSort() {
+  void _changeLibrarySort() {
       final next = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
       setState(() {
         sort = next;
@@ -3121,26 +3303,153 @@ class _EchoScreenState extends State<EchoScreen>
       unawaited(SharedPreferences.getInstance()
           .then((prefs) => prefs.setString(_librarySortPreference, next.name))
           .catchError((Object _) => false));
-    }
-    return _libraryGridEntry(
-      ActionChip(
-        tooltip: 'Sort games',
-        focusNode: _sortFocus,
-        avatar: iconOnly ? null : const Icon(Icons.sort_rounded, size: 18),
-        label: iconOnly
-          ? const Icon(Icons.sort_rounded, size: 18)
-          : IndexedStack(
-              index: sort == SortMode.recent ? 0 : 1,
-              children: const [Text('Recent'), Text('A–Z')],
-            ),
-        onPressed: changeSort,
-      ),
-      routes: androidLayout ? {TraversalDirection.left: _favouritesFocus} : const {},
-    );
   }
 
+  Widget _libraryActionChip({
+    required FocusNode focusNode,
+    required String tooltip,
+    required IconData icon,
+    required Widget label,
+    required bool iconOnly,
+    required bool stretch,
+    required VoidCallback? onPressed,
+    Key? key,
+  }) => ActionChip(
+    key: key,
+    tooltip: tooltip,
+    focusNode: focusNode,
+    avatar: iconOnly ? null : Icon(icon, size: 18),
+    label: _libraryChipLabel(iconOnly ? Icon(icon, size: 18) : label,
+        stretch: stretch, iconOnly: iconOnly),
+    onPressed: onPressed,
+  );
+
+  Widget _librarySortChip({bool iconOnly = false, bool stretch = false, Key? key}) => _libraryActionChip(
+    key: key,
+    tooltip: 'Sort games',
+    focusNode: _sortFocus,
+    icon: Icons.sort_rounded,
+    label: IndexedStack(
+      alignment: AlignmentDirectional.centerStart,
+      index: sort == SortMode.recent ? 0 : 1,
+      children: const [
+        Text('Recent', maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text('A–Z', maxLines: 1, overflow: TextOverflow.ellipsis),
+      ],
+    ),
+    iconOnly: iconOnly,
+    stretch: stretch,
+    onPressed: () {
+      if (stretch) _previewCompactLibraryAction(_sortFocus);
+      _changeLibrarySort();
+    },
+  );
+
+  Widget _libraryRefreshChip({bool iconOnly = false, bool stretch = false, Key? key}) => _libraryActionChip(
+    key: key,
+    tooltip: 'Refresh library',
+    focusNode: _refreshFocus,
+    icon: Icons.refresh_rounded,
+    label: const Text('Refresh', maxLines: 1, overflow: TextOverflow.ellipsis),
+    iconOnly: iconOnly,
+    stretch: stretch,
+    onPressed: !_libraryRefreshAvailable ? null : androidLayout
+        ? () {
+          if (stretch) _previewCompactLibraryAction(_refreshFocus);
+          unawaited(_refreshFromLibraryControl());
+        }
+        : () => unawaited(refreshLibrary()),
+  );
+
+  void _previewCompactLibraryAction(FocusNode action) {
+    if (ControllerNavigation.activeOf(context)) return;
+    _compactLibraryActionPreviewTimer?.cancel();
+    setState(() => _compactLibraryActionPreview = action);
+    _compactLibraryActionPreviewTimer = Timer(const Duration(milliseconds: 1500), () {
+      setState(() => _compactLibraryActionPreview = null);
+    });
+  }
+
+  Widget _compactLibraryBar() {
+    final selected = favouritesOnly ? _favouritesFocus : _allGamesFocus;
+    final controls = _compactLibraryControls;
+    return LayoutBuilder(builder: (context, limits) {
+      const gap = 6.0;
+      final available = limits.maxWidth - gap * (controls.length - 1);
+      final collapsedWidth = math.min(52.0, available / 4.5);
+      final expandedWidth = available - collapsedWidth * (controls.length - 1);
+      return ListenableBuilder(listenable: FocusManager.instance, builder: (context, _) {
+        final focus = FocusManager.instance.primaryFocus;
+        final expanded = ControllerNavigation.activeOf(context)
+            ? (controls.contains(focus) ? focus : selected)
+            : _compactLibraryActionPreview ?? selected;
+        return Row(spacing: gap, children: [
+          for (final node in controls)
+            Actions(actions: {
+              ControllerGridMoveIntent: CallbackAction<ControllerGridMoveIntent>(
+                onInvoke: (intent) {
+                  _moveFromCompactLibraryControl(node, intent.direction);
+                  return true;
+                },
+              ),
+            }, child: TweenAnimationBuilder<double>(
+              tween: Tween(end: expanded == node ? 1.0 : 0.0),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero : ControllerNavigation.focusMoveDuration,
+              curve: Curves.easeOutCubic,
+              builder: (context, progress, _) {
+                final width = collapsedWidth + (expandedWidth - collapsedWidth) * progress;
+                final iconOnly = width < math.min(84, expandedWidth - 1);
+                final chip = switch (node) {
+                  _ when node == _allGamesFocus => _libraryAllGamesChip(
+                    key: const ValueKey('compact-library-all-games'), iconOnly: iconOnly, stretch: true),
+                  _ when node == _favouritesFocus => _libraryFavouritesChip(
+                    key: const ValueKey('compact-library-favourites'), iconOnly: iconOnly, stretch: true),
+                  _ when node == _refreshFocus => _libraryRefreshChip(
+                    key: const ValueKey('compact-library-refresh'), iconOnly: iconOnly, stretch: true),
+                  _ => _librarySortChip(
+                    key: const ValueKey('compact-library-sort'), iconOnly: iconOnly, stretch: true),
+                };
+                return SizedBox(width: width, child: chip);
+              },
+            )),
+        ]);
+      });
+    });
+  }
+
+  Widget _wideLibraryBar() => LayoutBuilder(builder: (context, limits) {
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.4;
+    final compactSort = limits.maxWidth < 440 || largeText;
+    final compactRefresh = limits.maxWidth < 520 || largeText;
+    final actions = [
+      _libraryGridEntry(_libraryRefreshChip(iconOnly: compactRefresh), routes: {
+        TraversalDirection.left: _favouritesFocus,
+        TraversalDirection.right: _sortFocus,
+      }),
+      _libraryGridEntry(_librarySortChip(iconOnly: compactSort), routes: {
+        TraversalDirection.left: _libraryRefreshAvailable ? _refreshFocus : _favouritesFocus,
+      }),
+    ];
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+      Expanded(child: Wrap(spacing: 10, runSpacing: 4, children: [
+        _libraryGridEntry(_libraryAllGamesChip(), routes: {
+          TraversalDirection.right: _favouritesFocus, TraversalDirection.up: searchFocus,
+        }),
+        _libraryGridEntry(_libraryFavouritesChip(), routes: {
+          TraversalDirection.left: _allGamesFocus,
+          TraversalDirection.up: searchFocus,
+          TraversalDirection.right: _libraryRefreshAvailable ? _refreshFocus : _sortFocus,
+        }),
+      ])),
+      ...actions,
+    ]);
+  });
+
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0, bool fullWidthHost = true,
-    bool showSearchField = true, bool showRefreshHint = false, List<Game>? results, ScrollPhysics? physics}) {
+    bool landscapeArtwork = false,
+    bool showSearchField = true, bool compactControls = false,
+    List<Game>? results, ScrollPhysics? physics}) {
     final filtered = results ?? filteredGames();
     return CustomScrollView(
       controller: libraryScroll,
@@ -3154,7 +3463,9 @@ class _EchoScreenState extends State<EchoScreen>
           pinned: true,
           delegate: _LibrarySearchHeader(
             height: 62 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 60),
-            child: showSearchField ? androidLibrarySearch() : const SizedBox(),
+            child: showSearchField
+                ? androidLibrarySearch(compactControls: compactControls)
+                : const SizedBox(),
           ),
         ),
         if (error != null) SliverToBoxAdapter(child: Padding(
@@ -3179,25 +3490,7 @@ class _EchoScreenState extends State<EchoScreen>
         SliverToBoxAdapter(child: demoPreview(height: 146)),
       if (androidLayout) SliverToBoxAdapter(child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-        child: LayoutBuilder(builder: (context, limits) {
-          final compactSort = limits.maxWidth < (_showLibraryHints ? 356 : 312) ||
-              MediaQuery.textScalerOf(context).scale(1) > 1.4;
-          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(child: Wrap(spacing: 10, runSpacing: 4, children: [
-              _libraryGridEntry(ChoiceChip(label: _filterHint('All Games', 'LB'), selected: !favouritesOnly,
-                focusNode: _allGamesFocus, showCheckmark: false,
-                onSelected: (_) => _selectLibraryFilter(false)),
-                routes: {TraversalDirection.right: _favouritesFocus, TraversalDirection.up: searchFocus}),
-              _libraryGridEntry(favouritesFilter(), routes: {
-                TraversalDirection.left: _allGamesFocus,
-                TraversalDirection.up: searchFocus,
-                TraversalDirection.right: _sortFocus,
-              }),
-            ])),
-            const SizedBox(width: 8),
-            _librarySortChip(iconOnly: compactSort),
-          ]);
-        }),
+        child: compactControls ? _compactLibraryBar() : _wideLibraryBar(),
       )),
       SliverToBoxAdapter(child: Padding(
         padding: EdgeInsets.fromLTRB(desktop ? 32 : 20, 0, desktop ? 32 : 20, 12),
@@ -3205,18 +3498,14 @@ class _EchoScreenState extends State<EchoScreen>
           final compact = limits.maxWidth < 260 || MediaQuery.textScalerOf(context).scale(1) > 1.4;
           return Row(children: [
             Expanded(child: libraryHostMetadata(filtered.length)),
-             if (showRefreshHint) ...[
-               const SizedBox(width: 8),
-               const ControllerHint('View'),
-               const SizedBox(width: 4),
-               Text('Refresh', style: Theme.of(context).textTheme.labelSmall),
-             ],
             if (androidLayout && demo && !compact) ...[
               const SizedBox(width: 6),
               const _Tag('DEMO', icon: Icons.science_outlined),
             ],
             if (!androidLayout) ...[
               const SizedBox(width: 5),
+              _libraryRefreshChip(iconOnly: compact),
+              const SizedBox(width: 8),
               _librarySortChip(iconOnly: compact),
             ],
           ]);
@@ -3250,17 +3539,19 @@ class _EchoScreenState extends State<EchoScreen>
         sliver: SliverLayoutBuilder(builder: (context, constraints) {
           const gap = 14.0;
           final width = constraints.crossAxisExtent;
-          final targetWidth = wide ? 166 : androidLayout ? 132 : 176;
+          final rowGap = landscapeArtwork ? 12.0 : 16.0;
+          final footerHeight = GameCard.footerHeight(context);
+          final targetWidth = landscapeArtwork ? 190 : wide ? 166 : androidLayout ? 132 : 176;
           final columns = ((width + gap) / (targetWidth + gap)).ceil().clamp(1, 20);
           final coverWidth = (width - gap * (columns - 1)) / columns;
-          final footerHeight = GameCard.footerHeight(context);
-          final extent = coverWidth * 1.5 + footerHeight;
+          final artworkHeight = coverWidth / (landscapeArtwork ? GameDetailLayout.referenceAspect : 2 / 3);
+          final extent = artworkHeight + footerHeight;
           final insets = EdgeInsets.only(
             top: androidLayout ? 62 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 60) : 0,
             bottom: fullWidthHost ? floatingOriginPadding : 0,
           );
-          _libraryGrid = (columns: columns, stride: extent + 16,
-            gridStart: constraints.precedingScrollExtent, cardHeight: extent,
+          _libraryGrid = (columns: columns, stride: extent + rowGap,
+            gridStart: constraints.precedingScrollExtent, cardHeight: extent, artworkHeight: artworkHeight,
             columnStride: coverWidth + gap, padding: desktop ? 32.0 : 20.0, insets: insets);
           return SliverGrid(
             delegate: SliverChildBuilderDelegate((context, i) {
@@ -3268,18 +3559,20 @@ class _EchoScreenState extends State<EchoScreen>
               return GameCard(
                 key: ValueKey(game.id), game: game,
                 coverKey: libraryCoverKeys.putIfAbsent(game.id, GlobalKey.new),
+                artworkAsset: landscapeArtwork ? GameAsset.landscape : GameAsset.portrait,
                 focusNode: gameCardFocus(game.id),
                 onDetails: () => detail(game),
                 viewportInsets: insets,
                 occluder: floatingOriginPadding > 0 ? _hostPanelKey : null,
-                onMove: (direction) => _moveGridFocus(direction, filtered, i),
+                onMove: (direction) => _moveGridFocus(direction, filtered, i,
+                    compactControls: compactControls),
               );
             }, childCount: filtered.length, findChildIndexCallback: (key) {
               final index = filtered.indexWhere((game) => ValueKey(game.id) == key);
               return index < 0 ? null : index;
             }),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns, crossAxisSpacing: gap, mainAxisSpacing: 16,
+              crossAxisCount: columns, crossAxisSpacing: gap, mainAxisSpacing: rowGap,
               mainAxisExtent: extent,
             ),
           );
@@ -3373,6 +3666,9 @@ class _EchoScreenState extends State<EchoScreen>
                 geometry.info.right <= geometry.player.left + .01;
             final paintLeft = beside ? geometry.info.left : 0.0;
             final showVideo = decodedVideo && (!starting || fullscreen);
+            final focusBlocked = showVideo && fullscreen && _embeddedPlayer.focusLost;
+            final focusDuration = MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero : const Duration(milliseconds: 220);
             PreviewControls liveControls() => PreviewControls(
               aspectRatio: aspect,
               physicalController: ControllerNavigation.physicalControllerOf(context),
@@ -3388,7 +3684,8 @@ class _EchoScreenState extends State<EchoScreen>
               onKeyboardFocus: (focused) {
                 _playerKeyboardFocused = focused;
                 if (fullscreen) {
-                  _embeddedPlayer.inputMode(focused || _demoControlsOpen ? 'overlay' : 'gameplay');
+                  _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' :
+                      focused || _demoControlsOpen ? 'overlay' : 'gameplay');
                 }
               },
             );
@@ -3406,16 +3703,50 @@ class _EchoScreenState extends State<EchoScreen>
                 });
               } : null,
               fullscreenVideoBounds: fullscreen ? fullscreenVideo : null,
-              artwork: GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
+              artwork: _gamePageArtwork(GameArtwork(game: game, asset: GameAsset.landscape, fit: BoxFit.cover,
                 onDisplayed: spillActive ? (bytes) {
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,
-              ),
-              video: showVideo ? Texture(textureId: _embeddedPlayer.texture!)
+              ), landscape: true),
+              video: showVideo ? TweenAnimationBuilder<double>(
+                    tween: Tween(end: focusBlocked ? 1 : 0),
+                    duration: focusDuration,
+                    child: Texture(textureId: _embeddedPlayer.texture!, freeze: focusBlocked),
+                    builder: (context, amount, child) => Stack(fit: StackFit.expand, children: [
+                      ImageFiltered(
+                        enabled: amount > 0,
+                        imageFilter: ImageFilter.blur(sigmaX: amount * 12, sigmaY: amount * 12),
+                        child: child!,
+                      ),
+                      if (amount > 0)
+                        IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: amount * .34))),
+                    ]),
+                  )
                   : live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
               videoCurtain: closingPreview ? _closeVideoCurtain : null,
               controls: showVideo && fullscreen
-                  ? liveControls()
+                  ? AnimatedSwitcher(
+                      duration: focusDuration,
+                      layoutBuilder: (current, previous) => Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          for (final child in previous)
+                            ExcludeFocus(child: IgnorePointer(child: child)),
+                          if (current != null) current,
+                        ],
+                      ),
+                      child: focusBlocked
+                          ? RefocusGameCard(
+                              key: const ValueKey('refocus-game-card'),
+                              foregroundApp: _embeddedPlayer.foregroundApp!,
+                              game: game,
+                              requesting: _refocusingGame,
+                              denied: _refocusDenied,
+                              focusNode: _refocusGameFocus,
+                              onRefocus: () => unawaited(_refocusGame()),
+                            )
+                          : liveControls(),
+                    )
                   : waitingForGame && _showStartupPromptHint
                   ? const Align(
                       alignment: Alignment.bottomCenter,
@@ -3643,6 +3974,18 @@ class _EchoScreenState extends State<EchoScreen>
     ),
   );
 
+  Widget _gamePageArtwork(Widget artwork, {required bool landscape}) => AnimatedBuilder(
+    animation: gamePageAnimation,
+    child: artwork,
+    builder: (context, child) => Opacity(
+      opacity: androidLayout && _detailUsesLandscapeArtwork == landscape &&
+          gamePageSource != null && gamePageDestination != null
+          ? const Interval(.8, 1).transform(androidExpandCurve.transform(gamePageAnimation.value))
+          : 1,
+      child: child,
+    ),
+  );
+
   Widget gameTitleRow(Game game, GameDetailMetrics metrics, {Widget? status}) {
     final metadata = catalog.metadataFor(game);
     final developers = metadata?.developers.join(' · ') ?? '';
@@ -3652,15 +3995,8 @@ class _EchoScreenState extends State<EchoScreen>
     final portrait = SizedBox(
       key: const ValueKey('game-detail-portrait'),
       width: metrics.portraitWidth, height: metrics.portraitHeight,
-      child: gameFavouriteButton(game, child: AnimatedBuilder(
-        animation: gamePageAnimation,
-        child: GameCover(key: androidLayout ? headerCoverKey : null, game: game),
-        builder: (context, cover) => Opacity(
-          opacity: androidLayout && gamePageSource != null && gamePageDestination != null
-            ? const Interval(.8, 1).transform(androidExpandCurve.transform(gamePageAnimation.value))
-            : 1,
-          child: cover,
-        ),
+      child: gameFavouriteButton(game, child: _gamePageArtwork(
+        GameCover(key: androidLayout ? headerCoverKey : null, game: game), landscape: false,
       )),
     );
     final centered = metrics.portraitAbove || status != null;
@@ -4051,6 +4387,7 @@ class _EchoScreenState extends State<EchoScreen>
     detailGameId = game.id;
     _detailGameSnapshot = game;
     detailFromCompactSearch = false;
+    _detailUsesLandscapeArtwork = false;
     detailQuality = null;
     gamePageSource = null;
     gamePageDestination = null;
@@ -4208,7 +4545,23 @@ class _EchoScreenState extends State<EchoScreen>
       if (mounted && available) setState(() => _inlinePlayer = true);
     }));
     _embeddedPlayer.addListener(() {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (!demo && demoFullscreen && _embeddedPlayer.texture != null) {
+        if (_playerFocusBlocked) {
+          _embeddedPlayer.inputMode('blocked');
+          _demoControlsOpen = false;
+          _playerKeyboardFocused = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _playerFocusBlocked && _refocusGameFocus.context != null) {
+              _refocusGameFocus.requestFocus();
+            }
+          });
+        } else {
+          _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
+        }
+      }
+      if (!_playerFocusBlocked) _refocusDenied = false;
+      setState(() {});
     });
     _embeddedPlayer.onOverlayShortcut = _toggleDemoControls;
     _embeddedPlayer.onKeyboardShortcut = () {
@@ -4258,6 +4611,8 @@ class _EchoScreenState extends State<EchoScreen>
       {bool resumeOnly = false}) async {
     setState(() {
       _endedStream = null;
+      _refocusingGame = false;
+      _refocusDenied = false;
       _liveGame = game;
       _liveFormat = format;
       _closePreviewGameId = null;
@@ -4270,7 +4625,9 @@ class _EchoScreenState extends State<EchoScreen>
     var keepStream = false;
     try {
       await _embeddedPlayer.start(game, hostUuid, gameProfileId(hostUuid, game.id),
-          format.width, format.height, resumeOnly: resumeOnly);
+          format.width, format.height, resumeOnly: resumeOnly,
+          invertFaceButtons: ControllerNavigation.effectiveLayoutOf(context) == ControllerLayout.nintendo &&
+              ControllerNavigation.invertSwitchButtonsOf(context));
       final startup = Stopwatch()..start();
       var ready = false;
       while (mounted && !cancelled && selectedOrigin == hostUuid &&
@@ -4311,7 +4668,7 @@ class _EchoScreenState extends State<EchoScreen>
         }
         recordPlay(game);
       });
-      _embeddedPlayer.inputMode('gameplay');
+      _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' : 'gameplay');
       if (painted != null) {
         await painted.future.timeout(const Duration(seconds: 2), onTimeout: () {});
         fullscreenVideoPaint = null;
@@ -4440,7 +4797,7 @@ class _EchoScreenState extends State<EchoScreen>
         _closeVideoCurtain.value = 0;
       }
     });
-    if (!demo) _embeddedPlayer.inputMode('gameplay');
+    if (!demo) _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' : 'gameplay');
     unawaited(setPlayerFullscreen(true));
   }
 
@@ -4758,9 +5115,10 @@ class _GamePageReveal extends CustomClipper<Rect> {
 class GameCard extends StatefulWidget {
   const GameCard({super.key, required this.game, required this.onDetails,
     this.focusNode, this.coverKey, this.onMove, this.occluder,
-    this.viewportInsets = EdgeInsets.zero});
+    this.viewportInsets = EdgeInsets.zero, this.artworkAsset = GameAsset.portrait});
 
   final Game game;
+  final GameAsset artworkAsset;
   final VoidCallback onDetails;
   final FocusNode? focusNode;
   final GlobalKey? coverKey, occluder;
@@ -4798,7 +5156,7 @@ class _GameCardState extends State<GameCard> with AutomaticKeepAliveClientMixin<
       }, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: GameCover(key: widget.coverKey, game: widget.game)),
+        Expanded(child: GameCover(key: widget.coverKey, game: widget.game, asset: widget.artworkAsset)),
         SizedBox(height: GameCard.footerHeight(context), child: Padding(
           padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
           child: Text(CatalogScope.watch(context)?.titleFor(widget.game) ?? widget.game.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: GameCard._titleStyle),

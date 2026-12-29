@@ -18,8 +18,11 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import com.limelight.R;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -195,7 +198,8 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         this.dispatch = dispatch;
         this.releaseAxes = releaseAxes;
         int key = event.getKeyCode();
-        if (key == KeyEvent.KEYCODE_BUTTON_B && down && event.getRepeatCount() == 0 &&
+        int menuKey = faceButtonForMenu(device, key);
+        if (menuKey == KeyEvent.KEYCODE_BUTTON_B && down && event.getRepeatCount() == 0 &&
                 keyboardVisible(ViewCompat.getRootWindowInsets(root))) {
             WindowCompat.getInsetsController(activity.getWindow(), root)
                 .hide(WindowInsetsCompat.Type.ime());
@@ -236,7 +240,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (!captured) return sendGameplayKey(event);
         if (down) {
             consumedKeys.add(id);
-            switch (key) {
+            switch (menuKey) {
                 case KeyEvent.KEYCODE_BUTTON_B: setCaptured(false); break;
                 case KeyEvent.KEYCODE_DPAD_UP:
                 case KeyEvent.KEYCODE_DPAD_LEFT: moveSelection(-1); break;
@@ -250,6 +254,16 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
             }
         }
         return true;
+    }
+
+    private int faceButtonForMenu(InputDevice device, int key) {
+        if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_BUTTON_B) return key;
+        String layout = activity.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                .getString("flutter.echo.controllerLayout", "auto");
+        boolean switchLayout = "nintendo".equals(layout) ||
+                ("auto".equals(layout) && "nintendo".equals(EchoControllerNavigation.family(device)));
+        if (!switchLayout) return key;
+        return key == KeyEvent.KEYCODE_BUTTON_A ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_BUTTON_A;
     }
 
     private static boolean keyboardVisible(WindowInsetsCompat insets) {
@@ -361,6 +375,7 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         if (device == null) device = EchoControllerNavigation.firstController(input);
         if (device == null) return;
         String family = EchoControllerNavigation.family(device);
+        boolean dualSense = device.getName().toLowerCase(java.util.Locale.ROOT).contains("dualsense");
         LinearLayout card = new LinearLayout(getContext());
         card.setGravity(Gravity.CENTER);
         card.setPadding(dp(14), dp(8), dp(14), dp(8));
@@ -374,16 +389,15 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         card.addView(hold);
         LinearLayout.LayoutParams icons = new LinearLayout.LayoutParams(dp(52), dp(20));
         icons.leftMargin = icons.rightMargin = dp(6);
-        card.addView(new ShortcutGlyphs(getContext(), family), icons);
+        card.addView(shortcutGlyphs(family, dualSense), icons);
         card.addView(hintText("for player controls"));
-        String name = device.getName().toLowerCase(java.util.Locale.ROOT);
         String buttons = "nintendo".equals(family) ? "Minus and Plus" :
-            "playStation".equals(family) ? (name.contains("dualsense") ? "Create and Options" : "Share and Options") :
+            "playStation".equals(family) ? (dualSense ? "Create and Options" : "Share and Options") :
                 "View and Menu";
         card.setContentDescription("Hold " + buttons + " for player controls");
         card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         for (int i = 0; i < card.getChildCount(); i++)
-            card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            card.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
             LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
@@ -412,41 +426,32 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         card.animate().alpha(0).setDuration(180).withEndAction(() -> root.removeView(card)).start();
     }
 
-    private static final class ShortcutGlyphs extends View {
-        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final String family;
-        ShortcutGlyphs(Context context, String family) { super(context); this.family = family; }
-        @Override protected void onDraw(Canvas canvas) {
-            canvas.save();
-            canvas.scale(getWidth() / 52f, getHeight() / 20f);
-            pen.setColor(Color.WHITE);
-            pen.setStyle(Paint.Style.STROKE);
-            pen.setStrokeCap(Paint.Cap.ROUND);
-            pen.setStrokeWidth(1.5f);
-            canvas.drawLine(23, 10, 29, 10, pen);
-            canvas.drawLine(26, 7, 26, 13, pen);
-            if ("nintendo".equals(family)) {
-                canvas.drawLine(4, 10, 14, 10, pen);
-                canvas.drawLine(38, 10, 48, 10, pen);
-                canvas.drawLine(43, 5, 43, 15, pen);
-            } else {
-                if ("playStation".equals(family)) {
-                    canvas.drawLine(9, 4, 9, 8, pen);
-                    canvas.drawLine(4, 6, 6, 9, pen);
-                    canvas.drawLine(14, 6, 12, 9, pen);
-                } else {
-                    canvas.drawRoundRect(3, 4, 12, 11, 1, 1, pen);
-                    pen.setStyle(Paint.Style.FILL);
-                    pen.setColor(0xff242831);
-                    canvas.drawRoundRect(7, 8, 16, 15, 1, 1, pen);
-                    pen.setColor(Color.WHITE);
-                    pen.setStyle(Paint.Style.STROKE);
-                    canvas.drawRoundRect(7, 8, 16, 15, 1, 1, pen);
-                }
-                for (int y = 6; y <= 14; y += 4) canvas.drawLine(38, y, 48, y, pen);
-            }
-            canvas.restore();
+    private LinearLayout shortcutGlyphs(String family, boolean dualSense) {
+        int view = R.drawable.echo_prompt_xbox_view;
+        int menu = R.drawable.echo_prompt_xbox_menu;
+        if ("nintendo".equals(family)) {
+            view = R.drawable.echo_prompt_switch_view;
+            menu = R.drawable.echo_prompt_switch_menu;
+        } else if ("playStation".equals(family)) {
+            view = dualSense ? R.drawable.echo_prompt_ps_view : R.drawable.echo_prompt_ps4_view;
+            menu = dualSense ? R.drawable.echo_prompt_ps_menu : R.drawable.echo_prompt_ps4_menu;
         }
+
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER);
+        row.addView(hintGlyph(view), new LinearLayout.LayoutParams(dp(16), dp(16)));
+        TextView plus = hintText("+");
+        plus.setGravity(Gravity.CENTER);
+        row.addView(plus, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        row.addView(hintGlyph(menu), new LinearLayout.LayoutParams(dp(16), dp(16)));
+        return row;
+    }
+
+    private ImageView hintGlyph(int icon) {
+        ImageView view = new ImageView(getContext());
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setImageResource(icon);
+        return view;
     }
 
     private void rebuild() {

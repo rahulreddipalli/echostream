@@ -575,15 +575,18 @@ class _PlayerShortcutHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final foreground = EchoColors.of(context).foreground;
-    final (first, second, label) = switch (family) {
-      ControllerFamily.xbox => (Icons.filter_none, Icons.menu, 'View and Menu'),
-      ControllerFamily.playStation => (
-          Icons.flare,
-          Icons.menu,
-          'Create or Share and Options'
-        ),
-      ControllerFamily.nintendo => (Icons.remove, Icons.add, 'Minus and Plus'),
+    final label = switch (family) {
+      ControllerFamily.xbox || ControllerFamily.generic => 'View and Menu',
+      ControllerFamily.playStation => 'Create or Share and Options',
+      ControllerFamily.nintendo => 'Minus and Plus',
     };
+    Widget prompt(String button) => ControllerPromptGlyph(
+      family: family,
+      button: button,
+      width: 16,
+      height: 16,
+      color: foreground,
+    );
     return Semantics(
       label: 'Hold $label for player controls',
       excludeSemantics: true,
@@ -605,13 +608,13 @@ class _PlayerShortcutHint extends StatelessWidget {
                   children: [
                     Text('Hold ',
                         style: TextStyle(fontSize: 14, color: foreground)),
-                    Icon(first, size: 16, color: foreground),
+                    prompt('View'),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: Text('+',
                           style: TextStyle(fontSize: 14, color: foreground)),
                     ),
-                    Icon(second, size: 16, color: foreground),
+                    prompt('Menu'),
                     Flexible(
                         child: Text(' for player controls',
                             style: TextStyle(fontSize: 14, color: foreground))),

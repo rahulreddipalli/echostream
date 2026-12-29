@@ -6,6 +6,8 @@ import android.os.Handler;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import com.limelight.binding.input.ControllerHandler;
+import com.limelight.nvstream.jni.MoonBridge;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodChannel;
 import java.util.HashMap;
@@ -45,7 +47,7 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
             case KeyEvent.KEYCODE_DPAD_DOWN: button = "down"; break;
             case KeyEvent.KEYCODE_DPAD_LEFT: button = "left"; break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: button = "right"; break;
-            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_DPAD_CENTER: button = "select"; break;
             case KeyEvent.KEYCODE_BUTTON_A: button = "a"; break;
             case KeyEvent.KEYCODE_BUTTON_B: button = "b"; break;
             case KeyEvent.KEYCODE_BUTTON_Y: button = "y"; break;
@@ -97,13 +99,12 @@ final class EchoControllerNavigation implements InputManager.InputDeviceListener
 
     static String family(InputDevice device) {
         if (device == null) return "xbox";
-        int vendor = device.getVendorId();
-        String name = device.getName().toLowerCase(java.util.Locale.ROOT);
-        if (vendor == 0x054c || name.contains("dualsense") || name.contains("dualshock") ||
-                name.contains("playstation")) return "playStation";
-        if (vendor == 0x057e || name.contains("nintendo") || name.contains("joy-con") ||
-                name.contains("switch pro")) return "nintendo";
-        return "xbox";
+        switch (ControllerHandler.getControllerType(device)) {
+            case MoonBridge.LI_CTYPE_PS: return "playStation";
+            case MoonBridge.LI_CTYPE_NINTENDO: return "nintendo";
+            case MoonBridge.LI_CTYPE_XBOX: return "xbox";
+            default: return "generic";
+        }
     }
 
     private void send(String source, String button, boolean down, String family) {

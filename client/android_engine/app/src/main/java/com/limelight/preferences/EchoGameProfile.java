@@ -15,9 +15,6 @@ public final class EchoGameProfile {
 
     public static final String RESOLUTION = "com.nightshift.echo.STREAM_RESOLUTION";
 
-    static final int[] BUTTON_CODES = {96, 97, 99, 100, 102, 103, 106, 107};
-    static final String BUTTON_PREFIX = "echo_button_";
-
     private static final Set<String> OVERRIDES = overrideKeys();
 
     private static Set<String> overrideKeys() {
@@ -29,46 +26,14 @@ public final class EchoGameProfile {
     }
 
     static boolean allowsOverride(String key) {
-        if (key == null) return false;
-        if (OVERRIDES.contains(key)) return true;
-        for (int code : BUTTON_CODES) if ((BUTTON_PREFIX + code).equals(key)) return true;
-        return false;
+        return key != null && OVERRIDES.contains(key);
     }
 
     private static Map<String, ?> gameValues(Context context, String id) {
         Map<String, Object> values = new HashMap<>(stored(context, id).getAll());
         // Retain older saved preferences on disk while taking global values for retired overrides.
         values.keySet().removeIf(key -> !allowsOverride(key));
-        if (values.keySet().stream().anyMatch(key -> key.startsWith(BUTTON_PREFIX)))
-            effectiveButtons(context, id).forEach((source, target) -> values.put(BUTTON_PREFIX + source, target));
         return values;
-    }
-
-    /** Resolve a one-to-one layout while keeping unmodified rows inherited. */
-    static Map<Integer, Integer> effectiveButtons(Context context, String id) {
-        SharedPreferences global = PreferenceManager.getDefaultSharedPreferences(context);
-        SharedPreferences game = id == null ? null : stored(context, id);
-        Map<Integer, Integer> result = new java.util.LinkedHashMap<>();
-        Set<Integer> free = new java.util.LinkedHashSet<>();
-        for (int code : BUTTON_CODES) free.add(code);
-        if (game != null) {
-            for (int code : BUTTON_CODES) {
-                int target = game.getInt(BUTTON_PREFIX + code, -1);
-                if (free.remove(target)) result.put(code, target);
-            }
-        }
-        for (int code : BUTTON_CODES) {
-            if (result.containsKey(code)) continue;
-            int target = global.getInt(BUTTON_PREFIX + code, code);
-            if (free.remove(target)) result.put(code, target);
-        }
-        for (int code : BUTTON_CODES) {
-            if (result.containsKey(code)) continue;
-            int target = free.iterator().next();
-            free.remove(target);
-            result.put(code, target);
-        }
-        return result;
     }
 
     public static SharedPreferences stored(Context context, String id) {

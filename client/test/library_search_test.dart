@@ -152,7 +152,7 @@ void main() {
       'both sorts preserve relevance, favourites and the library offset',
       (tester) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(412, 860);
+    tester.view.physicalSize = const Size(520, 860);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     SharedPreferences.setMockInitialValues({});

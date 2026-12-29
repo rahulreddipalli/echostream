@@ -48,6 +48,9 @@ class AndroidWindow {
   bool separatedHorizontally = false;
 
   bool get compactLandscape => primary.height < 480 && primary.width >= 480;
+  bool get compactPortrait =>
+      secondary == null && !separatedHorizontally &&
+      primary.width >= 232 && primary.width < 480 && primary.height >= primary.width;
   bool get roomy =>
       secondary != null ||
       (!separatedHorizontally && primary.width >= 720 && primary.height >= 480);

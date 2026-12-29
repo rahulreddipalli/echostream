@@ -31,11 +31,6 @@ public final class EchoSettingsBridge {
     private StreamSettings.SettingsFragment fragment;
     private boolean dirty;
     private String profile;
-    private static final String[] BUTTON_LABELS = {
-        "A", "B", "X", "Y", "Left bumper", "Right bumper", "Left stick", "Right stick"
-    };
-    private static final int[] BUTTON_CODES = EchoGameProfile.BUTTON_CODES;
-
     public static final class ProfileFragment extends StreamSettings.SettingsFragment {
         private SharedPreferences prefs;
 
@@ -202,7 +197,6 @@ public final class EchoSettingsBridge {
             if (profile != null && page.game.length == 0) continue;
             List<Map<String,Object>> basic = rows(f, page.basic);
             List<Map<String,Object>> advanced = rows(f, page.advanced);
-            if ("controller".equals(page.id)) appendMappings(basic);
             if (basic.isEmpty() && advanced.isEmpty()) continue;
             pages.add(page(page.id, page.title, page.summary, basic, advanced));
         }
@@ -233,44 +227,6 @@ public final class EchoSettingsBridge {
                 .putBoolean("checkbox_enable_perf_overlay_lite", "lite".equals(value)).commit())
             throw new IllegalStateException("Could not save performance overlay");
         dirty = true;
-    }
-
-    private void appendMappings(List<Map<String,Object>> rows) {
-        Map<Integer, Integer> effective = EchoGameProfile.effectiveButtons(activity, profile);
-        for (int i = 0; i < BUTTON_CODES.length; i++) {
-            int source = BUTTON_CODES[i];
-            String key = "echo_button_" + source;
-            List<Map<String,Object>> choices = new ArrayList<>();
-            for (int j = 0; j < BUTTON_CODES.length; j++)
-                choices.add(new HashMap<>(Map.of("label", BUTTON_LABELS[j],
-                                                "value", Integer.toString(BUTTON_CODES[j]))));
-            Map<String,Object> row = new HashMap<>(Map.of(
-                "key", key, "title", BUTTON_LABELS[i], "kind", "compactChoice",
-                "value", Integer.toString(effective.get(source)), "options", choices));
-            if (profile != null) row.put("overridden", mappingStore().contains(key));
-            rows.add(row);
-        }
-    }
-
-    private void mapButton(String key, Object value) {
-        int source = Integer.parseInt(key.substring("echo_button_".length()));
-        int target = Integer.parseInt(String.valueOf(value));
-        if (java.util.Arrays.stream(BUTTON_CODES).noneMatch(code -> code == source) ||
-            java.util.Arrays.stream(BUTTON_CODES).noneMatch(code -> code == target))
-            throw new IllegalArgumentException("Invalid controller button");
-        SharedPreferences prefs = mappingStore();
-        SharedPreferences.Editor edit = prefs.edit();
-        Map<Integer, Integer> effective = EchoGameProfile.effectiveButtons(activity, profile);
-        int oldTarget = effective.get(source);
-        if (oldTarget == target) return;
-        edit.putInt("echo_button_" + source, target);
-        for (int code : BUTTON_CODES) {
-            if (code != source && effective.get(code) == target) {
-                edit.putInt("echo_button_" + code, oldTarget);
-                break;
-            }
-        }
-        if (!edit.commit()) throw new IllegalStateException("Could not save button mapping");
     }
 
     private void changeProfile(String key, Object value) {
@@ -518,8 +474,6 @@ public final class EchoSettingsBridge {
                     String key = call.argument("key");
                     if ("custom_refresh_rate".equals(key)) setRefreshRate(call.argument("value"));
                     else if ("echo_perf_overlay".equals(key) && profile == null) setPerformanceOverlay(call.argument("value"));
-                    else if (key != null && key.startsWith("echo_button_"))
-                        mapButton(key, call.argument("value"));
                     else if (profile != null) changeProfile(key, call.argument("value"));
                     else change(key, call.argument("value"));
                     result.success(snapshot()); return true;

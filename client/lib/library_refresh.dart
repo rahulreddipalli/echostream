@@ -14,7 +14,7 @@ class LibraryRefresh extends StatefulWidget {
 
   final Future<LibraryRefreshResult?> Function()? onRefresh;
   final Widget Function(
-      BuildContext context, ScrollPhysics physics, bool refreshVisible) builder;
+      BuildContext context, ScrollPhysics physics) builder;
 
   @override
   State<LibraryRefresh> createState() => LibraryRefreshState();
@@ -28,7 +28,7 @@ class LibraryRefreshState extends State<LibraryRefresh>
     vsync: this,
     duration: const Duration(milliseconds: 1200),
   );
-  late final _shortcutPull = AnimationController(
+  late final _buttonPull = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
   )..addListener(() => setState(() {}));
@@ -40,9 +40,9 @@ class LibraryRefreshState extends State<LibraryRefresh>
 
   bool get _showingResult => _feedback != null;
   bool get canStart => widget.onRefresh != null &&
-      !_refreshing && !_showingResult && !_shortcutPull.isAnimating;
+      !_refreshing && !_showingResult && !_buttonPull.isAnimating;
   double get _pullHeight => math.max(
-      _threshold * _shortcutPull.value,
+      _threshold * _buttonPull.value,
       math.min(_threshold, 84 * (1 - math.exp(-_drag / 65))));
 
   @override
@@ -53,7 +53,7 @@ class LibraryRefreshState extends State<LibraryRefresh>
 
   @override
   void dispose() {
-    _shortcutPull.dispose();
+    _buttonPull.dispose();
     _glow.dispose();
     super.dispose();
   }
@@ -66,18 +66,18 @@ class LibraryRefreshState extends State<LibraryRefresh>
     }
   }
 
-  Future<void> refreshFromShortcut(bool Function() isCurrent) async {
+  Future<void> refreshFromButton(bool Function() isCurrent) async {
     if (!canStart || !isCurrent()) return;
     if (!MediaQuery.disableAnimationsOf(context)) {
       _eligibleDrag = false;
       _drag = 0;
       try {
-        await _shortcutPull.animateTo(1, curve: Curves.easeOutCubic).orCancel;
+        await _buttonPull.animateTo(1, curve: Curves.easeOutCubic).orCancel;
       } on TickerCanceled {
         return;
       }
       if (!mounted) return;
-      _shortcutPull.reset();
+      _buttonPull.reset();
     }
     if (isCurrent()) await _refresh();
   }
@@ -164,7 +164,7 @@ class LibraryRefreshState extends State<LibraryRefresh>
       child: Column(children: [
         AnimatedContainer(
           duration: MediaQuery.disableAnimationsOf(context) || _eligibleDrag ||
-                  _shortcutPull.isAnimating
+                  _buttonPull.isAnimating
               ? Duration.zero
               : const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
@@ -226,7 +226,6 @@ class LibraryRefreshState extends State<LibraryRefresh>
               remainingPull: () => _eligibleDrag ? _drag : 0.0,
               parent: const AlwaysScrollableScrollPhysics(),
             ),
-            height > 0,
           ),
         )),
       ]),

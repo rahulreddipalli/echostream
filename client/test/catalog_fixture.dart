@@ -23,6 +23,7 @@ const steamFixtureTitles = <int, String>{
   367520: 'Hollow Knight',
   1295510: 'DRAGON QUEST® XI S: Echoes of an Elusive Age™ - Definitive Edition',
   1999770: 'Atelier Ryza 3: Alchemist of the End & the Secret Key',
+  1903340: 'Clair Obscur: Expedition 33',
 };
 
 class MemoryCatalogCache implements CatalogCache {

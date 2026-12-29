@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nightshift/artwork.dart' show GameCover;
 import 'package:nightshift/controller_navigation.dart';
 import 'package:nightshift/demo_settings_inventory.dart';
 import 'package:nightshift/main.dart';
@@ -40,15 +41,133 @@ Future<void> _overlayShortcut(WidgetTester tester) async {
   await _controllerEvent(tester, 'view', false);
 }
 
+Finder findControllerHint(String binding) => find.byWidgetPredicate(
+    (widget) => widget is ControllerHint && widget.letter == binding);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(DemoSettingsInventory.initialize);
+
+  testWidgets('Prompt artwork fits the existing slots in both themes',
+      (tester) async {
+    for (final light in [false, true]) {
+      final theme = echoTheme(light: light);
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: const Scaffold(body: Row(children: [
+          ControllerHint('X'),
+          ControllerHint('LB'),
+        ])),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.getSize(findControllerHint('X')), const Size(16, 16));
+      expect(tester.getSize(findControllerHint('LB')), const Size(24, 16));
+      for (final prompt in tester.widgetList<ControllerPromptGlyph>(
+          find.byType(ControllerPromptGlyph))) {
+        expect(prompt.color, theme.colorScheme.onSurfaceVariant);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Controller layout and inversion are independent of hardware',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 900);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'nightshift/controller',
+      const StandardMethodCodec()
+          .encodeMethodCall(const MethodCall('physicalController', 'generic')),
+      (_) {},
+    );
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    final controller = find.text('Controller');
+    await tester.ensureVisible(controller);
+    await tester.tap(controller);
+    await tester.pumpAndSettle();
+
+    final profile = find.byType(SegmentedButton<ControllerLayout>);
+    final toggle = find.descendant(
+      of: find.ancestor(
+        of: find.text('Swap face buttons'),
+        matching: find.byType(InkWell),
+      ),
+      matching: find.byType(Switch),
+    );
+    expect(find.text('Layout profile'), findsOneWidget);
+    expect(find.text('EchoController (Generic) Connected'), findsOneWidget);
+    expect(tester.widget<SegmentedButton<ControllerLayout>>(profile).selected,
+        {ControllerLayout.auto});
+    expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)),
+        ControllerLayout.xbox);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(tester.widget<Switch>(toggle).onChanged, isNull);
+
+    await tester.tap(find.text('Switch'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+    expect(find.text('EchoController (Generic) Connected'), findsOneWidget);
+    await tester.tap(find.text('Swap face buttons'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+
+    await tester.tap(find.text('PS'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).onChanged, isNull);
+    expect(find.text('EchoController (PS) Connected'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('echo.controllerLayout'), 'playStation');
+    expect(prefs.getBool('echo.invertSwitchButtons'), isFalse);
+
+    await tester.tap(find.text('Auto'));
+    await tester.pumpAndSettle();
+    for (final (family, expected, label) in [
+      ('nintendo', ControllerLayout.nintendo, 'Generic'),
+      ('playStation', ControllerLayout.playStation, 'PS'),
+      ('generic', ControllerLayout.xbox, 'Generic'),
+      ('xbox', ControllerLayout.xbox, 'Xbox'),
+    ]) {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'nightshift/controller',
+        const StandardMethodCodec().encodeMethodCall(MethodCall('physicalController', family)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<SegmentedButton<ControllerLayout>>(profile).selected,
+          {ControllerLayout.auto});
+      expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)), expected);
+      expect(tester.widget<Switch>(toggle).onChanged != null,
+          expected == ControllerLayout.nintendo);
+      expect(find.text('EchoController ($label) Connected'), findsOneWidget);
+    }
+    expect(prefs.getString('echo.controllerLayout'), 'auto');
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'nightshift/controller',
+      const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('physicalController', false)),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No controller connected'), findsOneWidget);
+    expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)),
+        ControllerLayout.xbox);
+  });
 
   testWidgets('Library shortcuts fit beside Sort only in controller mode',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 900);
+    tester.view.physicalSize = const Size(520, 900);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -60,7 +179,7 @@ void main() {
     final allGames = find.widgetWithText(ChoiceChip, 'All Games');
     final favourites = find.widgetWithText(FilterChip, 'Favourites');
     final sort = find.widgetWithText(ActionChip, 'A–Z');
-    final sortChip = find.byType(ActionChip);
+    final sortChip = sort;
     final host = find.byKey(const ValueKey('origin-bubble'));
     final pc = find.descendant(
         of: host, matching: find.byIcon(Icons.desktop_windows_outlined));
@@ -75,21 +194,33 @@ void main() {
     expect(find.byType(ControllerHint), findsNothing);
 
     await _button(tester, 'lb');
-    expect(tester.getSize(allGames).width, greaterThan(touchWidths[0]));
+    expect(findControllerHint('LB'), findsNothing);
+    expect(tester.getSize(allGames).width, touchWidths[0]);
+    tester.widget<GameCard>(find.byType(GameCard).first).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(allGames).width, touchWidths[0]);
+    expect(findControllerHint('LB'), findsNothing);
     expect(tester.getSize(favourites).width, greaterThan(touchWidths[1]));
     expect(tester.getCenter(sortChip).dy,
         closeTo(tester.getCenter(allGames).dy, 1));
-    expect(find.widgetWithText(ControllerHint, 'RB'), findsOneWidget);
+    expect(findControllerHint('RB'), findsOneWidget);
     expect(tester.getTopRight(favourites).dx,
         lessThan(tester.getTopLeft(sortChip).dx));
     final hostShortcut = find.descendant(
       of: host,
-      matching: find.widgetWithText(ControllerHint, 'X'),
+      matching: findControllerHint('X'),
     );
     expect(hostShortcut, findsOneWidget);
     expect(tester.getTopRight(hostShortcut).dx,
         lessThan(tester.getTopLeft(pc).dx));
     expect(tester.getTopLeft(pc).dx, greaterThan(touchPcLeft));
+
+    await _button(tester, 'rb');
+    tester.widget<ActionChip>(sortChip).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilterChip>(favourites).selected, isTrue);
+    expect(findControllerHint('RB'), findsNothing);
+    expect(findControllerHint('LB'), findsOneWidget);
 
     await tester.tap(allGames);
     await tester.pumpAndSettle();
@@ -100,61 +231,397 @@ void main() {
     ], touchWidths);
   });
 
-  testWidgets('Connected controller refresh scrolls to the library top first',
+  testWidgets('Face shortcut hints follow hardware while menu bindings stay fixed',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'echo.controllerLayout': 'nintendo',
+      'echo.invertSwitchButtons': true,
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 900);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    Future<void> connect(String family) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'nightshift/controller',
+        const StandardMethodCodec()
+            .encodeMethodCall(MethodCall('physicalController', family)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void expectGlyph(String binding, String asset) {
+      final glyph = find.descendant(
+          of: findControllerHint(binding),
+          matching: find.byType(ControllerPromptGlyph));
+      expect(tester.widget<ControllerPromptGlyph>(glyph).assetName,
+          'assets/controller_prompts/$asset.svg');
+    }
+
+    await connect('xbox');
+    await _button(tester, 'lb');
+    expectGlyph('X', 'xbox_x');
+    expectGlyph('Y', 'xbox_y');
+    expect(ControllerNavigation.layoutOf(tester.element(findControllerHint('X'))),
+        ControllerLayout.nintendo);
+
+    await connect('playStation');
+    expectGlyph('X', 'ps_square');
+    expectGlyph('Y', 'ps_triangle');
+
+    await connect('nintendo');
+    expectGlyph('X', 'switch_y');
+    expectGlyph('Y', 'switch_x');
+    ControllerNavigation.setInvertSwitchButtons(tester.element(findControllerHint('X')), false);
+    await tester.pumpAndSettle();
+    expectGlyph('X', 'switch_y');
+    expectGlyph('Y', 'switch_x');
+    await _button(tester, 'y');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Text field navigation');
+    // The right face button selects and the bottom face button goes back.
+    await _button(tester, 'b');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await _button(tester, 'a');
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Text field navigation');
+    await _button(tester, 'a');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
+    await _button(tester, 'x');
+    expect(find.text('Switch PC'), findsOneWidget);
+    await _button(tester, 'a');
+    expect(find.text('Switch PC'), findsNothing);
+  });
+
+  testWidgets('Library hints move into place before fading and hide on focus',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 620);
+    tester.view.physicalSize = const Size(520, 900);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
 
-    Future<void> reportController(Object connection) async {
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'nightshift/controller',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('physicalController', connection),
-        ),
-        (_) {},
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-    }
+    final favourites = find.widgetWithText(FilterChip, 'Favourites');
+    final rb = findControllerHint('RB');
+    final host = find.byKey(const ValueKey('origin-bubble'));
+    final pc = find.descendant(
+        of: host, matching: find.byIcon(Icons.desktop_windows_outlined));
+    final x = find.descendant(of: host, matching: findControllerHint('X'));
+    final settings = find.widgetWithIcon(IconButton, Icons.settings_outlined);
+    final menu = find.descendant(
+        of: find.ancestor(of: settings, matching: find.byType(ControllerHintTarget)),
+        matching: find.byWidgetPredicate(
+            (widget) => widget is ControllerHint && widget.letter == 'Menu'));
+    final initialWidth = tester.getSize(favourites).width;
+    final initialPc = tester.getTopLeft(pc).dx;
 
-    final hint = find.text('Refresh');
-    await reportController('nintendo');
-    expect(hint, findsNothing);
+    await _button(tester, 'lb', settle: false);
+    await tester.pump(const Duration(milliseconds: 75));
+    final midWidth = tester.getSize(favourites).width;
+    final midPc = tester.getTopLeft(pc).dx;
+    expect(midWidth, greaterThan(initialWidth));
+    expect(midPc, greaterThan(initialPc));
+    expect(rb, findsNothing);
+    expect(x, findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    final expandedWidth = tester.getSize(favourites).width;
+    expect(expandedWidth, greaterThan(midWidth));
+    expect(tester.getTopLeft(pc).dx, greaterThan(midPc));
+    expect(rb, findsOneWidget);
+    expect(x, findsOneWidget);
+    expect(tester.widget<Opacity>(
+        find.ancestor(of: rb, matching: find.byType(Opacity)).first).opacity,
+        inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    tester.widget<FilterChip>(favourites).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(rb, findsNothing);
+    expect(tester.getSize(favourites).width, expandedWidth);
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(tester.getSize(favourites).width, inExclusiveRange(initialWidth, expandedWidth));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(favourites).width, initialWidth);
+    expect(menu, findsOneWidget);
+
+    tester.widget<IconButton>(settings).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(menu, findsNothing);
+    expect(rb, findsNothing);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(rb, findsOneWidget);
+
+    tester.widget<FilterChip>(favourites).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.pump();
+    expect(menu, findsNothing);
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(tester.widget<Opacity>(
+        find.ancestor(of: menu, matching: find.byType(Opacity)).first).opacity,
+        closeTo(.5, .01));
+  });
+
+  testWidgets('Wide library Refresh is a chip beside Sort with no View shortcut',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(520, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final refresh = find.byWidgetPredicate((widget) =>
+        widget is ActionChip && widget.tooltip == 'Refresh library');
+    final sort = find.byWidgetPredicate((widget) =>
+        widget is ActionChip && widget.tooltip == 'Sort games');
+    expect(refresh, findsOneWidget);
+    expect(tester.getTopRight(refresh).dx, lessThan(tester.getTopLeft(sort).dx));
+    expect(tester.getCenter(refresh).dy, tester.getCenter(sort).dy);
+
     await _button(tester, 'lb', settle: false);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(hint, findsOneWidget);
-
-    final library = find.byKey(const PageStorageKey('android-library'));
-    final position = tester.widget<CustomScrollView>(library).controller!.position;
-    position.jumpTo(position.maxScrollExtent);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(position.pixels, greaterThan(0));
     await _button(tester, 'view', settle: false);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Refreshing library'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 120));
+    await _button(tester, 'right', settle: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    await _button(tester, 'right', settle: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<ActionChip>(refresh).focusNode!.hasPrimaryFocus, isTrue);
+    await _button(tester, 'a', settle: false);
     await tester.pump();
-    expect(position.pixels, position.minScrollExtent);
-    await tester.pump(const Duration(milliseconds: 110));
-    expect(find.text('Refresh library'), findsOneWidget);
-    expect(hint, findsNothing);
-    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 240));
     await tester.pump();
     expect(find.text('Refreshing library'), findsOneWidget);
-    await _button(tester, 'view', settle: false);
     await tester.pump(const Duration(milliseconds: 460));
     await tester.pump();
     expect(find.textContaining('Refresh complete'), findsOneWidget);
-    expect(hint, findsNothing);
     await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(position.pixels, position.minScrollExtent);
-    expect(hint, findsOneWidget);
-    await reportController(false);
-    expect(hint, findsNothing);
+    await tester.pump(const Duration(milliseconds: 240));
+
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+    await tester.pump();
+    expect(find.text('Refreshing library'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 460));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 240));
+  });
+
+  testWidgets('Compact library navigation stays in its row and uses the nearest column',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    Finder control(String id) => find.byKey(ValueKey('compact-library-$id'));
+    FocusNode focus(Finder finder) => switch (tester.widget(finder)) {
+      ChoiceChip(:final focusNode) => focusNode!,
+      FilterChip(:final focusNode) => focusNode!,
+      ActionChip(:final focusNode) => focusNode!,
+      _ => throw StateError('Expected a library chip'),
+    };
+    Finder nearest(List<Finder> options, double from) => options.reduce((a, b) =>
+        (tester.getCenter(a).dx - from).abs() <= (tester.getCenter(b).dx - from).abs() ? a : b);
+    final allGames = control('all-games');
+    final favourites = control('favourites');
+    final refresh = control('refresh');
+    final sort = control('sort');
+    final controls = [allGames, favourites, refresh, sort];
+    expect(tester.widget(allGames), isA<ChoiceChip>());
+    expect(tester.widget(favourites), isA<FilterChip>());
+    expect(tester.widget(refresh), isA<ActionChip>());
+    expect(tester.widget(sort), isA<ActionChip>());
+    void expectChipsFillRow() {
+      final bounds = controls.map((control) => tester.getRect(find.descendant(
+            of: control, matching: find.byType(InkWell),
+          ))).toList();
+      expect(bounds.first.left, closeTo(20, .01));
+      expect(bounds.last.right, closeTo(370, .01));
+      for (var index = 1; index < bounds.length; index++) {
+        expect(bounds[index].left - bounds[index - 1].right, closeTo(6, .01));
+      }
+    }
+    expectChipsFillRow();
+    final firstGame = find.byType(GameCard).first;
+    final initialGameTop = tester.getTopLeft(firstGame).dy;
+
+    Finder hintIn(Finder chip, String binding) =>
+        find.descendant(of: chip, matching: findControllerHint(binding));
+    expect(hintIn(favourites, 'RB'), findsNothing);
+    await _button(tester, 'lb');
+    expect(focus(allGames).hasPrimaryFocus, isTrue);
+    expect(hintIn(allGames, 'LB'), findsNothing);
+    expect(hintIn(favourites, 'RB'), findsOneWidget);
+    expect(tester.getCenter(hintIn(favourites, 'RB')).dx,
+        greaterThan(tester.getCenter(find.descendant(
+          of: favourites, matching: find.byIcon(Icons.favorite_border),
+        )).dx));
+    expect(tester.getSize(allGames).width, greaterThan(tester.getSize(sort).width));
+    await _button(tester, 'left');
+    expect(focus(allGames).hasPrimaryFocus, isTrue);
+    for (final target in [favourites, refresh, sort]) {
+      await _button(tester, 'right');
+      expect(focus(target).hasPrimaryFocus, isTrue);
+      expect(tester.getSize(target).width, greaterThan(tester.getSize(allGames).width));
+      expectChipsFillRow();
+    }
+    await _button(tester, 'right');
+    expect(focus(sort).hasPrimaryFocus, isTrue);
+    expect(hintIn(allGames, 'LB'), findsNothing);
+    expect(hintIn(favourites, 'RB'), findsOneWidget);
+    expect(tester.getTopLeft(firstGame).dy, initialGameTop);
+
+    await _button(tester, 'up');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Library Settings');
+    final settings = find.byTooltip('Settings');
+    final belowSettings = nearest(controls, tester.getCenter(settings).dx);
+    await _button(tester, 'down');
+    expect(focus(belowSettings).hasPrimaryFocus, isTrue);
+    await _button(tester, 'up');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Library Settings');
+    await _button(tester, 'left');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Text field navigation');
+    final belowSearch = nearest(controls, tester.getCenter(find.byType(TextField)).dx);
+    await _button(tester, 'down');
+    expect(focus(belowSearch).hasPrimaryFocus, isTrue);
+
+    await _button(tester, 'lb');
+    // The test viewport has three cards in its first game row.
+    final topGames = [for (var i = 0; i < 3; i++) find.byType(GameCard).at(i)];
+    final expectedGame = nearest(topGames, tester.getCenter(allGames).dx);
+    await _button(tester, 'down');
+    expect(tester.widget<GameCard>(expectedGame).focusNode!.hasPrimaryFocus, isTrue);
+    final aboveGame = nearest(controls, tester.getCenter(expectedGame).dx);
+    await _button(tester, 'up');
+    expect(focus(aboveGame).hasPrimaryFocus, isTrue);
+
+    await _button(tester, 'rb');
+    expect(focus(favourites).hasPrimaryFocus, isTrue);
+    expect(hintIn(favourites, 'RB'), findsNothing);
+    expect(hintIn(allGames, 'LB'), findsOneWidget);
+    expect(find.text('Save your favourites'), findsOneWidget);
+    await _button(tester, 'right');
+    expect(focus(refresh).hasPrimaryFocus, isTrue);
+    expect(hintIn(favourites, 'RB'), findsNothing);
+    expect(hintIn(allGames, 'LB'), findsOneWidget);
+    await _button(tester, 'lb');
+    await _button(tester, 'view');
+    expect(find.text('Refreshing library'), findsNothing);
+    await _button(tester, 'right');
+    await _button(tester, 'right');
+    expect(focus(refresh).hasPrimaryFocus, isTrue);
+    await _button(tester, 'a', settle: false);
+    await tester.pump();
+    expect(find.text('Refreshing library'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(focus(refresh).hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('Touch briefly expands compact Sort and Refresh as they activate',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final allGames = find.byKey(const ValueKey('compact-library-all-games'));
+    final sort = find.byKey(const ValueKey('compact-library-sort'));
+    final refresh = find.byKey(const ValueKey('compact-library-refresh'));
+    final collapsed = tester.getSize(sort).width;
+    await tester.tap(sort);
+    await tester.pump();
+    expect(find.descendant(of: sort, matching: find.text('Recent')), findsOneWidget);
+    expect(tester.getSize(sort).width, greaterThan(collapsed));
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(tester.getSize(sort).width, collapsed);
+    expect(tester.getSize(allGames).width, greaterThan(collapsed));
+
+    await tester.tap(refresh);
+    await tester.pump();
+    expect(find.text('Refreshing library'), findsOneWidget);
+    expect(find.descendant(of: refresh, matching: find.text('Refresh')), findsOneWidget);
+    expect(tester.getSize(refresh).width, greaterThan(collapsed));
+    await tester.pump(const Duration(milliseconds: 460));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1050));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(refresh).width, collapsed);
+    expect(tester.getSize(allGames).width, greaterThan(collapsed));
+  });
+
+  testWidgets('Returning after unfavouriting a game stays in Favourites',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    final cards = find.byType(GameCard);
+    final favourite = find.byKey(const ValueKey('game-detail-favourite'));
+    final first = tester.widget<GameCard>(cards.first).game.id;
+    final second = tester.widget<GameCard>(cards.at(1)).game.id;
+    Finder card(String id) => find.byKey(ValueKey(id));
+    for (final id in [first, second]) {
+      await tester.tap(card(id));
+      await tester.pumpAndSettle();
+      await tester.tap(favourite);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Back to Library'));
+      await tester.pumpAndSettle();
+    }
+
+    await _button(tester, 'rb');
+    expect(cards, findsNWidgets(2));
+    tester.widget<GameCard>(card(first)).focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    for (final id in [first, second]) {
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'Game $id');
+      await _button(tester, 'a');
+      tester.widget<InkWell>(favourite).focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      await _button(tester, 'a');
+      await _button(tester, 'b');
+      expect(card(id), findsNothing);
+      expect(tester.widget<FilterChip>(
+        find.byKey(const ValueKey('compact-library-favourites')),
+      ).selected, isTrue);
+    }
+    expect(cards, findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
   });
 
   testWidgets('Controller Host shortcut resumes directly with reduced motion', (tester) async {
@@ -236,10 +703,11 @@ void main() {
       await _button(tester, 'lt');
       await _button(tester, 'rt');
       expect(ControllerNavigation.activeOf(tester.element(search)), isFalse);
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All Games'))
-          .focusNode!
-          .requestFocus();
+      final compactFilter = find.byKey(const ValueKey('compact-library-all-games'));
+      final filterFocus = compactFilter.evaluate().isNotEmpty
+          ? tester.widget<InkWell>(compactFilter).focusNode!
+          : tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All Games')).focusNode!;
+      filterFocus.requestFocus();
       await tester.pumpAndSettle();
       await _button(tester, 'y');
       expect(tester.widget<TextField>(search).focusNode!.hasFocus, isFalse);
@@ -247,7 +715,7 @@ void main() {
       expect(FocusManager.instance.primaryFocus?.debugLabel,
           'Text field navigation');
       expect(ControllerNavigation.activeOf(tester.element(search)), isTrue);
-      expect(find.widgetWithText(ControllerHint, 'Y').hitTestable(), findsNothing);
+      expect(findControllerHint('Y').hitTestable(), findsNothing);
       await _button(tester, 'a');
       expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
       expect(tester.testTextInput.isVisible, isTrue);
@@ -369,6 +837,50 @@ void main() {
       expect(tester.testTextInput.isVisible, isTrue);
     });
   }
+  for (final height in [320.0, 462.0]) {
+    testWidgets('Wide library centers artwork and keeps titles above the Host pill at $height dp',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(820, height);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+      await tester.pumpAndSettle();
+
+      final cards = find.byType(GameCard);
+      final secondRow = [
+        for (var index = 4; index < 8; index++)
+          find.byKey(ValueKey(tester.widget<GameCard>(cards.at(index)).game.id)),
+      ];
+      final library = find.byKey(const PageStorageKey('android-library'));
+      final hostPill = find.byKey(const ValueKey('origin-bubble'));
+      await _button(tester, 'lb');
+      tester.widget<GameCard>(cards.first).focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      await _button(tester, 'down');
+
+      for (var column = 0; column < secondRow.length; column++) {
+        if (column > 0) await _button(tester, 'right');
+        final card = secondRow[column];
+        final artwork = find.descendant(of: card, matching: find.byType(GameCover));
+        final hostTop = tester.getTopLeft(hostPill).dy;
+        final midpoint = (tester.getTopLeft(library).dy + 62 + hostTop) / 2;
+        expect(tester.widget<GameCard>(card).focusNode!.hasPrimaryFocus, isTrue);
+        expect(tester.getBottomLeft(card).dy, lessThanOrEqualTo(hostTop + .01));
+        if (height == 320) {
+          expect(tester.getCenter(artwork).dy, lessThan(midpoint));
+          expect(tester.getBottomLeft(card).dy, closeTo(hostTop, .01));
+        } else {
+          expect(tester.getCenter(artwork).dy, closeTo(midpoint, .01));
+        }
+      }
+    });
+  }
+
   testWidgets('library Up selects the previous grid row above the fold',
       (tester) async {
     SharedPreferences.setMockInitialValues({'echo.librarySort': 'recent'});
@@ -619,7 +1131,7 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(412, 620);
+    tester.view.physicalSize = const Size(520, 620);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -628,7 +1140,8 @@ void main() {
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
 
-    final sort = find.byType(ActionChip);
+    final sort = find.byWidgetPredicate((widget) =>
+        widget is ActionChip && widget.tooltip == 'Sort games');
     final initialBounds = tester.getRect(sort);
     expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 1);
     final sortFocus = tester.widget<ActionChip>(sort).focusNode!;
@@ -645,11 +1158,15 @@ void main() {
     await _button(tester, 'up');
     expect(sortFocus.hasPrimaryFocus, isTrue);
     await _button(tester, 'left');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Library refresh');
+    await _button(tester, 'left');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
     await _button(tester, 'left');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'All Games');
     await _button(tester, 'right');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Favourites');
+    await _button(tester, 'right');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Library refresh');
     await _button(tester, 'right');
     expect(sortFocus.hasPrimaryFocus, isTrue);
 
@@ -925,7 +1442,7 @@ void main() {
     await _button(tester, 'right');
     expect(resolution, (1600, 900));
     await _button(tester, 'b');
-    expect(find.widgetWithText(ControllerHint, 'Y'), findsOneWidget);
+    expect(findControllerHint('Y'), findsOneWidget);
     expect(presets.enclosingScope!.traversalDescendants.where((node) =>
       node.debugLabel == 'Text field navigation'), isEmpty);
 

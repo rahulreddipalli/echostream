@@ -4,12 +4,39 @@ import 'dart:ui' show ClipOp;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'perimeter_light.dart';
 
 enum _InputKind { pointer, keyboard, controller }
 
-enum ControllerFamily { xbox, playStation, nintendo }
+enum ControllerFamily {
+  xbox('EchoController (Xbox)'),
+  playStation('EchoController (PS)'),
+  nintendo('EchoController (Generic)'),
+  generic('EchoController (Generic)');
+
+  const ControllerFamily(this.label);
+  final String label;
+}
+
+enum ControllerLayout {
+  auto('Auto', null),
+  xbox('Xbox', ControllerFamily.xbox),
+  playStation('PS', ControllerFamily.playStation),
+  nintendo('Switch', ControllerFamily.nintendo);
+
+  const ControllerLayout(this.label, this.family);
+  final String label;
+  final ControllerFamily? family;
+
+  String menuFaceButton(String button) => switch ((this, button)) {
+    (nintendo, 'a') => 'b',
+    (nintendo, 'b') => 'a',
+    _ => button,
+  };
+}
 
 enum ControllerCommand {
   search,
@@ -17,7 +44,6 @@ enum ControllerCommand {
   previousSection,
   nextSection,
   settings,
-  refreshLibrary,
 }
 
 class ControllerCommandIntent extends Intent {
@@ -67,6 +93,30 @@ class ControllerNavigation extends StatefulWidget {
   static ControllerFamily familyOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.family ?? ControllerFamily.xbox;
 
+  static ControllerFamily faceShortcutFamilyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.faceShortcutFamily ??
+      ControllerFamily.xbox;
+
+  static ControllerFamily? connectedFamilyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.connectedFamily;
+
+  static ControllerLayout layoutOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.layout ??
+      ControllerLayout.auto;
+
+  static ControllerLayout effectiveLayoutOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.effectiveLayout ??
+      ControllerLayout.xbox;
+
+  static bool invertSwitchButtonsOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.invertSwitchButtons ?? true;
+
+  static void setLayout(BuildContext context, ControllerLayout layout) =>
+      context.getInheritedWidgetOfExactType<_ControllerState>()?.setLayout(layout);
+
+  static void setInvertSwitchButtons(BuildContext context, bool invert) =>
+      context.getInheritedWidgetOfExactType<_ControllerState>()?.setInvertSwitchButtons(invert);
+
   static bool physicalControllerOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_ControllerState>()?.physicalController ?? false;
 
@@ -99,6 +149,13 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   const _ControllerState({
     required ValueNotifier<bool> active,
     required this.family,
+    required this.faceShortcutFamily,
+    required this.connectedFamily,
+    required this.layout,
+    required this.effectiveLayout,
+    required this.invertSwitchButtons,
+    required this.setLayout,
+    required this.setInvertSwitchButtons,
     required this.physicalController,
     required this.setNavigationLocked,
     required this.setFullscreenPlayer,
@@ -108,6 +165,13 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   }) : super(notifier: active);
 
   final ControllerFamily family;
+  final ControllerFamily faceShortcutFamily;
+  final ControllerFamily? connectedFamily;
+  final ControllerLayout layout;
+  final ControllerLayout effectiveLayout;
+  final bool invertSwitchButtons;
+  final ValueChanged<ControllerLayout> setLayout;
+  final ValueChanged<bool> setInvertSwitchButtons;
   final bool physicalController;
   final ValueChanged<bool> setNavigationLocked;
   final void Function(bool, bool, VoidCallback) setFullscreenPlayer;
@@ -115,6 +179,11 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
   @override
   bool updateShouldNotify(_ControllerState oldWidget) =>
       family != oldWidget.family ||
+      faceShortcutFamily != oldWidget.faceShortcutFamily ||
+      connectedFamily != oldWidget.connectedFamily ||
+      layout != oldWidget.layout ||
+      effectiveLayout != oldWidget.effectiveLayout ||
+      invertSwitchButtons != oldWidget.invertSwitchButtons ||
       physicalController != oldWidget.physicalController ||
       super.updateShouldNotify(oldWidget);
 
@@ -149,11 +218,13 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     'lb': ControllerCommand.previousSection,
     'rb': ControllerCommand.nextSection,
     'menu': ControllerCommand.settings,
-    'view': ControllerCommand.refreshLibrary,
   };
 
   final active = ValueNotifier(false);
   var _family = ControllerFamily.xbox;
+  ControllerFamily? _connectedFamily;
+  ControllerLayout? _layout;
+  bool? _invertSwitchButtons;
   final _repaint = ValueNotifier(0);
   final _surface = GlobalKey();
   final _ring = _FocusRing();
@@ -179,7 +250,39 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     FocusManager.instance.addListener(_focusChanged);
     _channel.setMethodCallHandler(_nativeMessage);
     unawaited(_readPhysicalController());
+    unawaited(_restoreLayout());
   }
+
+  Future<void> _restoreLayout() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _layout ??= ControllerLayout.values.asNameMap()[prefs.getString('echo.controllerLayout')];
+      _invertSwitchButtons ??= prefs.getBool('echo.invertSwitchButtons');
+    });
+  }
+
+  Future<void> _setLayout(ControllerLayout layout) async {
+    setState(() => _layout = layout);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('echo.controllerLayout', layout.name);
+  }
+
+  Future<void> _setInvertSwitchButtons(bool invert) async {
+    setState(() => _invertSwitchButtons = invert);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('echo.invertSwitchButtons', invert);
+  }
+
+  ControllerLayout get _selectedLayout => _layout ?? ControllerLayout.auto;
+
+  ControllerLayout get _effectiveLayout => _selectedLayout != ControllerLayout.auto
+      ? _selectedLayout
+      : switch (_family) {
+    ControllerFamily.playStation => ControllerLayout.playStation,
+    ControllerFamily.nintendo => ControllerLayout.nintendo,
+    _ => ControllerLayout.xbox,
+  };
 
   @override
   void didChangeDependencies() {
@@ -339,7 +442,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       if (connected != null) _setPhysicalController(connected);
       if (connected == true) {
         final family = await _channel.invokeMethod<String>('physicalControllerFamily');
-        if (family != null) _readFamily(family);
+        if (family != null) _readFamily(family, connected: true);
       }
     } on MissingPluginException {
       // Only the Android controller bridge reports physical devices.
@@ -350,24 +453,36 @@ class _ControllerNavigationState extends State<ControllerNavigation>
 
   void _setPhysicalController(bool connected) {
     if (mounted && connected != _physicalController) {
-      setState(() => _physicalController = connected);
+      setState(() {
+        _physicalController = connected;
+        if (!connected) {
+          _family = ControllerFamily.xbox;
+          _connectedFamily = null;
+        }
+      });
     }
   }
 
-  void _readFamily(Object? name) {
+  void _readFamily(Object? name, {bool connected = false}) {
     final family = switch (name) {
       'playStation' => ControllerFamily.playStation,
       'nintendo' => ControllerFamily.nintendo,
+      'generic' => ControllerFamily.generic,
       _ => ControllerFamily.xbox,
     };
-    if (mounted && family != _family) setState(() => _family = family);
+    if (mounted && (family != _family || (connected && _connectedFamily != family))) {
+      setState(() {
+        _family = family;
+        if (connected) _connectedFamily = family;
+      });
+    }
   }
 
   Future<void> _nativeMessage(MethodCall call) async {
     if (call.method == 'physicalController') {
       final family = call.arguments;
       _setPhysicalController(family == true || family is String);
-      if (family is String) _readFamily(family);
+      if (family is String) _readFamily(family, connected: true);
       return;
     }
     if (call.method == 'reset') {
@@ -378,12 +493,14 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     final arguments = call.arguments;
     if (arguments is! Map || arguments['button'] is! String) return;
     final button = arguments['button'] as String;
-    if (arguments['down'] == true) _readFamily(arguments['family']);
+    if (arguments['down'] == true && arguments['family'] is String) {
+      _readFamily(arguments['family'], connected: _physicalController);
+    }
     _button(
         '${arguments['source']}:$button', button, arguments['down'] == true);
   }
 
-  void _button(String source, String button, bool down) {
+  void _button(String source, String physicalButton, bool down) {
     if (!down) {
       final released = _held.remove(source);
       if (released == 'view' || released == 'menu') {
@@ -401,6 +518,9 @@ class _ControllerNavigationState extends State<ControllerNavigation>
       }
       return;
     }
+    final button = physicalButton == 'select'
+        ? 'a'
+        : _effectiveLayout.menuFaceButton(physicalButton);
     if (button == 'lt' || button == 'rt' || _held.containsKey(source)) return;
     _setInput(_InputKind.controller);
     final alreadyHeld = _held.containsValue(button);
@@ -615,7 +735,16 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   @override
   Widget build(BuildContext context) => _ControllerState(
         active: active,
-        family: _family,
+        family: _effectiveLayout.family!,
+        faceShortcutFamily: _physicalController && _family != ControllerFamily.generic
+            ? _family
+            : _layout?.family ?? _family,
+        connectedFamily: _physicalController ? _connectedFamily : null,
+        layout: _selectedLayout,
+        effectiveLayout: _effectiveLayout,
+        invertSwitchButtons: _invertSwitchButtons ?? true,
+        setLayout: _setLayout,
+        setInvertSwitchButtons: _setInvertSwitchButtons,
         physicalController: _physicalController,
         setFullscreenPlayer: _setFullscreenPlayer,
         setNavigationLocked: (locked) => _navigationLocked = locked,
@@ -1060,54 +1189,196 @@ class _FocusPainter extends CustomPainter {
 }
 
 /// Monochrome shortcut annotation. It does not consume pointer or focus input.
+class ControllerPromptGlyph extends StatelessWidget {
+  const ControllerPromptGlyph({
+    super.key,
+    required this.family,
+    required this.button,
+    required this.width,
+    required this.height,
+    required this.color,
+  });
+
+  final ControllerFamily family;
+  final String button;
+  final double width, height;
+  final Color color;
+
+  String get assetName {
+    final key = button.toLowerCase();
+    final (prefix, glyph) = switch (family) {
+      ControllerFamily.playStation => ('ps', switch (key) {
+        'a' => 'cross',
+        'b' => 'circle',
+        'x' => 'square',
+        'y' => 'triangle',
+        _ => key,
+      }),
+      ControllerFamily.nintendo => ('switch', switch (key) {
+        'a' => 'b',
+        'b' => 'a',
+        'x' => 'y',
+        'y' => 'x',
+        _ => key,
+      }),
+      _ => ('xbox', key),
+    };
+    return 'assets/controller_prompts/${prefix}_$glyph.svg';
+  }
+
+  @override
+  Widget build(BuildContext context) => SvgPicture.asset(
+    assetName,
+    width: width,
+    height: height,
+    colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+    excludeFromSemantics: true,
+  );
+}
+
 class ControllerHint extends StatelessWidget {
   const ControllerHint(this.letter, {super.key});
   final String letter;
 
+  static double widthOf(String letter) => letter == 'LB' || letter == 'RB' ? 24 : 16;
+
   @override
   Widget build(BuildContext context) {
-    final family = ControllerNavigation.familyOf(context);
-    final color = Theme.of(context).colorScheme.onSurfaceVariant;
-    final glyph = switch ((family, letter)) {
-      (ControllerFamily.playStation, 'A') => '×',
-      (ControllerFamily.playStation, 'B') => '○',
-      (ControllerFamily.playStation, 'X') => '□',
-      (ControllerFamily.playStation, 'Y') => '△',
-      (ControllerFamily.playStation, 'LB') => 'L1',
-      (ControllerFamily.playStation, 'RB') => 'R1',
-      (ControllerFamily.nintendo, 'A') => 'B',
-      (ControllerFamily.nintendo, 'B') => 'A',
-      (ControllerFamily.nintendo, 'X') => 'Y',
-      (ControllerFamily.nintendo, 'Y') => 'X',
-      (ControllerFamily.nintendo, 'LB') => 'L',
-      (ControllerFamily.nintendo, 'RB') => 'R',
-      _ => letter,
+    // Search and Hosts keep their face-button positions when gameplay is remapped.
+    final family = switch (letter) {
+      'A' || 'B' || 'X' || 'Y' => ControllerNavigation.faceShortcutFamilyOf(context),
+      _ => ControllerNavigation.familyOf(context),
     };
-    final shoulder = letter == 'LB' || letter == 'RB';
-    final icon = switch (letter) {
-      'Menu' => family == ControllerFamily.nintendo ? Icons.add : Icons.menu,
-      'View' => switch (family) {
-        ControllerFamily.xbox => Icons.filter_none,
-        ControllerFamily.playStation => Icons.flare,
-        ControllerFamily.nintendo => Icons.remove,
-      },
-      _ => null,
-    };
-    return ExcludeSemantics(child: SizedBox(
-      height: 16, width: shoulder ? 24 : 16,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(shoulder || icon != null ? 4 : 8),
-          border: Border.all(color: color),
-        ),
-        child: Center(child: icon != null
-          ? Icon(icon, size: 12, color: color)
-          : Text(glyph, textScaler: TextScaler.noScaling,
-            style: TextStyle(color: color, fontSize: shoulder ? 8 : 11,
-              height: 1, fontWeight: FontWeight.w600))),
-      ),
-    ));
+    final button = ControllerNavigation.effectiveLayoutOf(context)
+        .menuFaceButton(letter.toLowerCase());
+    return ControllerPromptGlyph(
+      family: family,
+      button: button,
+      width: widthOf(letter),
+      height: 16,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
   }
+}
+
+/// Reserves the badge's space before revealing it and hides it before shrinking.
+class ControllerHintReveal extends StatefulWidget {
+  const ControllerHintReveal(this.shortcut, {
+    super.key,
+    required this.visible,
+    this.expand = true,
+    this.padding = EdgeInsets.zero,
+  });
+
+  final String shortcut;
+  final bool visible, expand;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<ControllerHintReveal> createState() => _ControllerHintRevealState();
+}
+
+class _ControllerHintRevealState extends State<ControllerHintReveal>
+    with SingleTickerProviderStateMixin {
+  static const _move = 150;
+  static const _fade = 90;
+  late final _progress = AnimationController(vsync: this);
+  bool _reduceMotion = false;
+
+  double get _fadeStart => widget.expand ? _move / (_move + _fade) : 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _update();
+  }
+
+  @override
+  void didUpdateWidget(ControllerHintReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible || oldWidget.expand != widget.expand) {
+      _update();
+    }
+  }
+
+  void _update() {
+    if (_reduceMotion) {
+      _progress.value = widget.visible ? 1 : 0;
+    } else if (widget.visible) {
+      _progress.duration = Duration(milliseconds: (widget.expand ? _move : 0) + _fade);
+      _progress.forward();
+    } else if (widget.expand && _progress.value > 0) {
+      final start = _progress.value.clamp(0.0, _fadeStart);
+      _progress.value = start;
+      _progress.animateBack(0,
+          duration: Duration(milliseconds: (_move * start / _fadeStart).round()));
+    } else {
+      _progress.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _progress,
+    builder: (context, _) {
+      final progress = _progress.value;
+      final width = widget.expand
+          ? Curves.easeOutCubic.transform((progress / _fadeStart).clamp(0.0, 1.0))
+          : 1.0;
+      final opacity = widget.visible
+          ? ((progress - _fadeStart) / (1 - _fadeStart)).clamp(0.0, 1.0)
+          : 0.0;
+      return SizedBox(
+        width: (ControllerHint.widthOf(widget.shortcut) + widget.padding.horizontal) * width,
+        height: 16 + widget.padding.vertical,
+        child: opacity > 0
+            ? Padding(
+                padding: widget.padding,
+                child: Opacity(opacity: opacity, child: ControllerHint(widget.shortcut)),
+              )
+            : null,
+      );
+    },
+  );
+}
+
+/// Tracks pointer hover alongside controller focus for a shortcut's control.
+class ControllerHintTarget extends StatefulWidget {
+  const ControllerHintTarget({super.key, this.focusNode, required this.builder});
+
+  final FocusNode? focusNode;
+  final Widget Function(BuildContext context, bool highlighted) builder;
+
+  @override
+  State<ControllerHintTarget> createState() => _ControllerHintTargetState();
+}
+
+class _ControllerHintTargetState extends State<ControllerHintTarget> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onHover: (_) {
+      if (!_hovered) setState(() => _hovered = true);
+    },
+    onExit: (_) {
+      if (_hovered) setState(() => _hovered = false);
+    },
+    child: switch (widget.focusNode) {
+      final focus? => ListenableBuilder(
+            listenable: focus,
+            builder: (context, _) => widget.builder(context, _hovered || focus.hasFocus),
+          ),
+      null => widget.builder(context, _hovered),
+    },
+  );
 }
 
 /// The navigable field and the editable are separate focus targets.
@@ -1133,6 +1404,7 @@ class ControllerTextField extends StatefulWidget {
     this.decoration = const InputDecoration(),
     this.scrollPadding = const EdgeInsets.all(20),
     this.shortcut,
+    this.shortcutEnabled = true,
   });
 
   final Key? fieldKey;
@@ -1149,6 +1421,7 @@ class ControllerTextField extends StatefulWidget {
   final InputDecoration decoration;
   final EdgeInsets scrollPadding;
   final String? shortcut;
+  final bool shortcutEnabled;
 
   static final _fields = Expando<_ControllerTextFieldState>();
 
@@ -1279,7 +1552,8 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
         decoration.border ??
         Theme.of(context).inputDecorationTheme.enabledBorder ??
         Theme.of(context).inputDecorationTheme.border;
-    final input = Listener(
+    final hasInlineHint = slider == null && shortcut == 'Y';
+    Widget buildInput(bool hovered) => Listener(
         onPointerDown: (_) => _allowEditing(),
         child: TextField(
           key: widget.fieldKey,
@@ -1306,14 +1580,19 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
           onEditingComplete:
               widget.textInputAction == TextInputAction.next ? _editNext : null,
           scrollPadding: widget.scrollPadding,
-          decoration: slider == null && shortcut == 'Y' && showHint &&
-                  decoration.suffixIcon == null
+          decoration: hasInlineHint && decoration.suffixIcon == null
               ? decoration.copyWith(
-                  suffixIconConstraints: const BoxConstraints.tightFor(width: 38, height: 36),
-                  suffixIcon: const Center(child: ControllerHint('Y')),
+                  suffixIconConstraints: const BoxConstraints.tightFor(height: 36),
+                  suffixIcon: ControllerHintReveal('Y',
+                    visible: showHint && widget.shortcutEnabled && !hovered,
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                  ),
                 )
               : decoration,
         ));
+    final input = hasInlineHint
+        ? ControllerHintTarget(builder: (_, hovered) => buildInput(hovered))
+        : buildInput(false);
     return _ControllerFieldScope(
       field: this,
       child: ControllerFocusTarget(
@@ -1357,6 +1636,7 @@ class _ControllerTextFieldState extends State<ControllerTextField> {
                               child!,
                               if (fits &&
                                   showHint &&
+                                  widget.shortcutEnabled &&
                                   sliderRow?.hasPrimaryFocus == true)
                                 PositionedDirectional(
                                     end: 8,

@@ -378,6 +378,22 @@ public class NvHTTP {
         return ready == null ? null : "1".equals(ready);
     }
 
+    public String getEchoGameFocus(String serverInfo) throws IOException, XmlPullParserException {
+        return getXmlString(serverInfo, "EchostreamGameFocus", false);
+    }
+
+    public String getEchoForegroundApp(String serverInfo) throws IOException, XmlPullParserException {
+        return getXmlString(serverInfo, "EchostreamForegroundApp", false);
+    }
+
+    public boolean refocusEchoGame(String appUuid) throws IOException, XmlPullParserException {
+        requireEchoPinnedCertificate();
+        String response = openHttpConnectionToString(httpClientShortConnectTimeout,
+                getHttpsUrl(false), "echostream/refocus", "appuuid=" + appUuid,
+                RequestBody.create(new byte[0], null));
+        return "1".equals(getXmlString(response, "refocused", true));
+    }
+
     public boolean isEchoGameRunning(String serverInfo) throws IOException, XmlPullParserException {
         return getXmlString(serverInfo, "state", true).endsWith("_SERVER_BUSY");
     }
@@ -960,6 +976,8 @@ public class NvHTTP {
             "&localAudioPlayMode=" + (context.streamConfig.getPlayLocalAudio() ? 1 : 0) +
             "&surroundAudioInfo=" + context.streamConfig.getAudioConfiguration().getSurroundAudioInfo() +
             "&remoteControllersBitmap=" + context.streamConfig.getAttachedGamepadMask() +
+            (context.streamConfig.getEchoControllerProfiles().isEmpty() ? "" :
+                "&echoControllers=" + context.streamConfig.getEchoControllerProfiles()) +
             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
             MoonBridge.getLaunchUrlQueryParameters());

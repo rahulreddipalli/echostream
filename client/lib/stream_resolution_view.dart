@@ -319,11 +319,7 @@ class _StreamResolutionViewState extends State<StreamResolutionView> {
             Expanded(child: SegmentedButton<StreamRatio>(
               showSelectedIcon: false,
               expandedInsets: EdgeInsets.zero,
-              style: SegmentedButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(0, SettingsStyle.touch),
-                textStyle: theme.textTheme.bodyLarge!.merge(SettingsStyle.radio),
-              ),
+              style: SettingsStyle.segmented(context),
               segments: [
                 for (final ratio in StreamRatio.values)
                   ButtonSegment(value: ratio, label: Text(ratio.label, key: ValueKey(ratio.label))),

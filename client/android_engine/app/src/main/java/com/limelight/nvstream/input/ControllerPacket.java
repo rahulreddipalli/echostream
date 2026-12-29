@@ -24,4 +24,11 @@ public class ControllerPacket {
     public static final int PADDLE4_FLAG  = 0x080000;
     public static final int TOUCHPAD_FLAG = 0x100000; // Touchpad buttons on Sony controllers
     public static final int MISC_FLAG     = 0x200000; // Share/Mic/Capture/Mute buttons on various controllers
+
+    public static int invertFaceButtons(int flags) {
+        int faceButtons = A_FLAG | B_FLAG | X_FLAG | Y_FLAG;
+        return (flags & ~faceButtons) |
+                ((flags & (A_FLAG | X_FLAG)) << 1) |
+                ((flags & (B_FLAG | Y_FLAG)) >>> 1);
+    }
 }

@@ -13,4 +13,5 @@ const demoSteamAppIds = <int>[
   367520,
   1295510,
   1999770,
+  1903340,
 ];
