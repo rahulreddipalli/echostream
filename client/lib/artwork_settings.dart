@@ -43,7 +43,7 @@ class _ArtworkSettingsState extends State<ArtworkSettings> {
   Future<void> _openKeyPage() async {
     const url = 'https://www.steamgriddb.com/profile/preferences/api';
     try {
-      await const MethodChannel('nightshift/stream')
+      await const MethodChannel('echostream/stream')
           .invokeMethod<void>('openArtworkKeyPage');
     } on PlatformException {
       await _copy(url);

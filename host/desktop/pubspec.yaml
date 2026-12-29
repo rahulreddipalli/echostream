@@ -1,5 +1,5 @@
 name: echostream_host
-description: Windows host for the Echostream library and paired devices.
+description: Windows host for the EchoStream library and paired devices.
 publish_to: none
 version: 0.1.0+1
 

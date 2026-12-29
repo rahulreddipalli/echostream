@@ -193,7 +193,7 @@ class _ControllerState extends InheritedNotifier<ValueNotifier<bool>> {
 
 class _ControllerNavigationState extends State<ControllerNavigation>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  static const _channel = MethodChannel('nightshift/controller');
+  static const _channel = MethodChannel('echostream/controller');
   static final _logical = {
     LogicalKeyboardKey.gameButtonA: 'a',
     LogicalKeyboardKey.gameButtonB: 'b',

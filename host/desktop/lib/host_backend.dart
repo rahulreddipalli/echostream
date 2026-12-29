@@ -19,11 +19,13 @@ typedef HostSnapshot = ({
 
 class PairedDevice {
   const PairedDevice(
-      {required this.uuid, required this.name, this.streamingAllowed = false});
+      {required this.uuid, required this.name, this.streamingAllowed = false,
+      this.controllers = const []});
 
   final String uuid;
   final String name;
   final bool streamingAllowed;
+  final List<String> controllers;
 }
 
 abstract interface class HostBackend {
@@ -49,11 +51,13 @@ abstract interface class HostBackend {
 class LocalHostBackend implements HostBackend {
   LocalHostBackend()
       : _engine = File(p.join(
-            p.dirname(Platform.resolvedExecutable), 'engine', 'sunshine.exe')),
+            p.dirname(Platform.resolvedExecutable),
+            'engine',
+            'echostream_host_engine.exe')),
         _data = Directory(p.join(
             Platform.environment['LOCALAPPDATA'] ??
                 p.dirname(Platform.resolvedExecutable),
-            'Echostream Host'));
+            'EchoStream Host'));
 
   static const _username = 'echostream-host';
   static const _port = 47990;
@@ -151,12 +155,12 @@ class LocalHostBackend implements HostBackend {
     if (_process != null) return;
     if (!engineAvailable) {
       throw StateError(
-          'The Echostream Host engine is missing from this build.');
+          'The EchoStream Host engine is missing from this build.');
     }
     for (final port in [47984, 47989, _port, 48010]) {
       if (await _portInUse(port)) {
         throw StateError(
-            'Port $port is already in use. Close the other streaming host before starting Echostream Host.');
+            'Port $port is already in use. Close the other streaming host before starting EchoStream Host.');
       }
     }
 
@@ -198,7 +202,7 @@ class LocalHostBackend implements HostBackend {
     try {
       process = await Process.start(
         _engine.path,
-        [config.path, '--echostream-library'],
+        [config.path, '--managed-host'],
         environment: {
           ..._engineEnvironment,
           'ECHOSTREAM_PAIRING_PASSWORD': await _pairingPassword.read() ?? '',
@@ -251,7 +255,7 @@ class LocalHostBackend implements HostBackend {
     }
     await stop();
     throw StateError(
-        'The engine did not start. See engine.log in the Echostream Host data folder.');
+        'The engine did not start. See engine.log in the EchoStream Host data folder.');
   }
 
   @override
@@ -284,7 +288,7 @@ class LocalHostBackend implements HostBackend {
   }
 
   _LocalEngineApi get _ready =>
-      _api ?? (throw StateError('Start Echostream Host first.'));
+      _api ?? (throw StateError('Start EchoStream Host first.'));
 
   WindowsCredential get _pairingPassword =>
       WindowsCredential(_file('pairing-password.dpapi'));
@@ -325,6 +329,13 @@ class LocalHostBackend implements HostBackend {
             PairedDevice(
                 uuid: uuid,
                 name: name.isEmpty ? 'Paired device' : name,
+                controllers: [
+                  for (final profile
+                      in (device['echo_controllers'] as String? ?? '').split(''))
+                    if (profile == 'p') 'EchoController (PS)'
+                    else if (profile == 'x') 'EchoController (Xbox)'
+                    else if (profile == 'g') 'EchoController (Generic)',
+                ],
                 streamingAllowed: (device as Map)['streaming_allowed'] == true),
       ],
       published: {
@@ -360,11 +371,11 @@ class LocalHostBackend implements HostBackend {
   @override
   Future<void> pair(String pin) {
     if (!RegExp(r'^\d{4}$').hasMatch(pin)) {
-      throw const FormatException('Enter the four-digit PIN from Echo.');
+      throw const FormatException('Enter the four-digit PIN from EchoStream.');
     }
     return _ready.post('/api/pin', {'pin': pin},
         rejected:
-            'No pending pairing accepted that PIN. Start pairing again in Echo.');
+            'No pending pairing accepted that PIN. Start pairing again in EchoStream.');
   }
 
   @override
@@ -538,7 +549,7 @@ bool _samePublishedGame(SteamGame? published, SteamGame game) =>
 String engineConfiguration(String name) {
   final safeName = name.replaceAll(RegExp(r'[\r\n#]'), ' ').trim();
   return '''
-sunshine_name = ${safeName.isEmpty ? 'Echostream Host' : safeName}
+sunshine_name = ${safeName.isEmpty ? 'EchoStream Host' : safeName}
 origin_web_ui_allowed = pc
 upnp = disabled
 install_steam_audio_drivers = disabled
@@ -602,7 +613,7 @@ class _LocalEngineApi {
     if (response.statusCode != 200 ||
         session == null ||
         session.value.isEmpty) {
-      throw StateError('The local engine did not authorize Echostream Host.');
+      throw StateError('The local engine did not authorize EchoStream Host.');
     }
     return session.value;
   }

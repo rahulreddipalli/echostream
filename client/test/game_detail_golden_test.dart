@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/main.dart';
+import 'package:echostream/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -27,7 +27,7 @@ void main() {
           .load();
     });
 
-    const stream = MethodChannel('nightshift/stream');
+    const stream = MethodChannel('echostream/stream');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(stream, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(stream, null));

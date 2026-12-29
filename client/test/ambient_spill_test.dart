@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/ambient_spill.dart';
+import 'package:echostream/ambient_spill.dart';
 
 void main() {
   test('Directional edges preserve distinct colours and dim dark scenes', () {

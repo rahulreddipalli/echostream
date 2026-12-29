@@ -1,6 +1,6 @@
-# Echo visible settings inventory
+# EchoStream visible settings inventory
 
-Android settings use the pinned engine preferences. Standalone demo uses the same categories and control types with simulated values. Artwork settings and Demo mode are managed by Echo and do not come from the engine XML. Device and engine availability can suppress conditional rows.
+Android settings use the pinned engine preferences. Standalone demo uses the same categories and control types with simulated values. Artwork settings and Demo mode are managed by EchoStream and do not come from the engine XML. Device and engine availability can suppress conditional rows.
 
 ## Video & display
 
@@ -102,8 +102,8 @@ Android settings use the pinned engine preferences. Standalone demo uses the sam
 
 - Resolution and custom dimensions share the inline Resolution section. The new Refresh rate field combines presets and custom values into one setting. Bitrate retains manual entry. Off, Lite and Full update the two existing performance overlay preferences together.
 - The embedded player consumes game overrides when it opens. Metered bitrate, ultra-low latency and audio configuration are used for stream setup. The video activity consumes local cursor and multitouch gesture values. The controller handler and virtual controller consume controller settings. Test results from the demo mirror preference behavior only.
-- Echo-managed gameplay uses 2D aspect-preserving fit on the built-in display, a 100% resolution scale and the engine’s supported display mode selection. Refresh reduction uses the frame-pacing path. Explicit extended-display compatibility remains available on supported external displays.
+- EchoStream-managed gameplay uses 2D aspect-preserving fit on the built-in display, a 100% resolution scale and the engine’s supported display mode selection. Refresh reduction uses the frame-pacing path. Explicit extended-display compatibility remains available on supported external displays.
 - Managed sessions use the existing pill and its remembered input mode. The virtual controller uses the standard stick layout and its retained opacity. Android controller capability checks govern battery reporting and pill visibility. Clipboard synchronisation remains opt-in and notifications hide clipboard contents.
 - Virtual display remains an Advanced compatibility control pending a verified Origin headless display lifecycle. Prevent packet loss remains Advanced because the old switch sends periodic empty packets. There is no evidence that this should be enabled automatically.
 - Motion sensor and vibration compatibility settings remain Advanced. The engine already checks for missing controller sensors or vibration before applying its designated fallback. Native text commits and keyboard axis and touch mapping options remain Advanced pending hardware and IME verification. Visible fullscreen compatibility remains available because the pill’s picture-in-picture action does not cover every display path.
-- No new software update service is configured. Inherited upstream update links are hidden in Echo.
+- No new software update service is configured. Inherited upstream update links are hidden in EchoStream.

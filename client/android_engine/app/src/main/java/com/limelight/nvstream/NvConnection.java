@@ -438,7 +438,7 @@ public class NvConnection {
                 return host.launchApp(context, verb, app.getAppUUID(), app.getAppId(), context.negotiatedHdr);
             } catch (HostHttpResponseException error) {
                 if (!echoEmbedded || error.getErrorCode() != 425 ||
-                        !"Echostream is waiting for the game window.".equals(error.getErrorMessage())) {
+                        !"EchoStream is waiting for the game window.".equals(error.getErrorMessage())) {
                     throw error;
                 }
             }

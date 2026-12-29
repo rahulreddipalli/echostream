@@ -1,7 +1,13 @@
-# Native host engine
+# EchoStream Host Engine
 
-The Echostream Host catalog preview builds from Apollo v0.4.6 at commit `0cd32abaaa141d262477d039ac447b38fe99c394`. The [source preparation and build script](build.py) checks out that exact revision, applies [the catalog profile patch](catalog-profile.patch), and stages the native engine beside the desktop app. Apollo is derived from Sunshine and its source keeps the upstream licensing and notices.
+The Windows engine source lives in [native](native). It includes the GameStream transport, Windows capture and encoding, controller input, library and pairing support, and EchoStream’s game lifecycle and window tracking. The desktop app starts and stops the bundled engine as a child process and manages it through a certificate-pinned HTTPS connection on IPv4 loopback.
 
-The patch adds an opt-in `--echostream-library` startup mode. It uses the existing GameStream discovery, certificate pairing, and app-list implementations. It restricts new devices to library permission and exposes a small authenticated management API only on IPv4 loopback. This mode skips the regular capture, virtual display, GPU profile, input, and streaming startup path. The upstream normal startup path remains available in the pinned source for future work.
+Build with MSYS2 UCRT64 and Python 3.12 or newer. Install the UCRT64 C and C++ toolchain, CMake, Ninja, pkgconf, OpenSSL, curl, miniupnpc, MinHook, ICU and zlib. GCC 16 also needs `mingw-w64-ucrt-x86_64-libatomic`. Run from the repository root with the UCRT64 tools on PATH.
 
-See the [desktop build and pairing instructions](../desktop/README.md) and [Apollo's build guide](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/docs/building.md).
+```powershell
+python host/engine/build.py --output host/desktop/build/windows/x64/runner/Release/engine
+```
+
+The script builds the local C++ source and stages the executable, shader assets, runtime libraries, and source notices in a new output directory. The first build uses the network to obtain pinned Windows FFmpeg binaries and any supported CMake dependencies missing from the toolchain. Use `--ffmpeg-dir` to reuse the same Windows FFmpeg distribution from a local folder.
+
+See [source notices](native/SOURCE-NOTICES.md) for provenance and [desktop packaging](../desktop/README.md) for building the installer.

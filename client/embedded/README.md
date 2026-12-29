@@ -1,4 +1,4 @@
-# Echo Android engine integration
+# EchoStream Android engine integration
 
 The integrated Android app lives in [client/android_engine](../android_engine/UPSTREAM.md). The
 Flutter library runs as the launcher alongside the native settings, pairing, host
@@ -8,7 +8,7 @@ directly for native Android changes.
 From the repository root, with the Android SDK, JDK 17 and Flutter installed:
 
 ```sh
-python client/embedded/build.py --output Nightshift-Echo.apk
+python client/embedded/build.py --output EchoStream.apk
 ```
 
 The APK targets ARM64, Android 7.0+, and uses debug signing for previews.
@@ -17,7 +17,7 @@ Flutter sources, build scripts, and notices. That archive builds with the same c
 
 ## Testing
 
-1. Install Nightshift-Echo.apk. Open Settings > Streaming preferences; change
+1. Install EchoStream.apk. Open Settings > Streaming preferences; change
    resolution/bitrate/codec then return and reopen to confirm persistence.
 2. Enter the Origin page; discover Apollo or add its IP, then pair
    via the PIN in the Apollo web UI. Check Apollo permissions.
@@ -31,10 +31,10 @@ An actual stream cannot be validated by a Flutter widget test.
 
 ## Host Resume handoff
 
-The Flutter Host surface grows to the window bounds while Echo checks whether
+The Flutter Host surface grows to the window bounds while EchoStream checks whether
 Artemis already owns the running session. Android brings the existing player
 forward once the Flutter cover is in place. When a new local streaming view is
-needed for the same running game, Echo keeps the existing resume-only protocol
+needed for the same running game, EchoStream keeps the existing resume-only protocol
 and uses the native first-frame overlay until the decoder presents video.
 The video surface lives in the Artemis Activity, so Flutter animates the cover
 without resizing the decoder surface. Device testing is needed to verify the
@@ -43,23 +43,23 @@ window and picture-in-picture handoff on each Android version.
 
 ## Global streaming settings navigation (0.4)
 
-Echo groups its native XML preferences into eight categories with
+EchoStream groups its native XML preferences into eight categories with
 independent basic and advanced pages. All preferences remain attached to the same
 native PreferenceScreen, preserving cross-page dependencies, data storage,
 capability filtering, callbacks, input validation and dialogs. The global
 settings activity preserves its route when reloaded and uses Android Back or the
-toolbar Back button for advanced -> basic -> hub -> Echo. The build verifies
+toolbar Back button for advanced -> basic -> hub -> EchoStream. The build verifies
 complete, non-duplicate routing and tests the navigation parent contract before
 compilation. The separate per-profile editor retains its upstream UI.
 
 
 ## Origin directory (0.5)
 
-Echo binds to Artemis's ComputerManagerService. When the Origin page opens, saved
+EchoStream binds to Artemis's ComputerManagerService. When the Origin page opens, saved
 paired hosts appear above continuously refreshed mDNS discoveries. Manual address
 addition, PIN pairing, local forgetting and explicit Wake-on-LAN use the existing
 native protocol and database. Pairing certificates are persisted immediately and
-the PIN wait is cancellable and bounded. Echo releases its polling binding before
+the PIN wait is cancellable and bounded. EchoStream releases its polling binding before
 the native game launcher takes control. The selected host's app list is fetched
 through the pinned native HTTPS connection and cached separately by host UUID.
 This path does not require the Python companion or a separate host login. Cover
@@ -72,7 +72,7 @@ companion API and external desktop client.
 The build rewrites inherited display strings using `branding.py` before Android
 resource compilation. Host-only features describe their required capabilities,
 rather than claiming Origin is already available or restricting compatibility to
-a name. Software Update opens the Nightshift releases; Follow Nightshift opens
+a name. Software Update opens the EchoStream releases; Follow EchoStream opens
 the repository for GitHub watch notifications. Performance reports still share
 through Android, with no preselected recipient. Upstream guide and community
 dashboard links remain clearly labelled as upstream. Reviewed translations of
@@ -90,7 +90,7 @@ their upstream keys but are merged into the corresponding primary rows. File
 pickers, destructive confirmations and external links retain their native actions.
 The original native profile editor is not yet redesigned.
 
-### Echo gameplay capsule
+### EchoStream gameplay capsule
 
 Managed Android playback keeps its existing native Artemis surface and input
 handlers. The capsule uses 72 dp controls at 50% visible opacity, with 4 dp

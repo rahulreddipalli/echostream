@@ -1,4 +1,4 @@
-name: nightshift
+name: echostream
 description: Offline-first private game streaming launcher.
 publish_to: none
 version: 0.6.0+8

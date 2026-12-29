@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/core.dart';
+import 'package:echostream/core.dart';
 
 void main() {
   test('Wake-on-LAN packet repeats MAC sixteen times', () {

@@ -6,9 +6,9 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from nightshift.library import load_games
-from nightshift.state import SessionState
-from nightshift.server import Controller, handler
+from echostream_companion.library import load_games
+from echostream_companion.state import SessionState
+from echostream_companion.server import Controller, handler
 
 class LibraryTests(unittest.TestCase):
     def test_allowlisted_covers_and_no_private_commands(self):

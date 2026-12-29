@@ -18,7 +18,7 @@ class HostApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Echostream Host',
+        title: 'EchoStream Host',
         debugShowCheckedModeBanner: false,
         themeMode: ThemeMode.system,
         theme: _theme(Brightness.light),
@@ -165,7 +165,7 @@ class _HostHomeState extends State<_HostHome> {
     } on FormatException catch (error) {
       _error = error.message;
     } catch (_) {
-      _error = 'Echostream Host could not complete the request.';
+      _error = 'EchoStream Host could not complete the request.';
     } finally {
       if (mounted) {
         setState(() {
@@ -185,7 +185,7 @@ class _HostHomeState extends State<_HostHome> {
       builder: (context, box) {
         final compact = box.maxWidth < 660;
         return Scaffold(
-          appBar: AppBar(title: const Text('Echostream Host')),
+          appBar: AppBar(title: const Text('EchoStream Host')),
           bottomNavigationBar: compact
               ? NavigationBar(
                   selectedIndex: _page,
@@ -388,7 +388,7 @@ class _HostHomeState extends State<_HostHome> {
               const SizedBox(height: 8),
               Text(
                 _host.isRunning
-                    ? 'Select this PC in Echo and enter the PIN shown there.'
+                    ? 'Select this PC in EchoStream and enter the PIN shown there.'
                     : 'Start the host to pair a device.',
               ),
               const SizedBox(height: 16),
@@ -398,7 +398,7 @@ class _HostHomeState extends State<_HostHome> {
                   controller: _pin,
                   enabled: _host.isRunning && !_busy,
                   decoration: const InputDecoration(
-                    labelText: 'Echo PIN',
+                    labelText: 'EchoStream PIN',
                     counterText: '',
                   ),
                   keyboardType: TextInputType.number,
@@ -433,6 +433,9 @@ class _HostHomeState extends State<_HostHome> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.devices_outlined),
                   title: Text(device.name),
+                  subtitle: device.controllers.isEmpty
+                      ? null
+                      : Text(device.controllers.join('\n')),
                   trailing: Wrap(
                     spacing: 8,
                     children: [
@@ -514,7 +517,7 @@ class _HostHomeState extends State<_HostHome> {
           await _host.pair(pin);
           if (!mounted) return;
           _pin.clear();
-          _notice = 'PIN accepted. Finish pairing in Echo.';
+          _notice = 'PIN accepted. Finish pairing in EchoStream.';
         }, refresh: true),
       );
 

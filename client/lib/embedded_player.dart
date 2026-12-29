@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'models.dart';
 
 class EmbeddedPlayer extends ChangeNotifier {
-  static const _channel = MethodChannel('nightshift/embedded_player');
+  static const _channel = MethodChannel('echostream/embedded_player');
 
   int? texture;
   bool firstFrame = false;
@@ -14,6 +14,8 @@ class EmbeddedPlayer extends ChangeNotifier {
   String? failure;
   String? foregroundApp;
   bool get focusLost => foregroundApp != null;
+  bool get showFocusPrompt => focusLost && _focusLossReports >= 3;
+  int _focusLossReports = 0;
   Timer? _focusTimer;
   bool _checkingFocus = false;
   VoidCallback? onOverlayShortcut;
@@ -35,7 +37,8 @@ class EmbeddedPlayer extends ChangeNotifier {
   }
 
   Future<void> start(Game game, String hostUuid, String profile, int width,
-      int height, {required bool resumeOnly, bool invertFaceButtons = false}) async {
+      int height, {required bool resumeOnly, bool invertFaceButtons = false,
+      bool emulateDualShock4 = false}) async {
     await stop();
     if (_disposed) return;
     if (!_listening) {
@@ -54,8 +57,9 @@ class EmbeddedPlayer extends ChangeNotifier {
       'height': height,
       'resumeOnly': resumeOnly,
       if (invertFaceButtons) 'invertFaceButtons': true,
+      if (emulateDualShock4) 'emulateDualShock4': true,
     });
-    if (id == null) throw StateError('Echo did not create the stream.');
+    if (id == null) throw StateError('EchoStream did not create the stream.');
     if (_disposed || revision != _revision) {
       await _channel.invokeMethod<void>('stop');
       return;
@@ -110,13 +114,21 @@ class EmbeddedPlayer extends ChangeNotifier {
     try {
       final result = await _channel.invokeMapMethod<String, Object?>(
           'gameFocus', {'texture': id});
-      if (_disposed || revision != _revision || texture != id || result == null) return;
-      final app = switch (result['state']) {
-        'lost' => result['foregroundApp'] as String? ?? 'Windows',
+      if (_disposed || revision != _revision || texture != id) return;
+      final promptWasShown = showFocusPrompt;
+      final state = result?['state'];
+      if (state == 'lost') {
+        // A game can give up focus before its stream ends during shutdown.
+        if (!promptWasShown) _focusLossReports++;
+      } else if (state == 'ready' || !promptWasShown) {
+        _focusLossReports = 0;
+      }
+      final app = switch (state) {
+        'lost' => result?['foregroundApp'] as String? ?? 'Windows',
         'ready' => null,
         _ => foregroundApp,
       };
-      if (app != foregroundApp) {
+      if (app != foregroundApp || promptWasShown != showFocusPrompt) {
         foregroundApp = app;
         notifyListeners();
       }
@@ -139,6 +151,7 @@ class EmbeddedPlayer extends ChangeNotifier {
   void _clearFocus() {
     _focusTimer?.cancel();
     _focusTimer = null;
+    _focusLossReports = 0;
     foregroundApp = null;
   }
 

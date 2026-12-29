@@ -327,7 +327,7 @@ class DisplayGeometry {
       safeInsets, Object.hashAll(cutouts), cutoutUnsupported, edgeToEdgeCutoutFit);
 }
 
-/// Stores Echo-only preferences alongside existing global and per-game settings.
+/// Stores EchoStream-only preferences alongside existing global and per-game settings.
 /// The native engine receives a resolved size for each new stream.
 class StreamResolutionSettings extends ChangeNotifier {
   StreamResolutionSettings() {
@@ -335,7 +335,7 @@ class StreamResolutionSettings extends ChangeNotifier {
   }
 
   static const _key = 'echo.streamResolution';
-  static const _channel = MethodChannel('nightshift/stream');
+  static const _channel = MethodChannel('echostream/stream');
   late final Future<void> ready;
   late SharedPreferences _prefs;
   final _choices = <String, ResolutionChoice>{};

@@ -14,7 +14,7 @@ bool get isDesktopClient => Platform.isWindows;
 Future<bool> hasEmbeddedStreaming() async {
   if (!Platform.isAndroid) return false;
   try {
-    return await const MethodChannel('nightshift/stream').invokeMethod<bool>('isEmbedded') ?? false;
+    return await const MethodChannel('echostream/stream').invokeMethod<bool>('isEmbedded') ?? false;
   } on MissingPluginException {
     return false;
   } on PlatformException {
@@ -22,7 +22,7 @@ Future<bool> hasEmbeddedStreaming() async {
   }
 }
 
-const _originChannel = MethodChannel('nightshift/stream');
+const _originChannel = MethodChannel('echostream/stream');
 Future<void> startOriginDiscovery() => _originChannel.invokeMethod<void>('originStart');
 Future<void> stopOriginDiscovery() => _originChannel.invokeMethod<void>('originStop');
 Future<OriginSnapshot> originSnapshot() async => OriginSnapshot.fromJson(
@@ -55,7 +55,7 @@ Future<Map<String,dynamic>> nativeLibrary(String uuid, {bool rescan = false}) as
 
 Future<void> openStreamingClient(HostSettings settings) async {
   if (Platform.isAndroid) {
-    await const MethodChannel('nightshift/stream').invokeMethod('openClient');
+    await const MethodChannel('echostream/stream').invokeMethod('openClient');
   } else if (Platform.isWindows) {
     if (!await File(settings.desktopExe).exists()) {
       throw const FileSystemException('Desktop streaming client not found. Check Settings.');
@@ -245,7 +245,7 @@ Future<bool> launchStream(HostSettings s, Library lib, Game game, {
   (bool, bool)? cameraCutoutProfiles,
 }) async {
   if (Platform.isAndroid || embeddedClient) {
-    final outcome = await const MethodChannel('nightshift/stream').invokeMethod<String>('launch', {
+    final outcome = await const MethodChannel('echostream/stream').invokeMethod<String>('launch', {
       'hostName': lib.hostName, 'hostUuid': lib.hostUuid,
       'gameName': game.name, 'gameUuid': game.uuid, 'gameId': game.nativeId, 'hdr': game.hdr,
       'profile': gameProfileId(lib.hostUuid, game.id),
@@ -296,7 +296,7 @@ Future<Map<String, Object?>> streamLaunchQuality(String profile) async =>
     ) ?? (throw StateError('Stream quality is unavailable'));
 
 Stream<NativeOriginSession?> watchNativeOriginSession() =>
-    const EventChannel('nightshift/playback').receiveBroadcastStream().map(
+    const EventChannel('echostream/playback').receiveBroadcastStream().map(
       (event) => event == null ? null : NativeOriginSession.fromJson(event as Map),
     );
 

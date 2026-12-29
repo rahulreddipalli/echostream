@@ -6,17 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
-import 'package:nightshift/main.dart';
-import 'package:nightshift/artwork.dart';
-import 'package:nightshift/demo_session.dart';
-import 'package:nightshift/game_catalog.dart' show GameAsset;
-import 'package:nightshift/host_resume_transition.dart';
-import 'package:nightshift/demo_settings_inventory.dart';
+import 'package:echostream/main.dart';
+import 'package:echostream/artwork.dart';
+import 'package:echostream/demo_session.dart';
+import 'package:echostream/game_catalog.dart' show GameAsset;
+import 'package:echostream/host_resume_transition.dart';
+import 'package:echostream/demo_settings_inventory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const stream = MethodChannel('nightshift/stream');
+  const stream = MethodChannel('echostream/stream');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   setUpAll(DemoSettingsInventory.initialize);
   setUp(() {
@@ -154,7 +154,7 @@ void main() {
     await openPrompt();
     for (final down in [true, false]) {
       await messenger.handlePlatformMessage(
-          'nightshift/controller',
+          'echostream/controller',
           const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
             'source': 'test-pad', 'button': 'right', 'down': down,
           })),
@@ -372,7 +372,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    const channel = MethodChannel('nightshift/stream');
+    const channel = MethodChannel('echostream/stream');
     final immersive = <bool>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -961,7 +961,7 @@ void main() {
     final library = find.byKey(const PageStorageKey('android-library'));
     final card = find.byKey(const ValueKey('origin-bubble'));
     expect(tester.getRect(library).bottom, greaterThan(tester.getRect(card).bottom));
-    expect(find.text('NIGHTSHIFT'), findsNothing);
+    expect(find.text('ECHOSTREAM'), findsNothing);
     final searchPosition = tester.getTopLeft(find.byType(TextField));
     final cog = find.byTooltip('Settings');
     expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
@@ -997,14 +997,14 @@ void main() {
     expect(card.hitTestable(), findsOneWidget);
     expect(tester.getRect(origin), const Rect.fromLTWH(440, 518, 340, 72));
     expect(tester.getRect(find.byType(GameCard).last).bottom, lessThanOrEqualTo(tester.getRect(origin).top));
-    expect(find.text('NIGHTSHIFT'), findsNothing);
+    expect(find.text('ECHOSTREAM'), findsNothing);
     expect(tester.getTopLeft(find.byType(TextField)).dy, closeTo(searchPosition.dy, 1));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
     expect(cog.hitTestable(), findsOneWidget);
     expect(tester.getCenter(cog).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
-    expect(find.text('NIGHTSHIFT'), findsNothing);
+    expect(find.text('ECHOSTREAM'), findsNothing);
     expect(card.hitTestable(), findsOneWidget);
   });
 
@@ -1072,7 +1072,7 @@ void main() {
 
     expect(find.text('FEATURED IN YOUR LIBRARY'), findsNothing);
     expect(find.widgetWithText(FilterChip, 'Favourites'), findsOneWidget);
-    expect(find.text('NIGHTSHIFT'), findsNothing);
+    expect(find.text('ECHOSTREAM'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(AppBar)), const Rect.fromLTWH(16, 12, 788, 56));

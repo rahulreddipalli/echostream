@@ -104,13 +104,13 @@ void main() {
       (tester) async {
     final backend = _FakeHost();
     await mountHost(tester, backend);
-    expect(find.text('Echostream Host'), findsOneWidget);
+    expect(find.text('EchoStream Host'), findsOneWidget);
     await tester.tap(find.text('Start host'));
     await tester.pumpAndSettle();
     expect(find.text('Stop host'), findsOneWidget);
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Echo PIN'), '0123');
+    await tester.enterText(find.widgetWithText(TextField, 'EchoStream PIN'), '0123');
     await tester.tap(find.text('Pair'));
     await tester.pumpAndSettle();
     expect(backend.pin, '0123');
@@ -143,6 +143,27 @@ void main() {
     expect(backend.gamepadInstalls, 1);
     expect(find.text('Ready for streaming'), findsOneWidget);
     expect(setup, findsNothing);
+  });
+
+  testWidgets('Paired devices show the controller names reported for streaming',
+      (tester) async {
+    final backend = _FakeHost()
+      ..devices.add(const PairedDevice(
+        uuid: 'phone',
+        name: 'Echo phone',
+        controllers: [
+          'EchoController (Xbox)',
+          'EchoController (PS)',
+          'EchoController (Generic)',
+        ],
+      ));
+    await mountHost(tester, backend);
+    await tester.tap(find.text('Start host'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('EchoController (Xbox)\nEchoController (PS)\nEchoController (Generic)'),
+        findsOneWidget);
   });
 
   testWidgets('Installed games are shared by default and can be hidden',

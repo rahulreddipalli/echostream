@@ -4,12 +4,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:nightshift/main.dart' show echoTheme;
+import 'package:echostream/main.dart' show echoTheme;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/stream_resolution.dart';
-import 'package:nightshift/settings_components.dart';
-import 'package:nightshift/refresh_rate_control.dart';
-import 'package:nightshift/stream_resolution_view.dart';
+import 'package:echostream/stream_resolution.dart';
+import 'package:echostream/settings_components.dart';
+import 'package:echostream/refresh_rate_control.dart';
+import 'package:echostream/stream_resolution_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

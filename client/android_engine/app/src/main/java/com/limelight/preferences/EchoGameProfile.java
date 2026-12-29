@@ -11,9 +11,9 @@ import java.util.Map;
 import java.util.Set;
 
 public final class EchoGameProfile {
-    public static final String EXTRA = "com.nightshift.echo.GAME_PROFILE";
+    public static final String EXTRA = "com.echostream.client.GAME_PROFILE";
 
-    public static final String RESOLUTION = "com.nightshift.echo.STREAM_RESOLUTION";
+    public static final String RESOLUTION = "com.echostream.client.STREAM_RESOLUTION";
 
     private static final Set<String> OVERRIDES = overrideKeys();
 

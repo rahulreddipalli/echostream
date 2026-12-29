@@ -351,7 +351,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
-        if (com.nightshift.gaming.EchoLaunch.isManaged(this)) {
+        if (com.echostream.client.EchoLaunch.isManaged(this)) {
             // Apply Echo's streaming presentation without changing saved engine preferences.
             prefConfig.videoScaleMode = PreferenceConfiguration.ScaleMode.FIT;
             prefConfig.resolutionScaleFactor = 100;
@@ -401,13 +401,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Inflate the content
         setContentView(R.layout.activity_game);
-        com.nightshift.gaming.EchoLaunch.coverWindow(this);
-        echoArtwork = com.nightshift.gaming.EchoLaunch.PlaybackArtwork.show(this);
+        com.echostream.client.EchoLaunch.coverWindow(this);
+        echoArtwork = com.echostream.client.EchoLaunch.PlaybackArtwork.show(this);
 
         clipboardManager = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 
         // Start the spinner
-        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))
+        if (!com.echostream.client.EchoLaunch.isCinematic(getIntent()))
             spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
                 getResources().getString(R.string.conn_establishing_msg), true);
 
@@ -428,7 +428,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && onExternelDisplay
-                && (!com.nightshift.gaming.EchoLaunch.isManaged(this) || prefConfig.enableFullExDisplay)
+                && (!com.echostream.client.EchoLaunch.isManaged(this) || prefConfig.enableFullExDisplay)
         ) {
             Display.Mode currentMode = currentDisplay.getMode();
             displayWidth = currentMode.getPhysicalWidth();
@@ -460,8 +460,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
 
 
-        if (com.nightshift.gaming.EchoLaunch.isManaged(this)) {
-            com.nightshift.gaming.EchoLaunch.applyPlaybackCutout(this, prefConfig.fullScreen);
+        if (com.echostream.client.EchoLaunch.isManaged(this)) {
+            com.echostream.client.EchoLaunch.applyPlaybackCutout(this, prefConfig.fullScreen);
         } else if (
                 prefConfig.videoScaleMode == PreferenceConfiguration.ScaleMode.STRETCH ||
                         shouldIgnoreInsetsForResolution(displayWidth, displayHeight)
@@ -490,7 +490,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         streamContainer.setCommitTextEnabled(prefConfig.enableCommitText);
 
         rootView = streamContainer.getParent();
-        echoViewport = com.nightshift.gaming.EchoLaunch.playbackViewport(this,
+        echoViewport = com.echostream.client.EchoLaunch.playbackViewport(this,
             prefConfig.fullScreen && !onExternelDisplay, streamContainer, (double) displayWidth / displayHeight);
 
         //串流画面 顶部居中显示
@@ -764,7 +764,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             }
         }
 
-        if (com.nightshift.gaming.EchoLaunch.isManaged(this))
+        if (com.echostream.client.EchoLaunch.isManaged(this))
             prefConfig.onscreenController = false;
         int gamepadMask = ControllerHandler.getAttachedControllerMask(this);
         if (!prefConfig.multiController) {
@@ -838,7 +838,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 new ComputerDetails.AddressTuple(host, port),
                 httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(this, getIntent().getStringExtra(EXTRA_PC_UUID)), serverCert);
-        conn.setEchoResumeOnly(getIntent().getBooleanExtra(com.nightshift.gaming.EchoLaunch.RESUME_ONLY, false));
+        conn.setEchoResumeOnly(getIntent().getBooleanExtra(com.echostream.client.EchoLaunch.RESUME_ONLY, false));
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
         keyboardTranslator = new KeyboardTranslator(prefConfig);
 
@@ -920,13 +920,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         floatingMenuButton = findViewById(R.id.floatingMenuButton);
         updateFloatingButtonVisibility(prefConfig.enableBackMenu && prefConfig.enableFloatingButton);
         initFloatingButton();
-        if (com.nightshift.gaming.EchoLaunch.isManaged(this) && !isInputOnly &&
+        if (com.echostream.client.EchoLaunch.isManaged(this) && !isInputOnly &&
             rootView instanceof FrameLayout) {
             Runnable minimise = android.os.Build.VERSION.SDK_INT >= 26 &&
                 getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
                 prefConfig.enablePip && !isOnExternalDisplay()
                 ? () -> enterPictureInPictureMode(getPictureInPictureParams(false)) : null;
-            echoPill = new com.nightshift.gaming.EchoGameplayPill(this,
+            echoPill = new com.echostream.client.EchoGameplayPill(this,
                 (FrameLayout) rootView, streamContainer.getSurfaceView() == null
                     ? streamContainer : streamContainer.getSurfaceView(),
                 this::applyMouseMode, this::toggleKeyboard, this::echoTogglePad,
@@ -1154,7 +1154,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     private void initVirtualController(){
         virtualController = new VirtualController(controllerHandler,
-            com.nightshift.gaming.EchoLaunch.virtualControlParent(this, (FrameLayout)rootView), this);
+            com.echostream.client.EchoLaunch.virtualControlParent(this, (FrameLayout)rootView), this);
         virtualController.refreshLayout();
         virtualController.show();
     }
@@ -1757,11 +1757,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     protected void onDestroy() {
-        com.nightshift.gaming.EchoLaunch.playbackEnded(this);
+        com.echostream.client.EchoLaunch.playbackEnded(this);
         if (echoArtwork != null) echoArtwork.dispose();
         if (echoPill != null) echoPill.close();
         if (!isChangingConfigurations())
-            com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
+            com.echostream.client.EchoLaunch.report(this, "cancelled", null);
 
         super.onDestroy();
 
@@ -2484,8 +2484,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
     }
 
-    private com.nightshift.gaming.EchoGameplayPill echoPill;
-    private com.nightshift.gaming.EchoLaunch.PlaybackViewport echoViewport;
+    private com.echostream.client.EchoGameplayPill echoPill;
+    private com.echostream.client.EchoLaunch.PlaybackViewport echoViewport;
     private boolean echoTouchInsideVideo = true;
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -3623,7 +3623,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             return true;
         }
 
-        com.nightshift.gaming.EchoLaunch.report(this, "failed", "Could not start the stream.");
+        com.echostream.client.EchoLaunch.report(this, "failed", "Could not start the stream.");
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3691,12 +3691,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionTerminated(final int errorCode) {
-        com.nightshift.gaming.EchoLaunch.playbackEnded(this);
+        com.echostream.client.EchoLaunch.playbackEnded(this);
         runOnUiThread(() -> { if (echoPill != null) echoPill.close(); });
         if (errorCode == MoonBridge.ML_ERROR_GRACEFUL_TERMINATION)
-            com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
+            com.echostream.client.EchoLaunch.report(this, "cancelled", null);
         else
-            com.nightshift.gaming.EchoLaunch.report(this, "failed", "The stream disconnected while connecting.");
+            com.echostream.client.EchoLaunch.report(this, "failed", "The stream disconnected while connecting.");
 
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
@@ -3813,8 +3813,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     @Override
     public void connectionStarted() {
         runOnUiThread(() -> { if (echoPill != null) echoPill.connected(); });
-        com.nightshift.gaming.EchoLaunch.playbackStarted(this);
-        com.nightshift.gaming.EchoLaunch.report(this, "connected", null);
+        com.echostream.client.EchoLaunch.playbackStarted(this);
+        com.echostream.client.EchoLaunch.report(this, "connected", null);
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -4073,7 +4073,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         }
     }
 
-    private com.nightshift.gaming.EchoLaunch.PlaybackArtwork echoArtwork;
+    private com.echostream.client.EchoLaunch.PlaybackArtwork echoArtwork;
 
     @Override public void finish() {
         if (echoArtwork == null || !echoArtwork.beforeFinish(() -> super.finish()))

@@ -1,4 +1,4 @@
-"""Prepare the pinned Apollo source and stage Echostream's catalog engine."""
+"""Build and stage the checked-in EchoStream Host engine on Windows."""
 
 from __future__ import annotations
 
@@ -7,55 +7,44 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parent
-APOLLO = "https://github.com/ClassicOldSong/Apollo.git"
-REVISION = "0cd32abaaa141d262477d039ac447b38fe99c394"  # v0.4.6
-WINDOWS_SUBMODULES = [
-    f"third-party/{name}"
-    for name in (
-        "build-deps", "libdisplaydevice", "nanors", "nv-codec-headers",
-        "nvapi-open-source-sdk", "Simple-Web-Server", "ViGEmClient",
-        "moonlight-common-c", "tray",
-    )
-]
+SOURCE = ROOT / "native"
+FFMPEG_REPO = "https://github.com/LizardByte/build-deps.git"
+FFMPEG_REVISION = "cf5dffaf4c62a5e5e2949c37b642cfc5ad962b98"
+FFMPEG_DIST = Path("dist/Windows-AMD64")
+ENGINE_NAME = "echostream_host_engine.exe"
 
 
-def git(source: Path, *arguments: str, capture: bool = False):
-    return subprocess.run(
-        ["git", "-C", str(source), *arguments],
-        check=True,
-        text=True,
-        capture_output=capture,
-    )
-
-
-def prepare(source: Path):
-    """Use an isolated checkout so the patch cannot change an existing host."""
-    source.mkdir(parents=True, exist_ok=False)
-    git(source, "init")
-    git(source, "config", "core.autocrlf", "false")
-    git(source, "remote", "add", "origin", APOLLO)
-    git(source, "fetch", "--depth", "1", "origin", REVISION)
-    git(source, "checkout", "--detach", "FETCH_HEAD")
-    if git(source, "rev-parse", "HEAD", capture=True).stdout.strip() != REVISION:
-        raise ValueError("The Apollo source revision does not match the pinned revision")
-    patch = str(ROOT / "catalog-profile.patch")
-    git(source, "apply", "--check", patch)
-    git(source, "apply", patch)
-
-
-def verify_prepared(source: Path):
-    if git(source, "rev-parse", "HEAD", capture=True).stdout.strip() != REVISION:
-        raise ValueError("The existing checkout does not match the pinned Apollo revision")
-    git(source, "apply", "--reverse", "--check", str(ROOT / "catalog-profile.patch"))
+def prepare_ffmpeg(cache: Path) -> Path:
+    checkout = cache / f"ffmpeg-{FFMPEG_REVISION}"
+    if not checkout.is_dir():
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as temporary:
+            source = Path(temporary) / "source"
+            source.mkdir()
+            git = ["git", "-C", str(source)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "remote", "add", "origin", FFMPEG_REPO], check=True)
+            subprocess.run(
+                [*git, "fetch", "--depth", "1", "--filter=blob:none", "origin", FFMPEG_REVISION],
+                check=True,
+            )
+            subprocess.run([*git, "sparse-checkout", "set", FFMPEG_DIST.as_posix()], check=True)
+            subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
+            revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            if revision != FFMPEG_REVISION:
+                raise ValueError("The FFmpeg build inputs do not match the pinned revision")
+            source.rename(checkout)
+    return checkout / FFMPEG_DIST
 
 
 def copy_runtime_libraries(output: Path, executable: Path):
     objdump = shutil.which("objdump")
     if not objdump:
-        raise FileNotFoundError("Run from the MSYS2 UCRT64 shell with binutils on PATH")
+        raise FileNotFoundError("Run with the MSYS2 UCRT64 binutils on PATH")
     toolchain = Path(objdump).parent
     pending = [executable, *output.glob("*.dll")]
     counted = set()
@@ -73,65 +62,54 @@ def copy_runtime_libraries(output: Path, executable: Path):
                 pending.append(packaged)
 
 
-def build(source: Path, output: Path, jobs: int):
-    """Use the Apollo Windows toolchain from an MSYS2 UCRT64 shell."""
-    git(source, "submodule", "update", "--init", "--recursive", "--depth", "1",
-        "--jobs", "6", "--", *WINDOWS_SUBMODULES)
-    build_dir = source / "build"
-    prefix = source / "staging"
+def build(build_dir: Path, output: Path, ffmpeg: Path, jobs: int):
     subprocess.run(
-        ["cmake", "-S", str(source), "-B", str(build_dir), "-G", "Ninja",
-         "-DCMAKE_BUILD_TYPE=Release", "-DSUNSHINE_ENABLE_TRAY=ON", "-DBUILD_TESTS=OFF",
-         "-DECHOSTREAM_CATALOG_BUILD=ON", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"],
-        cwd=source,
+        ["cmake", "-S", str(SOURCE), "-B", str(build_dir), "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+         f"-DFFMPEG_PREPARED_BINARIES={ffmpeg.as_posix()}"],
         check=True,
     )
     subprocess.run(["cmake", "--build", str(build_dir), "--parallel", str(jobs)], check=True)
-    for component in ("application", "assets"):
-        subprocess.run(
-            ["cmake", "--install", str(build_dir), "--prefix", str(prefix),
-             "--component", component],
-            check=True,
-        )
-    exe = prefix / "sunshine.exe"
-    assets = prefix / "assets"
-    if not exe.is_file() or not assets.is_dir():
-        raise FileNotFoundError("The Apollo build did not produce the Windows engine and assets")
-    output.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(exe, output)
-    for dll in prefix.glob("*.dll"):
-        shutil.copy2(dll, output)
-    copy_runtime_libraries(output, output / exe.name)
-    shutil.copytree(assets, output / "assets")
-    for license_file in source.glob("LICENSE*"):
-        if license_file.is_file():
-            shutil.copy2(license_file, output)
-    shutil.copy2(ROOT / "catalog-profile.patch", output)
-    (output / "source-revision.txt").write_text(
-        f"{APOLLO}\n{REVISION}\n", encoding="utf-8"
-    )
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
+        stage = Path(temporary) / "engine"
+        for component in ("application", "assets"):
+            subprocess.run(
+                ["cmake", "--install", str(build_dir), "--prefix", str(stage), "--component", component],
+                check=True,
+            )
+        if not (stage / ENGINE_NAME).is_file() or not (stage / "assets" / "shaders").is_dir():
+            raise FileNotFoundError("The build did not produce the host engine and shader assets")
+        copy_runtime_libraries(stage, stage / ENGINE_NAME)
+        for name in ("LICENSE", "NOTICE", "SOURCE-NOTICES.md"):
+            shutil.copy2(SOURCE / name, stage)
+        for notice in (SOURCE / "third-party").rglob("*"):
+            if notice.is_file() and notice.name.lower().startswith(
+                ("copying", "copyright", "license", "notice")
+            ):
+                destination = stage / "licenses" / notice.relative_to(SOURCE / "third-party")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(notice, destination)
+        stage.rename(output)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, type=Path, help="New source checkout directory")
-    parser.add_argument("--output", type=Path, help="New engine directory beside the Windows app")
-    parser.add_argument("--reuse-source", action="store_true",
-                        help="Resume using a previously prepared pinned checkout")
+    parser.add_argument("--output", required=True, type=Path, help="New engine directory beside the app")
+    parser.add_argument("--build-dir", default=ROOT / "build" / "windows", type=Path)
+    parser.add_argument("--ffmpeg-dir", type=Path, help="Reuse an existing Windows FFmpeg distribution")
     parser.add_argument("--jobs", type=int, default=3, help="Parallel compilation jobs")
     args = parser.parse_args()
-    source = args.source.resolve()
-    output = args.output.resolve() if args.output else None
-    if output and output.exists():
+
+    output = args.output.resolve()
+    if output.exists():
         parser.error("Use a new output folder instead of overwriting an installed engine")
     if args.jobs < 1:
         parser.error("--jobs must be at least 1")
-    if args.reuse_source:
-        verify_prepared(source)
-    else:
-        prepare(source)
-    if output:
-        build(source, output, args.jobs)
+    build_dir = args.build_dir.resolve()
+    ffmpeg = args.ffmpeg_dir.resolve() if args.ffmpeg_dir else prepare_ffmpeg(build_dir / "dependencies")
+    build(build_dir, output, ffmpeg, args.jobs)
 
 
 if __name__ == "__main__":

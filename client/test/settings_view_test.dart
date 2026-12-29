@@ -4,12 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:nightshift/artwork_settings.dart';
-import 'package:nightshift/game_catalog.dart';
+import 'package:echostream/artwork_settings.dart';
+import 'package:echostream/game_catalog.dart';
 
 import 'catalog_fixture.dart';
-import 'package:nightshift/android_layout.dart';
-import 'package:nightshift/settings_view.dart';
+import 'package:echostream/android_layout.dart';
+import 'package:echostream/settings_view.dart';
 
 void main() {
   testWidgets('Interface owns Game Artwork and preserves the secure key', (tester) async {

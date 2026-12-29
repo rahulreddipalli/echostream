@@ -1,4 +1,4 @@
-"""Package the tracked Echo client and its in-repo Android engine for APK recipients."""
+"""Package the tracked EchoStream client and its in-repo Android engine for APK recipients."""
 from __future__ import annotations
 
 import argparse
@@ -26,10 +26,10 @@ def main() -> None:
     with tarfile.open(args.output, "w:gz", dereference=False) as archive:
         for path in paths:
             if path.startswith("client/") or path in ["README.md", ".github/workflows/check.yml"]:
-                archive.add(ROOT / path, arcname=f"nightshift/{path}", recursive=False)
+                archive.add(ROOT / path, arcname=f"echostream/{path}", recursive=False)
         lock = CLIENT / "pubspec.lock"
         if lock.exists() and "client/pubspec.lock" not in paths:
-            archive.add(lock, arcname="nightshift/client/pubspec.lock", recursive=False)
+            archive.add(lock, arcname="echostream/client/pubspec.lock", recursive=False)
 
 
 if __name__ == "__main__":

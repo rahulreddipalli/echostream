@@ -26,6 +26,7 @@ import 'game_switch_dialog.dart';
 import 'host_panel.dart';
 import 'host_resume_transition.dart';
 import 'preview_controls.dart';
+import 'touch_controller_settings.dart';
 import 'artwork_settings.dart';
 import 'settings_view.dart';
 import 'settings_components.dart';
@@ -138,7 +139,7 @@ class _EchoAppState extends State<EchoApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Echostream',
+    title: 'EchoStream',
     navigatorKey: _navigator,
     locale: const Locale('en'),
     debugShowCheckedModeBanner: false,
@@ -318,6 +319,7 @@ class _EchoScreenState extends State<EchoScreen>
   String? demoCloseError;
   final demoSettings = DemoSettings();
   final resolutionSettings = StreamResolutionSettings();
+  final touchControllerSettings = TouchControllerSettings();
   StreamSubscription<Object?>? resolutionDisplaySubscription;
   (int, Size, Size)? measuredResolutionDisplay;
   Timer? resolutionDisplayDebounce;
@@ -514,6 +516,7 @@ class _EchoScreenState extends State<EchoScreen>
     resolutionDisplayDebounce?.cancel();
     resolutionSettings.removeListener(_resolutionChanged);
     resolutionSettings.dispose();
+    touchControllerSettings.dispose();
     if (widget.catalog == null) catalog.dispose();
     if (demoFullscreen && androidLayout) unawaited(setPlayerFullscreen(false));
     searchFocus.dispose();
@@ -649,6 +652,7 @@ class _EchoScreenState extends State<EchoScreen>
         builder: (context) => EchoSettingsView(
           useToolbar: true,
           gameName: catalog.titleFor(game),
+          onScreenControllerSettings: _touchControllerSettingsPage(perGame: true),
           demo: demo,
           demoEnabled: false,
           onDemo: (_) {},
@@ -701,7 +705,7 @@ class _EchoScreenState extends State<EchoScreen>
         libraryRecent = List.of(recent);
       });
       if (embedded) {
-        resolutionDisplaySubscription = const EventChannel('nightshift/resolution-display')
+        resolutionDisplaySubscription = const EventChannel('echostream/resolution-display')
             .receiveBroadcastStream().listen((_) => _measureResolutionDisplay(), onError: (Object _) {});
         nativeOriginSessionSubscription = watchNativeOriginSession().listen((session) {
           if (mounted) setState(() {
@@ -1039,9 +1043,18 @@ class _EchoScreenState extends State<EchoScreen>
     await wakeSavedOrigin(uuid);
   }
 
+  String? get _hostWakeCountdownLabel {
+    final cooldown = _hostWakeCooldowns[selectedOrigin];
+    return cooldown == null ? null : 'Waking PC · ${_wakeCooldownSeconds - cooldown.tick}s';
+  }
+
+  bool get _canRequestHostWake => !demo && !_hostOnline && !busy &&
+      !originAction && _hostOperation == null && _selectedPc?.canWake == true &&
+      !_hostWakeCooldowns.containsKey(selectedOrigin);
+
   Future<void> _requestHostWake() async {
-    final pc = _selectedPc;
-    if (pc == null || !pc.canWake || _hostOnline || _hostWakeCooldowns.containsKey(pc.uuid)) return;
+    if (!_canRequestHostWake) return;
+    final pc = _selectedPc!;
     final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (timer.tick >= _wakeCooldownSeconds) {
         timer.cancel();
@@ -1325,7 +1338,7 @@ class _EchoScreenState extends State<EchoScreen>
     if (originAction || busy || host.uuid == selectedOrigin || _closingHostGame) return;
     final confirmed = await _confirmHostAction(
       'Forget ${host.name}?',
-      "This will remove the saved PC and its cached library from Echostream. You'll need to pair again to connect.",
+      "This will remove the saved PC and its cached library from EchoStream. You'll need to pair again to connect.",
       'Forget PC',
     );
     if (confirmed != true || !mounted || originAction || host.uuid == selectedOrigin) return;
@@ -1768,6 +1781,13 @@ class _EchoScreenState extends State<EchoScreen>
         steamAppId: demoSteamAppIds.first))),
   );
 
+  Widget _touchControllerSettingsPage({bool perGame = false}) => TouchControllerSettingsPanel(
+    settings: touchControllerSettings,
+    display: resolutionSettings,
+    perGame: perGame,
+    onEditorFullscreen: (editing) => setPlayerFullscreen(editing || demoFullscreen),
+  );
+
   Future<SettingsRows> _resetResolutionProfile(String profile) async {
     final rows = await resetStreamProfile(profile);
     await resolutionSettings.resetGame(profile);
@@ -1815,6 +1835,7 @@ class _EchoScreenState extends State<EchoScreen>
     return EchoSettingsView(
       useToolbar: useToolbar,
       gameName: game == null ? null : catalog.titleFor(game),
+      onScreenControllerSettings: _touchControllerSettingsPage(perGame: game != null),
       demo: demo,
       demoEnabled: supportsLiveHost && !busy,
       onDemo: onDemo ?? setDemo,
@@ -2875,6 +2896,7 @@ class _EchoScreenState extends State<EchoScreen>
             if (!embeddedStreaming) return _demoSettingsView(game: game);
             return EchoSettingsView(
               useToolbar: true, gameName: catalog.titleFor(game), demo: demo, demoEnabled: false,
+              onScreenControllerSettings: _touchControllerSettingsPage(perGame: true),
               onDemo: (_) {},
               load: () => streamSettingsSnapshot(profile: profile),
               change: (key, value) => changeStreamSetting(key, value, profile: profile),
@@ -2968,12 +2990,9 @@ class _EchoScreenState extends State<EchoScreen>
       }
     }
 
-    final wakeCooldown = _hostWakeCooldowns[selectedOrigin];
     final wakeAction = embeddedStreaming && !demo
-        ? wakeCooldown != null
-            ? HostPanelAction('Waking PC · ${_wakeCooldownSeconds - wakeCooldown.tick}s',
-                Icons.power_settings_new, null)
-            : HostPanelAction('Wake PC', Icons.power_settings_new, wakeOrRetry)
+        ? HostPanelAction(_hostWakeCountdownLabel ?? 'Wake PC', Icons.power_settings_new,
+            _canRequestHostWake ? wakeOrRetry : null)
         : HostPanelAction('Wake', Icons.power_settings_new, wakeOrRetry);
     HostPanelAction? primary, secondary;
     if (operation != null) {
@@ -3654,6 +3673,7 @@ class _EchoScreenState extends State<EchoScreen>
         action: invokeStreamSetting,
         resolutionPage: (legacy, inherit) => _resolutionPage(legacy: legacy),
         artworkSettings: ArtworkSettings(catalog: catalog),
+        onScreenControllerSettings: _touchControllerSettingsPage(),
       );
     }
     if (androidLayout || demo) return _demoSettingsView(onDemo: onDemo, useToolbar: useToolbar);
@@ -3685,7 +3705,7 @@ class _EchoScreenState extends State<EchoScreen>
             ))),
         ]),
         const SizedBox(height: SettingsStyle.sectionGap),
-        Text('Echostream · 0.6.0', style: SettingsStyle.supporting(context)),
+        Text('EchoStream · 0.6.0', style: SettingsStyle.supporting(context)),
       ],
     );
     return useToolbar
@@ -3725,6 +3745,7 @@ class _EchoScreenState extends State<EchoScreen>
             final paintLeft = beside ? geometry.info.left : 0.0;
             final showVideo = decodedVideo && (!starting || fullscreen);
             final focusBlocked = showVideo && fullscreen && _embeddedPlayer.focusLost;
+            final showFocusPrompt = focusBlocked && _embeddedPlayer.showFocusPrompt;
             final focusDuration = MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero : const Duration(milliseconds: 220);
             PreviewControls liveControls() => PreviewControls(
@@ -3738,6 +3759,8 @@ class _EchoScreenState extends State<EchoScreen>
               showMinimise: fullscreen,
               showShortcutHint: fullscreen,
               sendInput: _embeddedPlayer.input,
+              touchController: touchControllerSettings,
+              controllerPosture: resolutionSettings.activePosture,
               keyboardRequests: _playerKeyboard,
               onKeyboardFocus: (focused) {
                 _playerKeyboardFocused = focused;
@@ -3767,9 +3790,9 @@ class _EchoScreenState extends State<EchoScreen>
                 } : null,
               ), landscape: true),
               video: showVideo ? TweenAnimationBuilder<double>(
-                    tween: Tween(end: focusBlocked ? 1 : 0),
+                    tween: Tween(end: showFocusPrompt ? 1 : 0),
                     duration: focusDuration,
-                    child: Texture(textureId: _embeddedPlayer.texture!, freeze: focusBlocked),
+                    child: Texture(textureId: _embeddedPlayer.texture!, freeze: showFocusPrompt),
                     builder: (context, amount, child) => Stack(fit: StackFit.expand, children: [
                       ImageFiltered(
                         enabled: amount > 0,
@@ -3793,7 +3816,7 @@ class _EchoScreenState extends State<EchoScreen>
                           if (current != null) current,
                         ],
                       ),
-                      child: focusBlocked
+                      child: showFocusPrompt
                           ? RefocusGameCard(
                               key: const ValueKey('refocus-game-card'),
                               foregroundApp: _embeddedPlayer.foregroundApp!,
@@ -3803,7 +3826,7 @@ class _EchoScreenState extends State<EchoScreen>
                               focusNode: _refocusGameFocus,
                               onRefocus: () => unawaited(_refocusGame()),
                             )
-                          : liveControls(),
+                          : focusBlocked ? null : liveControls(),
                     )
                   : waitingForGame && _showStartupPromptHint
                   ? const Align(
@@ -4169,7 +4192,8 @@ class _EchoScreenState extends State<EchoScreen>
     final pending = launching?.id == game.id;
     final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
     final failure = launchErrorGameId == game.id ? launchError : null;
-    final notice = failure ?? (live ? demoCloseError ?? originError : null) ??
+    final offline = !demo && embeddedStreaming && !_hostOnline;
+    final notice = (offline ? originError : failure) ?? (live ? demoCloseError ?? originError : null) ??
         (disconnected ? 'Connection interrupted' : null);
     final pcName = _selectedPc?.name ?? library?.hostName ?? 'PC';
     final originStatus = demo
@@ -4177,6 +4201,7 @@ class _EchoScreenState extends State<EchoScreen>
         : pending
             ? status
             : centered ? '$pcName · ${_hostOnline ? 'Online' : 'Offline'}'
+            : offline ? 'Host · Offline'
             : status == 'Online' ? 'Host online' : 'Host · $status';
     final supplementalAction = disconnected && demo && !pending ? 'Close game' : null;
     return originDetailStatus(metrics, notice ?? originStatus,
@@ -4195,6 +4220,9 @@ class _EchoScreenState extends State<EchoScreen>
     final switching = running != null && running.id != game.id;
     final closing = live && (closingDemoGame || _closingHostGame);
     final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
+    final hostNeedsWake = !demo && embeddedStreaming && !_hostOnline;
+    final wakeLabel = _hostOperation != null ? 'Connecting…'
+        : _hostWakeCountdownLabel ?? 'Wake up PC';
     final failure = launchErrorGameId == game.id ? launchError : null;
     final waking = pending && !cancelled && (_hostOperation == _HostOperation.waking ||
         demo && launchStep == 0 && status == 'Waking Host');
@@ -4204,13 +4232,15 @@ class _EchoScreenState extends State<EchoScreen>
     final label = closing ? 'Closing game\u2026'
         : pending ? cancelled ? 'Cancelling…' : waking ? (demo ? 'Waking PC…' : 'Waking host…') : connecting ? 'Connecting…'
             : status == 'Waiting for game' ? 'Waiting for game…' : 'Launching…'
+        : hostNeedsWake ? wakeLabel
         : switching ? 'Switch game'
         : disconnected ? 'Reconnect'
         : live ? 'Close game'
         : failure != null ? 'Retry' : 'Launch';
     final VoidCallback? action = pending || busy || closingDemoGame || _closingHostGame
         ? null
-        : disconnected ? demo ? toggleDemoConnection : () => unawaited(_connectSelected(wakeAllowed: true))
+        : hostNeedsWake ? (_canRequestHostWake ? () => unawaited(_requestHostWake()) : null)
+        : disconnected ? toggleDemoConnection
         : live ? () => unawaited(demo ? closeDemoGame() : _requestCloseGame(game))
         : () => unawaited(play(game));
 
@@ -4226,14 +4256,15 @@ class _EchoScreenState extends State<EchoScreen>
             onPressed: action,
             surfaceKey: _gameActionSurface,
             retainFocus: pending || closing,
-            luminous: !live,
+            luminous: !live && (!hostNeedsWake || action != null),
             loading: closing || pending && !switching && _gameSwitch == null && !cancelled,
             amber: waking,
             active: materialsActive && !demoFullscreen && !settingsOpen && initialLaunchPhase == null,
             closingAction: closing || live && !disconnected,
             compactStyle: metrics.action,
             visibleHeight: metrics.buttonHeight,
-            leading: label == 'Launch' || label == 'Switch game' ? Icons.play_arrow_rounded : null,
+            leading: hostNeedsWake && !pending ? Icons.power_settings_new
+                : label == 'Launch' || label == 'Switch game' ? Icons.play_arrow_rounded : null,
           ),
         ),
       ),
@@ -4610,7 +4641,8 @@ class _EchoScreenState extends State<EchoScreen>
           _demoControlsOpen = false;
           _playerKeyboardFocused = false;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _playerFocusBlocked && _refocusGameFocus.context != null) {
+            if (mounted && _playerFocusBlocked && _embeddedPlayer.showFocusPrompt &&
+                _refocusGameFocus.context != null) {
               _refocusGameFocus.requestFocus();
             }
           });
@@ -4684,6 +4716,7 @@ class _EchoScreenState extends State<EchoScreen>
     try {
       await _embeddedPlayer.start(game, hostUuid, gameProfileId(hostUuid, game.id),
           format.width, format.height, resumeOnly: resumeOnly,
+          emulateDualShock4: ControllerNavigation.layoutOf(context) == ControllerLayout.playStation,
           invertFaceButtons: ControllerNavigation.effectiveLayoutOf(context) == ControllerLayout.nintendo &&
               ControllerNavigation.invertSwitchButtonsOf(context));
       final startup = Stopwatch()..start();
@@ -4862,7 +4895,7 @@ class _EchoScreenState extends State<EchoScreen>
   Future<void> setPlayerFullscreen(bool fullscreen) async {
     if (!androidLayout) return;
     try {
-      await const MethodChannel('nightshift/stream').invokeMethod<void>(
+      await const MethodChannel('echostream/stream').invokeMethod<void>(
         'setPlayerFullscreen', {
           'fullscreen': fullscreen,
           if (fullscreen && resolutionSettings.useCameraCutout) 'useCameraCutout': true,
@@ -5323,7 +5356,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       'Ethernet MAC address', 'LAN broadcast address', 'Desktop streaming client executable'];
     return AlertDialog(title: const Text('Connect Host'), content: SizedBox(width: 470,
       child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Copy your private connection details from Echostream Host setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
+        Text('Copy your private connection details from EchoStream Host setup.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
         const SizedBox(height: 16),
         for (int i = 0; i < (isDesktopClient ? 6 : 5); i++)
           Padding(padding: const EdgeInsets.only(bottom: 12), child: ControllerTextField(

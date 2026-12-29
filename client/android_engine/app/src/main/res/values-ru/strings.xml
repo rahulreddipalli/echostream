@@ -110,7 +110,7 @@
     <string name="summary_checkbox_flip_face_buttons">Меняет местами кнопки A/B и X/Y на геймпадах и экранных кнопках</string>
     <string name="category_ui_settings">Настройки интерфейса</string>
     <string name="title_language_list">Язык</string>
-    <string name="summary_language_list">Язык, который будет использоваться в Echostream</string>
+    <string name="summary_language_list">Язык, который будет использоваться в EchoStream</string>
     <string name="title_checkbox_small_icon_mode">Использовать маленькие иконки</string>
     <string name="summary_checkbox_small_icon_mode">Использовать маленькие иконки в сетке для отображения большего числа элементов на экране</string>
     <string name="category_host_settings">Настройки хоста</string>
@@ -138,7 +138,7 @@
     <string name="toast_no_logs">Данные о производительности отсутствуют.</string>
     <string name="applist_connect_msg">Подключение к ПК…</string>
     <string name="title_decoding_error">Сбой декодирования видео</string>
-    <string name="message_decoding_error">Echostream произошел сбой из-за несовместимости с видеодекодером этого устройства. Попробуйте изменить настройки потоковой передачи, если сбои продолжаются.</string>
+    <string name="message_decoding_error">EchoStream произошел сбой из-за несовместимости с видеодекодером этого устройства. Попробуйте изменить настройки потоковой передачи, если сбои продолжаются.</string>
     <string name="title_decoding_reset">Настройки видео были сброшены</string>
     <string name="message_decoding_reset">Видео декодер Вашего устройства давал сбои с выбранными настройками. Настройки трансляции были сброшены до значений по умолчанию.</string>
     <string name="error_usb_prohibited">USB доступ запрещён администратором устройства. Проверьте настройки Knox или MDM.</string>
@@ -146,7 +146,7 @@
     <string name="title_checkbox_enable_pip">Включить просмотр в режиме \"Картинка в картинке\"</string>
     <string name="summary_checkbox_enable_pip">Позволяет просматривать трансляцию (но не управлять ей) во время работы в других приложениях</string>
     <string name="title_checkbox_usb_bind_all">Переопределить поддержку контроллеров Android</string>
-    <string name="summary_checkbox_usb_bind_all">Заставляет USB драйвер Echostream взять на себя работу со всеми поддерживаемыми Xbox геймпадами</string>
+    <string name="summary_checkbox_usb_bind_all">Заставляет USB драйвер EchoStream взять на себя работу со всеми поддерживаемыми Xbox геймпадами</string>
     <string name="title_checkbox_mouse_emulation">Эмуляция мыши на геймпаде</string>
     <string name="summary_checkbox_mouse_emulation">Долгое нажатие кнопки Start переключит геймпад в режим мыши</string>
     <string name="summary_show_guide_button">Отобразить кнопку Guide на экране</string>
@@ -337,7 +337,7 @@
     
     
     <string name="pacing_warp">Warp Drive (экспериментально)</string>
-    <string name="keyboard_service_label">Физическая клавиатура Echostream</string>
+    <string name="keyboard_service_label">Физическая клавиатура EchoStream</string>
     
     <string name="game_menu_toggle_keyboard">Показать экранную клавиатуру</string>
     <string name="game_menu_toggle_hud">Вкл./выкл. панель производительности</string>
@@ -457,7 +457,7 @@
     <string name="title_touchpad_sensitivity_y">Чувствительность трекпада по Y</string>
     <string name="summary_touchpad_sensitivity_y">Для режима мыши/тачпада и управления виртуальными специальными кнопками через тачпад.</string>
     <string name="title_device_rumble">Принудительно включить вибрацию устройства</string>
-    <string name="summary_device_rumble">Если вас не устраивает вибрация подключённого геймпада, вы можете включить эту опцию.\nНедоступно при принудительном использовании встроенного USB-драйвера Echostream</string>
+    <string name="summary_device_rumble">Если вас не устраивает вибрация подключённого геймпада, вы можете включить эту опцию.\nНедоступно при принудительном использовании встроенного USB-драйвера EchoStream</string>
     <string name="title_clear_default_special_button">Отключить стандартные спец-клавиши</string>
     <string name="summary_clear_default_special_button">Если встроенные команды в меню Back не нужны отключите их и используйте импортированные</string>
     <string name="title_trackpad_sensitivity_x">Чувствительность трекпада по X</string>

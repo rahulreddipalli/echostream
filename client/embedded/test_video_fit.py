@@ -12,11 +12,11 @@ class VideoFitTest(unittest.TestCase):
         embedded = Path(__file__).resolve().parent
         fixture = embedded.parent / "test/fixtures/cutout_fit.csv"
         implementation = (embedded.parent / "android_engine/app/src/main/java"
-                          / "com/nightshift/gaming/EchoVideoFit.java")
+                          / "com/echostream/client/EchoVideoFit.java")
         with tempfile.TemporaryDirectory() as directory:
             runner = Path(directory) / "Fixture.java"
             runner.write_text("""
-package com.nightshift.gaming;
+package com.echostream.client;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
@@ -45,5 +45,5 @@ class Fixture {
 """, encoding="utf-8")
             subprocess.run(["javac", "-d", directory, implementation, runner],
                            check=True)
-            subprocess.run(["java", "-cp", directory, "com.nightshift.gaming.Fixture", fixture],
+            subprocess.run(["java", "-cp", directory, "com.echostream.client.Fixture", fixture],
                            check=True)

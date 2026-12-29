@@ -1,4 +1,4 @@
-"""Build the Echo APK using the Android engine checked into this repository."""
+"""Build the EchoStream APK using the Android engine checked into this repository."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ def run(*args: str, cwd: Path) -> None:
 def prepare_module(module: Path) -> str:
     if module.exists():
         raise ValueError("Use a new directory for the Flutter module")
-    run("flutter", "create", "--template=module", "--org=com.nightshift",
+    run("flutter", "create", "--template=module", "--org=com.echostream",
         "--project-name=echo_module", "--no-pub", str(module), cwd=module.parent)
     generated = (module / "pubspec.yaml").read_text(encoding="utf-8")
     match = re.search(r"(?m)^  module:\s*\n(?:^    .*\n?)+", generated)

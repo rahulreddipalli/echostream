@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/game_detail_layout.dart';
-import 'package:nightshift/preview_controls.dart';
+import 'package:echostream/game_detail_layout.dart';
+import 'package:echostream/preview_controls.dart';
 
 void main() {
   const font = String.fromEnvironment('ECHO_TEST_FONT');

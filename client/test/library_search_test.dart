@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/library_search.dart';
-import 'package:nightshift/main.dart';
+import 'package:echostream/library_search.dart';
+import 'package:echostream/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';

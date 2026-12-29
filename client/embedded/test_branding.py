@@ -14,7 +14,7 @@ class BrandingTest(unittest.TestCase):
                   for element in strings.findall("string")}
         self.assertFalse(any(re.search(r"\bArtemis\b", value, re.IGNORECASE)
                              for value in values.values()))
-        self.assertIn("Echostream", values["summary_software_update"])
+        self.assertIn("EchoStream", values["summary_software_update"])
         self.assertEqual(values["email_recipient"], "")
         self.assertIn("host support", values["summary_custom_refresh_rate"])
 
@@ -22,7 +22,7 @@ class BrandingTest(unittest.TestCase):
         strings = ET.parse(RESOURCES / "values-fr/strings.xml").getroot()
         values = {element.attrib["name"]: "".join(element.itertext())
                   for element in strings.findall("string")}
-        self.assertIn("Echostream", values["summary_language_list"])
+        self.assertIn("EchoStream", values["summary_language_list"])
         self.assertNotIn("summary_software_update", values)
         self.assertNotIn("summary_custom_refresh_rate", values)
 

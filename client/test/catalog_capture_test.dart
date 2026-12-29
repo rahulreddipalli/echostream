@@ -7,12 +7,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/catalog_cache.dart';
-import 'package:nightshift/demo.dart';
-import 'package:nightshift/demo_settings_inventory.dart';
-import 'package:nightshift/game_detail_layout.dart';
-import 'package:nightshift/main.dart';
-import 'package:nightshift/settings_components.dart';
+import 'package:echostream/catalog_cache.dart';
+import 'package:echostream/demo.dart';
+import 'package:echostream/demo_settings_inventory.dart';
+import 'package:echostream/game_detail_layout.dart';
+import 'package:echostream/main.dart';
+import 'package:echostream/settings_components.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -49,7 +49,7 @@ void main() {
       cache.entries['meta-steam-$id-english'] = CatalogEntry(
           Uint8List.fromList(utf8.encode(jsonEncode(data))), DateTime.now());
     }
-    const stream = MethodChannel('nightshift/stream');
+    const stream = MethodChannel('echostream/stream');
     var unfoldedDisplay = false;
     var obstructingCutout = false;
     var elongatedCutout = false;
@@ -273,10 +273,16 @@ void main() {
         }
         if (file == 'performance') sliderSpacing('Video bitrate');
         if (file == 'controller') {
+          await tapText('Physical controller');
           sliderSpacing('Adjust analog stick deadzone');
-          sliderSpacing('Change opacity');
           await tapText('Advanced settings');
           await capture('settings-dark-advanced');
+          await back();
+          await back();
+          await tapText('On-screen controller');
+          await tapText('Controller layout editor');
+          sliderSpacing('Opacity 100%');
+          await back();
           await back();
         }
         if (file == 'interface' && !baseline) {
@@ -410,9 +416,10 @@ void main() {
       await capture('settings-game-categories');
       await tester.tap(find.text('Controller'));
       await tester.pumpAndSettle();
-      final mapping = find.byTooltip('Left bumper');
-      await tester.scrollUntilVisible(mapping, 350, scrollable: find.byType(Scrollable).last);
-      await capture('settings-game-mapping');
+      await tester.tap(find.text('Physical controller'));
+      await capture('settings-game-physical-controller');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Video & display'));
@@ -459,7 +466,7 @@ void main() {
     if (controllerCapture) {
       Future<void> controllerPress(String button) async {
         for (final down in [true, false]) {
-          await messenger.handlePlatformMessage('nightshift/controller',
+          await messenger.handlePlatformMessage('echostream/controller',
             const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
               'button': button, 'source': 'capture-pad', 'down': down,
             })), (_) {});

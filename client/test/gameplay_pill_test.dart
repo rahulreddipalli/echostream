@@ -5,10 +5,267 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/preview_controls.dart';
+import 'package:echostream/preview_controls.dart';
+import 'package:echostream/stream_resolution.dart';
+import 'package:echostream/touch_controller_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('Touch layout editor saves and resets each fold posture independently', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    const viewport = Size(944, 620);
+    tester.view.physicalSize = viewport;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final settings = TouchControllerSettings();
+    final display = StreamResolutionSettings();
+    addTearDown(settings.dispose);
+    addTearDown(display.dispose);
+    await settings.ready;
+    await display.ready;
+    await settings.saveLayouts({
+      DisplayPosture.unfolded: {
+        'a': (center: const Offset(.89, .87), scale: 1.2),
+      },
+    });
+    await display.recordDisplay(const Size(790, 370), DisplayPosture.folded);
+    await display.recordDisplay(const Size(800, 620), DisplayPosture.unfolded);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) =>
+      TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => TouchControllerLayoutEditor(settings: settings, display: display),
+      )), child: const Text('Open editor')),
+    ))));
+    await tester.tap(find.text('Open editor'));
+    await tester.pumpAndSettle();
+    final dpad = find.byKey(const ValueKey('edit-touch-control-dpad'));
+    final toolbar = find.byKey(const ValueKey('touch-layout-toolbar'));
+    final handle = find.byKey(const ValueKey('touch-layout-toolbar-handle'));
+    expect(tester.getCenter(toolbar), const Offset(472, 310));
+    expect(tester.getTopLeft(handle).dy, tester.getTopLeft(toolbar).dy);
+    expect(tester.getCenter(find.text('Back')).dy, lessThan(tester.getCenter(find.text('Folded')).dy));
+    expect(tester.getCenter(find.text('Reset to default')).dy, tester.getCenter(find.text('Save layout')).dy);
+    await tester.drag(handle, const Offset(130, -100));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(toolbar).dx, greaterThan(472));
+    expect(tester.getCenter(toolbar).dy, lessThan(260));
+    final initial = tester.getRect(dpad);
+    await tester.drag(dpad, const Offset(55, -45), kind: ui.PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(dpad), initial);
+    await tester.drag(dpad, const Offset(55, -45));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(dpad).dx, greaterThan(initial.center.dx));
+    await tester.drag(find.byKey(const ValueKey('resize-touch-control-dpad')), const Offset(35, 35));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dpad).width, greaterThan(initial.width));
+
+    final group = find.byKey(const ValueKey('edit-touch-control-face-buttons'));
+    final grid = find.byKey(const ValueKey('touch-layout-grid'));
+    final toggleGrid = find.byKey(const ValueKey('touch-layout-grid-mode'));
+    final a = find.byKey(const ValueKey('virtual-pad-a'));
+    final y = find.byKey(const ValueKey('virtual-pad-y'));
+    final groupBefore = tester.getRect(group);
+    final aBefore = tester.getRect(a);
+    final yBefore = tester.getRect(y);
+    expect(aBefore.center.dx, closeTo(viewport.width * .89, .001));
+    expect(aBefore.center.dy, closeTo(539.4, .001));
+    expect(grid, findsNothing);
+    for (final (mode, columns) in [('Small', 118), ('Medium', 60), ('Large', 30)]) {
+      await tester.tap(toggleGrid);
+      await tester.pumpAndSettle();
+      expect(find.text('Grid: $mode'), findsOneWidget);
+      final lines = paints;
+      final step = viewport.width / columns;
+      for (var column = 1; column < columns; column++) {
+        final x = column * step;
+        lines.line(p1: Offset(x, 0), p2: Offset(x, viewport.height));
+      }
+      expect(grid, lines);
+      expect(tester.getRect(group), groupBefore);
+      expect(tester.getRect(dpad).width, greaterThan(initial.width));
+    }
+    await tester.drag(group, const Offset(-115, -25));
+    await tester.pumpAndSettle();
+    final moved = tester.getRect(group);
+    final gridStep = viewport.width / 30;
+    expect(moved.center.dx, lessThan(groupBefore.center.dx));
+    expect(moved.center.dx, closeTo((moved.center.dx / gridStep).round() * gridStep, .001));
+    expect(moved.center.dy, closeTo((moved.center.dy / gridStep).round() * gridStep, .001));
+    expect(((tester.getCenter(a) - moved.center) - (aBefore.center - groupBefore.center)).distance,
+        lessThan(.001));
+    await tester.drag(find.byKey(const ValueKey('resize-touch-control-face-buttons')), const Offset(40, 30));
+    await tester.pumpAndSettle();
+    final resized = tester.getRect(group);
+    final factor = tester.getSize(a).width / aBefore.width;
+    expect(resized.longestSide, closeTo((resized.longestSide / gridStep).round() * gridStep, .001));
+    expect(factor, greaterThan(1));
+    expect(tester.getSize(y).width / yBefore.width, closeTo(factor, .001));
+    expect((tester.getCenter(a) - tester.getCenter(y)).distance,
+        closeTo((aBefore.center - yBefore.center).distance * factor, .001));
+    await tester.tap(toggleGrid);
+    await tester.pumpAndSettle();
+    expect(find.text('Grid: None'), findsOneWidget);
+    expect(grid, findsNothing);
+    expect(tester.getRect(group), resized);
+
+    double surfaceAlpha() => (tester.widget<Container>(
+      find.descendant(of: a, matching: find.byType(Container)).first,
+    ).decoration! as BoxDecoration).color!.a;
+    final originalAlpha = surfaceAlpha();
+    final opacity = find.byKey(const ValueKey('touch-layout-opacity'));
+    await tester.tapAt(tester.getCenter(opacity));
+    await tester.pumpAndSettle();
+    expect(surfaceAlpha(), lessThan(originalAlpha));
+    expect(settings.opacity, 1);
+    await tester.tap(find.text('Folded'));
+    await tester.pumpAndSettle();
+    await tester.drag(dpad, const Offset(48, -35));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save layout'));
+    await tester.pumpAndSettle();
+
+    final restored = TouchControllerSettings();
+    addTearDown(restored.dispose);
+    await restored.ready;
+    expect(restored.opacity, closeTo(.5, .02));
+    expect(restored.layoutFor(DisplayPosture.unfolded)['face-buttons']!.scale, closeTo(factor, .001));
+    final unfolded = restored.layoutFor(DisplayPosture.unfolded)['dpad']!;
+    expect(unfolded.scale, greaterThan(1));
+    expect(restored.layoutFor(DisplayPosture.folded)['dpad']!.scale, 1);
+
+    await tester.tap(find.text('Open editor'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset to default'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save layout'));
+    await tester.pumpAndSettle();
+    expect(settings.layoutFor(DisplayPosture.unfolded), isEmpty);
+    expect(settings.layoutFor(DisplayPosture.folded), isNotEmpty);
+  });
+
+  testWidgets('Virtual pad mirrors analog triggers, moves sticks and opens the menu',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(780, 420);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final reports = <Map<String, Object>>[];
+    final vibration = <bool>[];
+    var hapticCount = 0;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') hapticCount++;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final settings = TouchControllerSettings();
+    addTearDown(settings.dispose);
+    await settings.setVibration(false);
+    await settings.saveLayouts({}, newOpacity: .5);
+    await tester.pumpWidget(MaterialApp(home: PreviewControls(
+      aspectRatio: 16 / 9,
+      onMinimise: () {},
+      touchController: settings,
+      sendInput: (type, [values = const {}]) {
+        if (type == 'gamepad') reports.add(values);
+        if (type == 'touchVibration') vibration.add(values['enabled'] as bool);
+      },
+    )));
+    await tester.tapAt(const Offset(390, 210));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Virtual gamepad'));
+    await tester.pumpAndSettle();
+
+    Finder control(String name) => find.byKey(ValueKey('virtual-pad-$name'));
+    expect(vibration.last, isFalse);
+    final bumperSurface = tester.widget<Container>(
+      find.descendant(of: control('lb'), matching: find.byType(Container)).first,
+    );
+    expect((bumperSurface.decoration! as BoxDecoration).color!.a,
+        closeTo(const Color(0x93181c22).a * .5, .001));
+    final aHeld = await tester.startGesture(tester.getCenter(control('a')), pointer: 8);
+    final bHeld = await tester.startGesture(tester.getCenter(control('b')), pointer: 9);
+    expect(reports.last['buttons'], 0x3000);
+    await aHeld.up();
+    expect(reports.last['buttons'], 0x2000);
+    await bHeld.up();
+    final lt = tester.getRect(control('lt'));
+    final rt = tester.getRect(control('rt'));
+    expect(lt.bottom, lessThan(tester.getTopLeft(control('lb')).dy));
+    expect(rt.bottom, lessThan(tester.getTopLeft(control('rb')).dy));
+    final left = await tester.startGesture(lt.center, pointer: 1);
+    expect(reports.last['lt'], inInclusiveRange(100, 160));
+    final right = await tester.startGesture(rt.center, pointer: 2);
+    expect(reports.last['rt'], inInclusiveRange(100, 160));
+    await left.moveTo(Offset(lt.left + 1, lt.center.dy));
+    await right.moveTo(Offset(rt.right - 1, rt.center.dy));
+    expect(reports.last['lt'], 255);
+    expect(reports.last['rt'], 255);
+
+    final stick = tester.getRect(control('left-stick'));
+    final drag = await tester.startGesture(stick.center, pointer: 3);
+    await drag.moveBy(Offset(stick.width / 4, 0));
+    await tester.pump();
+    expect(reports.last['x'], greaterThan(20000));
+    final cap = tester.widget<Transform>(control('left-cap'));
+    expect(cap.transform.getTranslation().x, greaterThan(0));
+    final press = await tester.startGesture(
+      tester.getCenter(control('stick_l_press')), pointer: 4,
+    );
+    expect(reports.last['buttons'], 0x40);
+    expect(reports.last['lt'], 255);
+    expect(reports.last['rt'], 255);
+    await press.up();
+    await drag.up();
+    await left.up();
+    await right.up();
+    expect(reports.last, containsPair('lt', 0));
+    expect(reports.last, containsPair('rt', 0));
+
+    final dpad = tester.getRect(control('dpad'));
+    final up = control('dpad-highlight-up');
+    final down = control('dpad-highlight-down');
+    final leftHighlight = control('dpad-highlight-left');
+    final rightHighlight = control('dpad-highlight-right');
+    final dpadPress = await tester.startGesture(
+      dpad.center - Offset(0, dpad.height / 4),
+    );
+    await tester.pump();
+    expect(reports.last['buttons'], 1);
+    expect(up, findsOneWidget);
+    expect(rightHighlight, findsNothing);
+
+    await dpadPress.moveBy(Offset(dpad.width / 4, 0));
+    await tester.pump();
+    expect(reports.last['buttons'], 9);
+    expect(up, findsOneWidget);
+    expect(rightHighlight, findsOneWidget);
+    expect(down, findsNothing);
+    expect(leftHighlight, findsNothing);
+    expect(tester.getRect(control('dpad')), dpad);
+    await dpadPress.up();
+    await tester.pump();
+    expect(reports.last['buttons'], 0);
+    expect(up, findsNothing);
+    expect(rightHighlight, findsNothing);
+    expect(hapticCount, 0);
+    await settings.setVibration(true);
+    await tester.pump();
+    expect(vibration.last, isTrue);
+
+    await tester.tap(control('home'));
+    await tester.pumpAndSettle();
+    expect(control('left-stick'), findsNothing);
+    expect(find.byTooltip('Virtual gamepad').hitTestable(), findsOneWidget);
+    expect(reports.last, isEmpty);
+    expect(vibration.last, isFalse);
+    expect(hapticCount, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final physical in [false, true]) {
     for (final vertical in [false, true]) {
       testWidgets('72dp pill physical=$physical vertical=$vertical',

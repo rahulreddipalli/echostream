@@ -82,7 +82,7 @@
 	    Sử dụng phần mềm điều khiển từ xa cũng có thể gây ra lỗi này. Thử khởi động lại máy của bạn hoặc cài đặt lại GFE.
     </string>
     <string name="title_decoding_error">Bộ giải mã video bị lỗi</string>
-    <string name="message_decoding_error">Echostream đã gặp sự cố do không tương thích với bộ giải mã video của thiết bị này. Thử điều chỉnh cài đặt phát trực tuyến nếu sự cố tiếp tục xảy ra.</string>
+    <string name="message_decoding_error">EchoStream đã gặp sự cố do không tương thích với bộ giải mã video của thiết bị này. Thử điều chỉnh cài đặt phát trực tuyến nếu sự cố tiếp tục xảy ra.</string>
     <string name="title_decoding_reset">Cài đặt video đã được đặt lại</string>
     <string name="message_decoding_reset">Bộ giải mã video của thiết bị của bạn tiếp tục gặp sự cố ở cài đặt phát trực tuyến đã chọn. Cài đặt phát trực tuyến của bạn đã được đặt lại về mặc định.</string>
     <string name="error_usb_prohibited">Truy cập USB bị cấm bởi quản trị viên thiết bị của bạn. Kiểm tra cài đặt Knox hoặc MDM của bạn.</string>
@@ -212,7 +212,7 @@
     <string name="title_checkbox_xb1_driver">Trình điều khiển gamepad USB Xbox 360/One/NintendoPro</string>
     <string name="summary_checkbox_xb1_driver">Bật trình điều khiển USB tích hợp cho các thiết bị không có hỗ trợ gamepad Xbox/Nintendo Pro gốc</string>
     <string name="title_checkbox_usb_bind_all">Ghi đè hỗ trợ gamepad Xbox gốc</string>
-    <string name="summary_checkbox_usb_bind_all">Sử dụng trình điều khiển USB của Echostream cho tất cả các gamepad được hỗ trợ, ngay cả khi hỗ trợ gamepad Xbox/Nintendo Pro gốc có mặt</string>
+    <string name="summary_checkbox_usb_bind_all">Sử dụng trình điều khiển USB của EchoStream cho tất cả các gamepad được hỗ trợ, ngay cả khi hỗ trợ gamepad Xbox/Nintendo Pro gốc có mặt</string>
     <string name="title_checkbox_mouse_emulation">Mô phỏng chuột qua gamepad</string>
     <string name="summary_checkbox_mouse_emulation">Nhấn giữ nút Start sẽ chuyển gamepad sang chế độ chuột</string>
     <string name="title_checkbox_flip_face_buttons">Đảo nút mặt</string>
@@ -259,7 +259,7 @@
     <string name="title_checkbox_enable_pip">Bật chế độ Picture-in-Picture</string>
     <string name="summary_checkbox_enable_pip">Cho phép xem luồng trong khi thực hiện đa nhiệm</string>
     <string name="title_language_list">Ngôn ngữ</string>
-    <string name="summary_language_list">Ngôn ngữ sử dụng cho Echostream</string>
+    <string name="summary_language_list">Ngôn ngữ sử dụng cho EchoStream</string>
     <string name="title_checkbox_small_icon_mode">Chế độ biểu tượng nhỏ</string>
     <string name="summary_checkbox_small_icon_mode">Hiển thị biểu tượng nhỏ hơn trong lưới ứng dụng để hiển thị nhiều ứng dụng hơn</string>
 
@@ -334,7 +334,7 @@
     <string name="pacing_smoothness">Ưu tiên video mượt nhất (có thể tăng đáng kể độ trễ)</string>
 
 
-    <string name="keyboard_service_label">Bàn phím vật lý Echostream</string>
+    <string name="keyboard_service_label">Bàn phím vật lý EchoStream</string>
     
 
 
@@ -495,7 +495,7 @@
     <string name="title_touchpad_sensitivity_y">Độ nhạy touchpad - Trục Y</string>
     <string name="summary_touchpad_sensitivity_y">Áp dụng cho chế độ touchpad chuột và điều khiển touchpad bằng nút đặc biệt ảo;\nCả hai dùng chung giá trị độ nhạy, nhưng hiệu suất có thể khác nhau.\nKhông biết có ai dùng cả hai cùng lúc không?</string>
     <string name="title_device_rumble">Bắt buộc rung trên thiết bị</string>
-    <string name="summary_device_rumble">Nếu bạn không hài lòng với rung của tay cầm chơi game đã kết nối, bạn có thể bật tùy chọn này.\nKhông có tác dụng nếu buộc sử dụng driver USB tích hợp của Echostream</string>
+    <string name="summary_device_rumble">Nếu bạn không hài lòng với rung của tay cầm chơi game đã kết nối, bạn có thể bật tùy chọn này.\nKhông có tác dụng nếu buộc sử dụng driver USB tích hợp của EchoStream</string>
     <string name="title_clear_default_special_button">Tắt các phím đặc biệt mặc định</string>
     <string name="summary_clear_default_special_button">Nếu bạn thấy các lệnh tích hợp trong menu quay lại không hữu ích, bạn có thể tắt chúng và dùng các phím tự nhập.</string>
     <string name="title_trackpad_sensitivity_x">Độ nhạy trackpad trục X</string>

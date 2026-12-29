@@ -606,6 +606,10 @@ public class NvHTTP {
         return getXmlString(serverInfo, "appversion", true);
     }
 
+    public boolean supportsEchoVirtualDisplay(String serverInfo) throws IOException, XmlPullParserException {
+        return "1".equals(getXmlString(serverInfo, "EchoStreamVirtualDisplay", false));
+    }
+
     public boolean getServerSupportsVDisplay(String serverInfo) throws XmlPullParserException, IOException {
         String supportVdisplay = getXmlString(serverInfo, "VirtualDisplayCapable", false);
         if (supportVdisplay == null) {
@@ -871,7 +875,7 @@ public class NvHTTP {
             String state = getXmlString(response, "EchostreamScan", false);
             if ("complete".equals(state)) return getAppListByReader(new StringReader(response));
             if (state == null)
-                throw new IllegalStateException("This PC needs an Echostream Host update to scan Steam.");
+                throw new IllegalStateException("This PC needs an EchoStream Host update to scan Steam.");
             if (!state.matches("[a-fA-F0-9-]{36}"))
                 throw new IllegalStateException("The PC couldn’t complete the Steam scan.");
             ticket = state;

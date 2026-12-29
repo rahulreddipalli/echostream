@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.nightshift" "\0"
-            VALUE "FileDescription", "Echostream Host" "\0"
+            VALUE "CompanyName", "com.echostream" "\0"
+            VALUE "FileDescription", "EchoStream Host" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "echostream_host" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.nightshift. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 com.echostream. All rights reserved." "\0"
             VALUE "OriginalFilename", "echostream_host.exe" "\0"
-            VALUE "ProductName", "Echostream Host" "\0"
+            VALUE "ProductName", "EchoStream Host" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

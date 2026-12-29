@@ -110,7 +110,7 @@ public class ServerHelper {
             com.limelight.preferences.EchoGameProfile.RESOLUTION);
         if (echoResolution != null)
             gameIntent.putExtra(com.limelight.preferences.EchoGameProfile.RESOLUTION, echoResolution);
-        com.nightshift.gaming.EchoLaunch.inherit(parent, gameIntent);
+        com.echostream.client.EchoLaunch.inherit(parent, gameIntent);
         gameIntent.putExtra(Game.EXTRA_HOST, computer.activeAddress.address);
         gameIntent.putExtra(Game.EXTRA_PORT, computer.activeAddress.port);
         gameIntent.putExtra(Game.EXTRA_HTTPS_PORT, computer.httpsPort);

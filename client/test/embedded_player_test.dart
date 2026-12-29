@@ -1,11 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/embedded_player.dart';
-import 'package:nightshift/models.dart';
+import 'package:echostream/embedded_player.dart';
+import 'package:echostream/models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('nightshift/embedded_player');
+  const channel = MethodChannel('echostream/embedded_player');
 
   test('Embedded player requires a frame and host confirmation before launch',
       () async {
@@ -16,6 +16,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'start':
+          expect(call.arguments['emulateDualShock4'], isTrue);
           return 41;
         case 'gameReady':
           probes++;
@@ -32,7 +33,7 @@ void main() {
     addTearDown(player.dispose);
     await player.start(
       const Game('fez', 'FEZ', null, null, nativeId: 224760),
-      'pc', 'profile', 1920, 1080, resumeOnly: false,
+      'pc', 'profile', 1920, 1080, resumeOnly: false, emulateDualShock4: true,
     );
     expect(await player.gameReady(), isFalse);
     expect(probes, 0);

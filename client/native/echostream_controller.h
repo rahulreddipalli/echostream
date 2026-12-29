@@ -14,7 +14,7 @@ class EchostreamController {
   static constexpr UINT_PTR kPollTimer = 0x4543;
 
   explicit EchostreamController(flutter::BinaryMessenger* messenger)
-      : channel_(messenger, "nightshift/controller",
+      : channel_(messenger, "echostream/controller",
                  &flutter::StandardMethodCodec::GetInstance()) {}
 
   void Poll(HWND hwnd) {

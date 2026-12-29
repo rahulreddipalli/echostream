@@ -1,12 +1,10 @@
-# Echostream Host
+# EchoStream Host
 
-Echostream Host is the Windows desktop app for Echo pairing, library publishing, and streaming. Overview controls a per-user native engine, Devices handles pairing and streaming access, and Library scans installed Steam titles across all registered Steam libraries. Detected games are shared with paired devices by default and can be hidden individually. Echo reads the published list through its paired GameStream connection and uses Steam App IDs from the catalog to load artwork.
+EchoStream Host is the Windows desktop app for EchoStream pairing, library publishing, and streaming. Overview controls a per-user native engine, Devices handles pairing and streaming access, and Library scans installed Steam titles across all registered Steam libraries. Detected games are shared with paired devices by default and can be hidden individually. EchoStream reads the published list through its paired GameStream connection and uses Steam App IDs from the catalog to load artwork.
 
-## Build the pairing and library preview
+## Build EchoStream Host
 
-Build the pinned Apollo catalog engine in the MSYS2 UCRT64 environment using the dependencies listed in Apollo's Windows build guide. Build Flutter Windows using Visual Studio's Desktop development with C++ workload.
-
-Install the UCRT64 `mingw-w64-ucrt-x86_64-libatomic` package when using GCC 16. The catalog build skips the upstream web UI build. Echostream Host handles gamepad driver setup.
+Build the [native engine](../engine/README.md) in the MSYS2 UCRT64 environment. Build Flutter Windows using Visual Studio's Desktop development with C++ workload.
 
 From the repository root, build the desktop executable with the Flutter toolchain:
 
@@ -20,31 +18,33 @@ cd ../..
 From a shell with the UCRT64 build tools on PATH, build and stage the engine into the new `engine` folder beside the executable:
 
 ```powershell
-python host/engine/build.py --source C:/build/echostream-apollo --output host/desktop/build/windows/x64/runner/Release/engine
+python host/engine/build.py --output host/desktop/build/windows/x64/runner/Release/engine
 ```
 
-The source directory must be new. Run the same command without `--output` to prepare and check the pinned source patch without compiling it. Build and ship the modified engine from this recipe with its corresponding source and notices.
+Use a new output directory. Distribute the installer with its corresponding engine source and notices.
 
 To package that Release bundle, install Inno Setup 6.3 or later and run from the repository root:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File host/desktop/package-windows.ps1 -Iscc "C:/Program Files (x86)/Inno Setup 6/ISCC.exe"
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File host/desktop/package-windows.ps1 -Iscc "C:/Program Files (x86)/Inno Setup 6/ISCC.exe" -SudoVdaBundle "C:/build-inputs/apollo/drivers/sudovda"
 ```
 
-`host/desktop/build/installer/EchostreamHostSetup.exe` offers gamepad setup by default when Windows is missing ViGEmBus. The installer bundles the verified, signed ViGEmBus 1.22.0 release. Existing installations can use **Overview → Gamepad support → Set up** while the host is stopped. Windows asks for administrator approval to install the driver. Restart Windows if Setup requests it.
+`host/desktop/build/installer/EchoStreamHostSetup.exe` requires SudoVDA. Extract `drivers/sudovda` from the [Apollo 0.4.6 release](https://github.com/ClassicOldSong/Apollo/releases/tag/v0.4.6) for packaging. Setup installs the driver when it is missing and adds the bundled SudoVDA signing certificate to the machine trust stores.
 
-Run `echostream_host.exe`, start the host in Overview, and open the PC picker in Echo. Select the PC and enter Echo's four-digit PIN in Devices. To enable password pairing on the local network, set the pairing password in Devices and enter it in Echo. The initial suggested password is `pairing`. The host requires a successful PIN after three unsuccessful password attempts during the running session. The pairing password is stored using Windows DPAPI.
+Setup offers gamepad support when Windows is missing ViGEmBus. It bundles the verified, signed ViGEmBus 1.22.0 release. Existing installations can use **Overview → Gamepad support → Set up** while the host is stopped. Windows asks for administrator approval to install drivers.
 
-Pull down in Echo's library to rescan Steam on the selected PC and update the published games. Use the host's Library page to run the same scan locally or hide individual games.
+Run `echostream_host.exe`, start the host in Overview, and open the PC picker in EchoStream. Select the PC and enter EchoStream's four-digit PIN in Devices. To enable password pairing on the local network, set the pairing password in Devices and enter it in EchoStream. The initial suggested password is `pairing`. The host requires a successful PIN after three unsuccessful password attempts during the running session. The pairing password is stored using Windows DPAPI.
+
+Pull down in EchoStream's library to rescan Steam on the selected PC and update the published games. Use the host's Library page to run the same scan locally or hide individual games.
 
 Select **Allow streaming** beside a paired device in Devices to grant that device game launch and input access. On the phone, select an installed Steam game and launch it. Keep the Windows desktop signed in with an active display. Game closing ends the stream and closes processes the engine launched and owns. Games started by an already-running copy of Steam can remain open and can be closed from the streamed desktop.
 
-Echo shows the live preview while Steam starts the game. Once the host confirms the Steam title is running and Echo has a decoded frame, Echo transitions to fullscreen. **Interact with PC** is available in the preview while Steam starts. A Windows secure-desktop prompt still requires confirmation on the PC.
+EchoStream waits for the host to detect the game window and for a decoded frame before transitioning to fullscreen. A Windows secure-desktop prompt requires confirmation on the PC.
 
 ## Boundaries and validation
 
-The native host profile uses the existing GameStream protocol. Its administration listener binds to loopback, and the desktop connection pins the certificate from the current user's engine directory. The management password is protected with Windows DPAPI. State and logs live under `%LOCALAPPDATA%\\Echostream Host`. The desktop process owns the engine via a pipe so closing the app stops the host.
+The native host profile uses the existing GameStream protocol. Its administration listener binds to loopback, and the desktop connection pins the certificate from the current user's engine directory. The management password is protected with Windows DPAPI. State and logs live under `%LOCALAPPDATA%\\EchoStream Host`. The desktop process owns the engine via a pipe so closing the app stops the host.
 
-The host captures the active Windows display and audio output. The Windows display manager and virtual display driver setup stay inactive in this profile. The existing Python companion API continues serving its original read-only endpoints.
+When a compatible Android client requests a virtual display, the host verifies the requested mode and makes that display the only active Windows screen before starting the game. The host attempts to restore the previous layout and remove the virtual display on game exit or launch failure. Verify restoration on the actual Windows hardware before relying on it. The existing Python companion API continues serving its original read-only endpoints.
 
-Live validation on Windows and a physical Android phone covered automatic LAN discovery, PIN pairing, a published Steam library appearing in Echo, and launching FEZ into a visible stream on Android. Controller input, audio playback, and launching the other installed games still need separate verification.
+Live validation on Windows and a physical Android phone covered automatic LAN discovery, PIN pairing, a published Steam library appearing in EchoStream, and launching FEZ into a visible stream on Android. Controller input, audio playback, and launching the other installed games still need separate verification.

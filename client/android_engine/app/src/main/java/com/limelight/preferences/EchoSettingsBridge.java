@@ -26,7 +26,7 @@ import io.flutter.plugin.common.MethodChannel;
 /** Uses the original preference tree as a model; Flutter owns the visible UI.
  * No second settings store, and no Android settings activity is launched. */
 public final class EchoSettingsBridge {
-    private static final String TAG = "nightshift.settings.model";
+    private static final String TAG = "echostream.settings.model";
     private final FragmentActivity activity;
     private StreamSettings.SettingsFragment fragment;
     private boolean dirty;

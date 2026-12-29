@@ -750,7 +750,7 @@ public class StreamSettings extends AppCompatActivity {
                     }
 
                     // If this is native resolution, show the warning dialog
-                    if (isNativeRes && !(getActivity() instanceof com.nightshift.gaming.EchoActivity)) {
+                    if (isNativeRes && !(getActivity() instanceof com.echostream.client.EchoActivity)) {
                         Dialog.displayDialog(getActivity(),
                                 getResources().getString(R.string.title_native_res_dialog),
                                 getResources().getString(R.string.text_native_res_dialog),
@@ -772,7 +772,7 @@ public class StreamSettings extends AppCompatActivity {
 
                     // If this is native frame rate, show the warning dialog
                     CharSequence[] values = ((ListPreference)preference).getEntryValues();
-                    if (!(getActivity() instanceof com.nightshift.gaming.EchoActivity) && nativeFramerateShown && values[values.length - 1].toString().equals(newValue.toString())) {
+                    if (!(getActivity() instanceof com.echostream.client.EchoActivity) && nativeFramerateShown && values[values.length - 1].toString().equals(newValue.toString())) {
                         Dialog.displayDialog(getActivity(),
                                 getResources().getString(R.string.title_native_fps_dialog),
                                 getResources().getString(R.string.text_native_res_dialog),
@@ -851,7 +851,7 @@ public class StreamSettings extends AppCompatActivity {
 
                         try {
                             File cacheDir = context.getCacheDir();
-                            File logFile = new File(cacheDir, "nightshift_echo_performance.txt");
+                            File logFile = new File(cacheDir, "echostream_performance.txt");
                             try (FileOutputStream fos = new FileOutputStream(logFile)) {
                                 fos.write(logs.getBytes(StandardCharsets.UTF_8));
                             }
@@ -1037,8 +1037,8 @@ public class StreamSettings extends AppCompatActivity {
         }
 
         protected void reloadSettings() {
-            if (getActivity() instanceof com.nightshift.gaming.EchoActivity) {
-                ((com.nightshift.gaming.EchoActivity)getActivity()).invalidateSettingsModel();
+            if (getActivity() instanceof com.echostream.client.EchoActivity) {
+                ((com.echostream.client.EchoActivity)getActivity()).invalidateSettingsModel();
                 return;
             }
             // HACK: We need to let the preference change succeed before reinitializing to ensure

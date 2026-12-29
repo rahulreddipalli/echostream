@@ -54,7 +54,7 @@ def generate_routes(xml: Path, java: Path) -> None:
     }
     static String subtitle(String route) {
         Page p = find(route);
-        return p == null ? "Echostream" : route.endsWith("/advanced") ? p.title : "Streaming settings";
+        return p == null ? "EchoStream" : route.endsWith("/advanced") ? p.title : "Streaming settings";
     }
     static String parent(String route) {
         if (route.endsWith("/advanced")) return route.substring(0, route.indexOf('/'));

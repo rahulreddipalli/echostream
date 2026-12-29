@@ -1,12 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controller_navigation.dart';
 import 'echo_material.dart';
+import 'settings_components.dart';
+import 'stream_resolution.dart';
+import 'touch_controller_settings.dart';
 
 typedef PlayerInput = void Function(String type, [Map<String, Object> values]);
 
@@ -25,6 +30,8 @@ class PreviewControls extends StatefulWidget {
     this.sendInput,
     this.keyboardRequests,
     this.onKeyboardFocus,
+    this.touchController,
+    this.controllerPosture,
   });
 
   static const cell = 72.0;
@@ -38,6 +45,8 @@ class PreviewControls extends StatefulWidget {
   final PlayerInput? sendInput;
   final ValueListenable<int>? keyboardRequests;
   final ValueChanged<bool>? onKeyboardFocus;
+  final TouchControllerSettings? touchController;
+  final DisplayPosture? controllerPosture;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -62,6 +71,7 @@ class _PreviewControlsState extends State<PreviewControls> {
     if (widget.sendInput != null) _text.text = _keyMarker;
     _keyboard.addListener(_reportKeyboard);
     widget.keyboardRequests?.addListener(_openKeyboard);
+    widget.touchController?.addListener(_reportGamepadVibration);
     _restore();
     if (widget.physicalController) _showHint();
   }
@@ -89,6 +99,12 @@ class _PreviewControlsState extends State<PreviewControls> {
     if (widget.physicalController && _gamepad) {
       widget.sendInput?.call('gamepad');
       _gamepad = false;
+      _reportGamepadVibration();
+    }
+    if (widget.touchController != oldWidget.touchController) {
+      oldWidget.touchController?.removeListener(_reportGamepadVibration);
+      widget.touchController?.addListener(_reportGamepadVibration);
+      if (_gamepad) _reportGamepadVibration();
     }
     if (widget.keyboardRequests != oldWidget.keyboardRequests) {
       oldWidget.keyboardRequests?.removeListener(_openKeyboard);
@@ -104,6 +120,7 @@ class _PreviewControlsState extends State<PreviewControls> {
       }
     }
     if (widget.controllerOpen == oldWidget.controllerOpen) return;
+    if (_gamepad) _reportGamepadVibration();
     if (widget.controllerOpen) {
       _hintVisible = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -143,6 +160,8 @@ class _PreviewControlsState extends State<PreviewControls> {
     _minimise.dispose();
     _keyboardButton.dispose();
     widget.keyboardRequests?.removeListener(_openKeyboard);
+    widget.touchController?.removeListener(_reportGamepadVibration);
+    if (_gamepad) widget.sendInput?.call('touchVibration', {'enabled': false});
     _keyboard.removeListener(_reportKeyboard);
     _keyboard.dispose();
     _text.dispose();
@@ -152,6 +171,22 @@ class _PreviewControlsState extends State<PreviewControls> {
   void _reportKeyboard() => widget.onKeyboardFocus?.call(_keyboard.hasFocus);
 
   void _openKeyboard() => _keyboard.requestFocus();
+
+  void _openMenuFromGamepad() {
+    _hide?.cancel();
+    setState(() {
+      _gamepad = false;
+      _visible = true;
+    });
+    _reportGamepadVibration();
+  }
+
+  void _reportGamepadVibration() {
+    widget.sendInput?.call('touchVibration', {
+      'enabled': _gamepad && !widget.controllerOpen &&
+          (widget.touchController?.vibration ?? true),
+    });
+  }
 
   void _sendKeyboardText(String value) {
     if (widget.sendInput case final send?) {
@@ -178,7 +213,7 @@ class _PreviewControlsState extends State<PreviewControls> {
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
           final count = 2 + (widget.physicalController ? 0 : 1) + (widget.showMinimise ? 1 : 0);
-          final visible = widget.controllerOpen || _visible;
+          final visible = widget.controllerOpen || (_visible && !_gamepad);
           final length = count * extent;
           final width =
               math.min(viewport.height * widget.aspectRatio, viewport.width);
@@ -265,6 +300,7 @@ class _PreviewControlsState extends State<PreviewControls> {
                 () {
                   if (_gamepad) widget.sendInput?.call('gamepad');
                   setState(() => _gamepad = !_gamepad);
+                  _reportGamepadVibration();
                 },
               ),
             if (widget.showMinimise)
@@ -284,7 +320,7 @@ class _PreviewControlsState extends State<PreviewControls> {
                 if (!widget.controllerOpen && _mode != 2)
                   Positioned.fromRect(rect: video, child: _PlayerTouchInput(mode: _mode, send: send)),
                 if (_gamepad && !widget.controllerOpen)
-                  Positioned.fill(child: _PlayerVirtualGamepad(send: send)),
+                  Positioned.fill(child: _virtualGamepad(send)),
               ],
               Positioned(
                   width: 0,
@@ -462,19 +498,60 @@ class _PlayerTouchInput extends StatelessWidget {
   );
 }
 
+extension on _PreviewControlsState {
+  Widget _virtualGamepad(PlayerInput send) {
+    Widget pad(TouchControllerSettings? settings) => _PlayerVirtualGamepad(
+      key: ValueKey(widget.controllerPosture),
+      send: send,
+      onHome: _openMenuFromGamepad,
+      safeInsets: widget.safeInsets,
+      layout: settings?.layoutFor(widget.controllerPosture) ?? const {},
+      vibration: settings?.vibration ?? true,
+      opacity: settings?.opacity ?? 1,
+    );
+    final settings = widget.touchController;
+    return settings == null ? pad(null) : ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) => pad(settings),
+    );
+  }
+}
+
 class _PlayerVirtualGamepad extends StatefulWidget {
-  const _PlayerVirtualGamepad({required this.send});
-  final PlayerInput send;
+  const _PlayerVirtualGamepad({
+    super.key,
+    this.send,
+    this.onHome,
+    this.safeInsets = EdgeInsets.zero,
+    this.layout = const {},
+    this.vibration = true,
+    this.opacity = 1,
+    this.grid = _TouchLayoutGrid.none,
+    this.onEdit,
+  });
+
+  final PlayerInput? send;
+  final VoidCallback? onHome;
+  final EdgeInsets safeInsets;
+  final TouchControllerLayout layout;
+  final bool vibration;
+  final double opacity;
+  final _TouchLayoutGrid grid;
+  final void Function(String, TouchControlPlacement)? onEdit;
 
   @override
   State<_PlayerVirtualGamepad> createState() => _PlayerVirtualGamepadState();
 }
 
 class _PlayerVirtualGamepadState extends State<_PlayerVirtualGamepad> {
+  final _pointers = <String, int>{};
+  String? _selectedControl;
+  Offset _editCenter = Offset.zero, _editDelta = Offset.zero;
+  double _editScale = 1;
   int _buttons = 0, _leftTrigger = 0, _rightTrigger = 0;
   Offset _leftStick = Offset.zero, _rightStick = Offset.zero;
 
-  void _send() => widget.send('gamepad', {
+  void _send() => widget.send?.call('gamepad', {
     'buttons': _buttons,
     'lt': _leftTrigger,
     'rt': _rightTrigger,
@@ -484,88 +561,776 @@ class _PlayerVirtualGamepadState extends State<_PlayerVirtualGamepad> {
     'ry': (-_rightStick.dy * 32767).round(),
   });
 
-  Widget _button(String label, int flag, double size, {int trigger = 0}) {
-    void set(bool down) {
-      if (trigger == 1) {
-        _leftTrigger = down ? 255 : 0;
-      } else if (trigger == 2) {
-        _rightTrigger = down ? 255 : 0;
-      } else {
-        _buttons = down ? _buttons | flag : _buttons & ~flag;
-      }
-      _send();
-    }
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) => set(true),
-      onPointerUp: (_) => set(false),
-      onPointerCancel: (_) => set(false),
-      child: _disc(label, size),
-    );
+  void _tick() {
+    if (widget.vibration) unawaited(HapticFeedback.selectionClick());
   }
 
-  Widget _stick(String label, bool left, double size) {
-    void move(Offset point) {
-      final delta = (point / (size / 2)) - const Offset(1, 1);
-      final value = delta.distance > 1 ? delta / delta.distance : delta;
-      if (left) {
-        _leftStick = value;
-      } else {
-        _rightStick = value;
-      }
-      _send();
-    }
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: (event) => move(event.localPosition),
-      onPointerMove: (event) => move(event.localPosition),
-      onPointerUp: (_) => move(Offset(size / 2, size / 2)),
-      onPointerCancel: (_) => move(Offset(size / 2, size / 2)),
-      child: _disc(label, size),
-    );
+  Color _fade(Color color) => color.withValues(alpha: color.a * widget.opacity);
+
+  void _setButtons(int mask, int value) {
+    final next = (_buttons & ~mask) | value;
+    if (next == _buttons) return;
+    if (value != 0) _tick();
+    setState(() => _buttons = next);
+    _send();
   }
 
-  Widget _disc(String label, double size) => SizedBox.square(
-    dimension: size,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: const Color(0x99616161),
-        border: Border.all(color: const Color(0xb3ffffff)),
+  Widget _track(String key, String label, Widget child,
+      ValueChanged<Offset> update, VoidCallback release) {
+    void stop(PointerEvent event) {
+      if (_pointers[key] != event.pointer) return;
+      _pointers.remove(key);
+      release();
+    }
+    return Semantics(
+      label: label,
+      child: Listener(
+        key: ValueKey('virtual-pad-$key'),
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) {
+          if (_pointers.containsKey(key)) return;
+          _pointers[key] = event.pointer;
+          update(event.localPosition);
+        },
+        onPointerMove: (event) {
+          if (_pointers[key] == event.pointer) update(event.localPosition);
+        },
+        onPointerUp: stop,
+        onPointerCancel: stop,
+        child: child,
       ),
-      child: Center(child: Text(label, style: TextStyle(color: Colors.white, fontSize: size * .36))),
-    ),
-  );
+    );
+  }
+
+  BoxDecoration _surface({required bool active, bool round = true}) =>
+      BoxDecoration(
+        shape: round ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: round ? null : BorderRadius.circular(10),
+        color: _fade(active ? const Color(0xad555e6b) : const Color(0x93181c22)),
+        border: Border.all(color: _fade(Colors.white.withValues(alpha: active ? .61 : .26))),
+      );
+
+  Widget _glyph(String name, double width, double height,
+      {bool active = false, double? opacity}) =>
+      ControllerPromptGlyph(
+        family: ControllerFamily.xbox,
+        button: name,
+        width: width,
+        height: height,
+        color: _fade(Colors.white.withValues(alpha: opacity ?? (active ? 1 : .78))),
+      );
+
+  Widget _button(String glyph, String label, int flag, double size,
+      {double? width}) {
+    final active = _buttons & flag != 0;
+    return _track(glyph, label,
+      Container(
+        width: width ?? size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: _surface(active: active, round: width == null),
+        child: _glyph(glyph, (width ?? size) * .67, size * .67, active: active),
+      ),
+      (_) => _setButtons(flag, flag),
+      () => _setButtons(flag, 0),
+    );
+  }
+
+  Widget _trigger({required bool left, required double width, required double height}) {
+    final key = left ? 'lt' : 'rt';
+    final value = left ? _leftTrigger : _rightTrigger;
+    void setValue(int next) {
+      final previous = left ? _leftTrigger : _rightTrigger;
+      if (previous == next) return;
+      if ((previous == 0 && next > 0) || (next == 255 && previous > 0)) _tick();
+      setState(() {
+        if (left) {
+          _leftTrigger = next;
+        } else {
+          _rightTrigger = next;
+        }
+      });
+      _send();
+    }
+    return _track(key, left ? 'Left trigger' : 'Right trigger',
+      Container(
+        width: width,
+        height: height,
+        decoration: _surface(active: value > 0, round: false),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            _glyph(key, width * .38, height * .65, active: value > 0),
+            Positioned(
+              left: 8, right: 8, bottom: 5,
+              child: SizedBox(height: 2, child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: _fade(Colors.white.withValues(alpha: .17)),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: FractionallySizedBox(
+                  alignment: left ? Alignment.centerRight : Alignment.centerLeft,
+                  widthFactor: value / 255,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: _fade(Colors.white.withValues(alpha: .83)),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              )),
+            ),
+          ],
+        ),
+      ),
+      (point) {
+        final position = left ? 1 - point.dx / width : point.dx / width;
+        // Leave room for full pressure before reaching Android's edge gestures.
+        setValue((((position - .06) / .82).clamp(0.0, 1.0) * 255).round());
+      },
+      () => setValue(0),
+    );
+  }
+
+  Widget _stick({required bool left, required double size}) {
+    final travel = size * .26;
+    final value = left ? _leftStick : _rightStick;
+    void setValue(Offset next) {
+      if ((left ? _leftStick : _rightStick) == next) return;
+      setState(() {
+        if (left) {
+          _leftStick = next;
+        } else {
+          _rightStick = next;
+        }
+      });
+      _send();
+    }
+    return _track(left ? 'left-stick' : 'right-stick',
+      left ? 'Left stick' : 'Right stick',
+      Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: _surface(active: value != Offset.zero),
+        child: Transform.translate(
+          key: ValueKey(left ? 'virtual-pad-left-cap' : 'virtual-pad-right-cap'),
+          offset: value * travel,
+          child: Container(
+            width: size * .42,
+            height: size * .42,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _fade(Colors.white.withValues(alpha: value == Offset.zero ? .36 : .67)),
+              border: Border.all(color: _fade(Colors.white.withValues(alpha: .55))),
+            ),
+          ),
+        ),
+      ),
+      (point) {
+        final delta = (point - Offset(size / 2, size / 2)) / travel;
+        setValue(delta.distance > 1 ? delta / delta.distance : delta);
+      },
+      () => setValue(Offset.zero),
+    );
+  }
+
+  Widget _dpad(double size) {
+    const directions = 0x0f;
+    const highlights = {1: 'up', 2: 'down', 4: 'left', 8: 'right'};
+    final glyphSize = size * .83;
+    return _track('dpad', 'Directional pad',
+      Container(
+        width: size, height: size, alignment: Alignment.center,
+        decoration: _surface(active: false),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            _glyph('dpad_none', glyphSize, glyphSize, opacity: .30),
+            for (final MapEntry(key: flag, value: direction) in highlights.entries)
+              if (_buttons & flag != 0)
+                KeyedSubtree(
+                  key: ValueKey('virtual-pad-dpad-highlight-$direction'),
+                  child: _glyph('dpad_$direction', glyphSize, glyphSize, opacity: .95),
+                ),
+          ],
+        ),
+      ),
+      (point) {
+        final delta = point - Offset(size / 2, size / 2);
+        final deadZone = size * .12;
+        final vertical = delta.dy < -deadZone ? 1 : delta.dy > deadZone ? 2 : 0;
+        final horizontal = delta.dx < -deadZone ? 4 : delta.dx > deadZone ? 8 : 0;
+        _setButtons(directions, vertical | horizontal);
+      },
+      () => _setButtons(directions, 0),
+    );
+  }
 
   @override
   void dispose() {
-    widget.send('gamepad');
+    widget.send?.call('gamepad');
     super.dispose();
   }
 
+  Widget _menuButton(double size) => Semantics(
+    button: true,
+    label: 'Open on-screen menu',
+    child: GestureDetector(
+      key: const ValueKey('virtual-pad-home'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        _tick();
+        widget.onHome?.call();
+      },
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: _surface(active: false),
+        child: SizedBox(
+          width: size * .32,
+          child: Wrap(
+            spacing: size * .10,
+            runSpacing: size * .10,
+            children: List.generate(4, (_) => SizedBox.square(
+              dimension: size * .10,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _fade(const Color(0xc7ffffff)),
+                ),
+              ),
+            )),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Rect _fitControl(Offset center, Size extent, Size canvas) {
+    final half = extent / 2;
+    return Rect.fromCenter(
+      center: Offset(
+        center.dx.clamp(half.width, math.max(half.width, canvas.width - half.width)),
+        center.dy.clamp(half.height, math.max(half.height, canvas.height - half.height)),
+      ),
+      width: extent.width,
+      height: extent.height,
+    );
+  }
+
+  Rect _controlBounds(String id, Rect defaultRect, Size canvas) {
+    final placement = widget.layout[id];
+    if (placement == null) return defaultRect;
+    final center = Offset(placement.center.dx * canvas.width, placement.center.dy * canvas.height);
+    final scale = _limitScale(placement.scale, defaultRect.size, canvas);
+    return _fitControl(center, defaultRect.size * scale, canvas);
+  }
+
+  double _limitScale(double scale, Size control, Size canvas) {
+    final maxScale = math.min(TouchControllerSettings.maxScale,
+        math.min(canvas.width / control.width, canvas.height / control.height));
+    return scale.clamp(TouchControllerSettings.minScale, maxScale);
+  }
+
+  Widget _place(String id, Rect defaultRect, Size canvas, Widget Function(double) draw) {
+    final bounds = _controlBounds(id, defaultRect, canvas);
+    final scale = bounds.width / defaultRect.width;
+    final control = draw(scale);
+    final edit = widget.onEdit;
+    if (edit == null) return Positioned.fromRect(key: ValueKey(id), rect: bounds, child: control);
+
+    final selected = _selectedControl == id;
+    final accent = Theme.of(context).colorScheme.primary;
+    final gridStep = widget.grid.spacingFor(canvas.width);
+    double snap(double value) =>
+        gridStep == 0 ? value : (value / gridStep).round() * gridStep;
+    void select() => setState(() => _selectedControl = id);
+    void beginEdit() {
+      _editCenter = bounds.center;
+      _editDelta = Offset.zero;
+      _editScale = scale;
+    }
+    void update(Offset next, double factor) {
+      final target = _fitControl(next, defaultRect.size * factor, canvas).center;
+      edit(id, (center: Offset(target.dx / canvas.width, target.dy / canvas.height), scale: factor));
+    }
+
+    return Positioned.fromRect(
+      key: ValueKey(id),
+      rect: bounds,
+      child: Stack(fit: StackFit.expand, children: [
+        GestureDetector(
+          key: ValueKey('edit-touch-control-$id'),
+          supportedDevices: const {
+            PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus,
+          },
+          behavior: HitTestBehavior.opaque,
+          onTap: select,
+          onPanStart: (_) {
+            beginEdit();
+            select();
+          },
+          onPanUpdate: (event) {
+            _editDelta += event.delta;
+            final next = _editCenter + _editDelta;
+            update(Offset(snap(next.dx), snap(next.dy)), _editScale);
+          },
+          child: IgnorePointer(child: control),
+        ),
+        if (selected) ...[
+          IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
+            border: Border.all(color: accent, width: 2),
+            borderRadius: BorderRadius.circular(6),
+          ))),
+          Positioned(right: 0, bottom: 0, child: GestureDetector(
+            key: ValueKey('resize-touch-control-$id'),
+            supportedDevices: const {
+              PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus,
+            },
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => beginEdit(),
+            onPanUpdate: (event) {
+              final diagonal = defaultRect.bottomRight - defaultRect.center;
+              _editDelta += event.delta;
+              final step = (_editDelta.dx * diagonal.dx + _editDelta.dy * diagonal.dy) / diagonal.distanceSquared;
+              final extent = defaultRect.size.longestSide;
+              final snapped = snap((_editScale + step) * extent) / extent;
+              update(_editCenter, _limitScale(snapped, defaultRect.size, canvas));
+            },
+            child: Container(
+              width: math.min(32, bounds.width * .6),
+              height: math.min(32, bounds.height * .6),
+              decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4)),
+              child: FittedBox(fit: BoxFit.scaleDown,
+                child: Icon(Icons.open_in_full, color: Theme.of(context).colorScheme.onPrimary, size: 18)),
+            ),
+          )),
+        ],
+      ]),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
-    final size = math.min(46.0, math.min(constraints.maxWidth / 10, constraints.maxHeight / 9));
-    if (size < 18) return const SizedBox.shrink();
-    Widget row(List<Widget> children) => Row(mainAxisSize: MainAxisSize.min, children: children);
-    Widget cluster(List<Widget> children) => Column(mainAxisSize: MainAxisSize.min, children: children);
-    return SafeArea(child: Stack(children: [
-      Positioned(top: 14, left: 16, child: row([_button('LT', 0, size, trigger: 1), _button('LB', 0x100, size)])),
-      Positioned(top: 14, right: 16, child: row([_button('RB', 0x200, size), _button('RT', 0, size, trigger: 2)])),
-      Positioned(bottom: 18, left: 16, child: cluster([
-        _button('↑', 1, size),
-        row([_button('←', 4, size), _button('↓', 2, size), _button('→', 8, size)]),
-        _stick('L', true, size * 1.5),
-      ])),
-      Positioned(bottom: 18, right: 16, child: cluster([
-        _button('Y', 0x8000, size),
-        row([_button('X', 0x4000, size), _button('A', 0x1000, size), _button('B', 0x2000, size)]),
-        _stick('R', false, size * 1.5),
-      ])),
-      Positioned(bottom: 14, left: (constraints.maxWidth - 2 * size) / 2,
-        child: row([_button('−', 0x20, size), _button('+', 0x10, size)])),
-    ]));
+  Widget build(BuildContext context) => SafeArea(
+    minimum: widget.safeInsets,
+    child: LayoutBuilder(builder: (context, constraints) {
+      final canvas = constraints.biggest;
+      final size = math.min(52.0, math.min(canvas.width / 12, canvas.height / 7.5));
+      if (size < 18) return const SizedBox.shrink();
+      final edge = size * .3;
+      final reach = size * .82;
+      Rect rect(double x, double y, {double? width, double? height}) =>
+          Rect.fromLTWH(x, y, width ?? size, height ?? size);
+      final controls = <String, Widget>{};
+      void place(String id, Rect bounds, Widget Function(double) draw) =>
+          controls[id] = _place(id, bounds, canvas, draw);
+      void button(String id, String label, int flag, Rect bounds) =>
+          place(id, bounds, (scale) => _button(id, label, flag, size * scale,
+              width: bounds.width == size ? null : bounds.width * scale));
+      for (final left in [true, false]) {
+        double x(double width) => left ? edge : canvas.width - edge - width;
+        final triggerWidth = size * 2.15;
+        final bumperWidth = size * 1.42;
+        place(left ? 'lt' : 'rt', rect(x(triggerWidth), edge, width: triggerWidth),
+            (scale) => _trigger(left: left, width: triggerWidth * scale, height: size * scale));
+        button(left ? 'lb' : 'rb', left ? 'Left bumper' : 'Right bumper',
+            left ? 0x100 : 0x200, rect(x(bumperWidth), edge + size * 1.14, width: bumperWidth));
+        button(left ? 'stick_l_press' : 'stick_r_press', left ? 'Left stick click' : 'Right stick click',
+            left ? 0x40 : 0x80, rect(x(size), canvas.height - edge - size));
+      }
+      final middle = (canvas.width - size) / 2;
+      button('view', 'View', 0x20, rect(middle - size * 1.12, edge));
+      place('home', rect(middle, edge), (scale) => _menuButton(size * scale));
+      button('menu', 'Menu', 0x10, rect(middle + size * 1.12, edge));
+      final stick = size * 1.9;
+      place('left-stick', rect(edge + size * .24, canvas.height - edge - size * 1.18 - stick,
+          width: stick, height: stick), (scale) => _stick(left: true, size: stick * scale));
+      place('right-stick', rect(canvas.width - edge - size * 2.43 - stick,
+          canvas.height - edge - size * .65 - stick, width: stick, height: stick),
+          (scale) => _stick(left: false, size: stick * scale));
+      final dpad = size * 1.64;
+      place('dpad', rect(edge + size * 2.36, canvas.height - edge - size * .64 - dpad,
+          width: dpad, height: dpad), (scale) => _dpad(dpad * scale));
+      final faceRight = canvas.width - edge - size;
+      final faceBottom = canvas.height - edge - size * 1.51 - size;
+      // Older layouts stored these four buttons separately. Keep their
+      // geometry as the group's starting point so upgrades don't move them.
+      final faceButtons = [
+        ('y', 'Y', 0x8000, _controlBounds('y', rect(faceRight - reach, faceBottom - 2 * reach), canvas)),
+        ('x', 'X', 0x4000, _controlBounds('x', rect(faceRight - 2 * reach, faceBottom - reach), canvas)),
+        ('b', 'B', 0x2000, _controlBounds('b', rect(faceRight, faceBottom - reach), canvas)),
+        ('a', 'A', 0x1000, _controlBounds('a', rect(faceRight - reach, faceBottom), canvas)),
+      ];
+      final faceBounds = faceButtons.map((button) => button.$4).reduce((a, b) => a.expandToInclude(b));
+      place('face-buttons', faceBounds, (scale) => Stack(children: [
+        for (final (id, label, flag, rect) in faceButtons)
+          Positioned(
+            left: (rect.left - faceBounds.left) * scale,
+            top: (rect.top - faceBounds.top) * scale,
+            child: _button(id, label, flag, rect.width * scale),
+          ),
+      ]));
+      final selected = controls.remove(_selectedControl);
+      return Stack(children: [
+        if (widget.grid != _TouchLayoutGrid.none)
+          Positioned.fill(child: IgnorePointer(child: CustomPaint(
+            key: const ValueKey('touch-layout-grid'),
+            painter: _TouchGridPainter(widget.grid,
+              Theme.of(context).colorScheme.onSurface.withValues(alpha: .22)),
+          ))),
+        ...controls.values,
+        if (selected != null) selected,
+      ]);
+    }),
+  );
+}
+
+enum _TouchLayoutGrid {
+  none('None', 0),
+  small('Small', 8),
+  medium('Medium', 16),
+  large('Large', 32);
+
+  const _TouchLayoutGrid(this.label, this.step);
+  final String label;
+  final double step;
+
+  _TouchLayoutGrid get next => values[(index + 1) % values.length];
+
+  int columnsFor(double width) =>
+      this == none ? 0 : 2 * math.max(1, (width / (2 * step)).round());
+
+  double spacingFor(double width) => this == none ? 0 : width / columnsFor(width);
+}
+
+class _TouchGridPainter extends CustomPainter {
+  const _TouchGridPainter(this.grid, this.color);
+
+  final _TouchLayoutGrid grid;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final columns = grid.columnsFor(size.width);
+    if (columns == 0) return;
+    final step = grid.spacingFor(size.width);
+    final line = Paint()
+      ..color = color
+      ..strokeWidth = .75;
+    for (var column = 1; column < columns; column++) {
+      final x = column * step;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), line);
+    }
+    for (var y = step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TouchGridPainter oldDelegate) =>
+      grid != oldDelegate.grid || color != oldDelegate.color;
+}
+
+class TouchControllerSettingsPanel extends StatefulWidget {
+  const TouchControllerSettingsPanel({
+    super.key,
+    required this.settings,
+    required this.display,
+    this.perGame = false,
+    this.onEditorFullscreen,
   });
+
+  final TouchControllerSettings settings;
+  final StreamResolutionSettings display;
+  final bool perGame;
+  final Future<void> Function(bool)? onEditorFullscreen;
+
+  @override
+  State<TouchControllerSettingsPanel> createState() => _TouchControllerSettingsPanelState();
+}
+
+class _TouchControllerSettingsPanelState extends State<TouchControllerSettingsPanel> {
+  bool _saving = false;
+
+  Future<void> _openEditor() async {
+    final fullscreen = widget.onEditorFullscreen;
+    final editor = TouchControllerLayoutEditor(settings: widget.settings, display: widget.display);
+    final route = Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => editor,
+    ));
+    try {
+      await fullscreen?.call(true);
+      await route;
+    } finally {
+      await fullscreen?.call(false);
+    }
+  }
+
+  Future<void> _save(Future<void> Function() update) async {
+    setState(() => _saving = true);
+    try {
+      await update();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the controller setting.')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.settings,
+    builder: (context, _) {
+      final settings = widget.settings;
+      final editable = settings.loaded && !_saving;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ...settingsSeparated([
+        if (widget.perGame)
+          const Text('These on-screen controller settings apply to all games on this device.'),
+        SettingsSwitch(title: 'Enable vibration', description: 'Feel button presses and game rumble on this device.',
+          value: settings.vibration,
+          onChanged: editable ? (value) => _save(() => settings.setVibration(value)) : null),
+        SettingsRow(
+          title: 'Controller layout editor',
+          description: 'Move and resize on-screen controls',
+          trailing: const Icon(Icons.chevron_right),
+          enabled: editable,
+          onTap: _openEditor,
+        ),
+        ]),
+      ]);
+    },
+  );
+}
+
+class TouchControllerLayoutEditor extends StatefulWidget {
+  const TouchControllerLayoutEditor({
+    super.key,
+    required this.settings,
+    required this.display,
+  });
+
+  final TouchControllerSettings settings;
+  final StreamResolutionSettings display;
+
+  @override
+  State<TouchControllerLayoutEditor> createState() => _TouchControllerLayoutEditorState();
+}
+
+class _TouchControllerLayoutEditorState extends State<TouchControllerLayoutEditor> {
+  final _drafts = <DisplayPosture?, TouchControllerLayout>{};
+  DisplayPosture? _posture, _lastActivePosture;
+  bool _saving = false;
+  Alignment _toolbarAlignment = Alignment.center;
+  _TouchLayoutGrid _grid = _TouchLayoutGrid.none;
+  double? _opacityDraft;
+  double get _opacity => _opacityDraft ?? widget.settings.opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _posture = _lastActivePosture = widget.display.activePosture;
+    widget.display.addListener(_displayChanged);
+  }
+
+  void _displayChanged() {
+    final active = widget.display.activePosture;
+    setState(() {
+      if (active != _lastActivePosture) _posture = active;
+      _lastActivePosture = active;
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.display.removeListener(_displayChanged);
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await widget.settings.saveLayouts(_drafts, newOpacity: _opacityDraft);
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the controller layout.')),
+      );
+    }
+  }
+
+  Widget _toolbar(TouchControllerLayout layout) => SafeArea(
+    minimum: const EdgeInsets.all(8),
+    child: LayoutBuilder(builder: (context, viewport) => Align(
+      alignment: _toolbarAlignment,
+      child: Builder(builder: (pillContext) => Material(
+        key: const ValueKey('touch-layout-toolbar'),
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        elevation: 8,
+        borderRadius: BorderRadius.circular(28),
+        clipBehavior: Clip.antiAlias,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            width: math.min(280.0, viewport.maxWidth),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                GestureDetector(
+                  key: const ValueKey('touch-layout-toolbar-handle'),
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: (event) {
+                    final pill = pillContext.size!;
+                    final width = viewport.maxWidth - pill.width;
+                    final height = viewport.maxHeight - pill.height;
+                    final dx = width > 0 ? 2 * event.delta.dx / width : 0.0;
+                    final dy = height > 0 ? 2 * event.delta.dy / height : 0.0;
+                    setState(() => _toolbarAlignment = Alignment(
+                      (_toolbarAlignment.x + dx).clamp(-1.0, 1.0),
+                      (_toolbarAlignment.y + dy).clamp(-1.0, 1.0),
+                    ));
+                  },
+                  child: const Tooltip(
+                    message: 'Drag toolbar',
+                    child: SizedBox(height: 32, child: Icon(Icons.drag_handle)),
+                  ),
+                ),
+                Flexible(child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: FocusTraversalGroup(child: _toolbarOptions(layout)),
+                )),
+              ],
+            ),
+          ),
+        ),
+      )),
+    )),
+  );
+
+  Widget _toolbarOptions(TouchControllerLayout layout) {
+    const rowStyle = ButtonStyle(alignment: AlignmentDirectional.centerStart);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextButton.icon(
+          autofocus: true,
+          onPressed: _saving ? null : () => Navigator.of(context).maybePop(),
+          icon: const BackButtonIcon(),
+          label: const Text('Back'),
+          style: rowStyle,
+        ),
+        if (_posture case final posture?)
+          SegmentedButton<DisplayPosture>(
+            selected: {posture},
+            onSelectionChanged: _saving ? null : (choice) => setState(() => _posture = choice.single),
+            segments: const [
+              ButtonSegment(value: DisplayPosture.folded, label: Text('Folded')),
+              ButtonSegment(value: DisplayPosture.unfolded, label: Text('Unfolded')),
+            ],
+          ),
+        TextButton.icon(
+          key: const ValueKey('touch-layout-grid-mode'),
+          onPressed: _saving ? null : () => setState(() => _grid = _grid.next),
+          icon: const Icon(Icons.grid_on, size: 18),
+          label: Text('Grid: ${_grid.label}'),
+          style: rowStyle,
+        ),
+        ControllerSlider(
+          enabled: !_saving,
+          onAdjust: (delta) => setState(() =>
+              _opacityDraft = (_opacity + delta * .05).clamp(0.0, 1.0)),
+          builder: (context, trackKey) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text('Opacity ${(_opacity * 100).round()}%'),
+              ),
+              FocusTraversalGroup(
+                descendantsAreTraversable: !ControllerNavigation.activeOf(context),
+                child: KeyedSubtree(key: trackKey, child: Slider(
+                  key: const ValueKey('touch-layout-opacity'),
+                  value: _opacity,
+                  divisions: 100,
+                  semanticFormatterCallback: (value) => 'Opacity ${(value * 100).round()}%',
+                  onChanged: _saving ? null : (value) => setState(() => _opacityDraft = value),
+                )),
+              ),
+            ],
+          ),
+        ),
+        Row(children: [
+          Expanded(child: TextButton(
+            onPressed: _saving || layout.isEmpty ? null : () => setState(() => _drafts[_posture] = const {}),
+            child: const Text('Reset to default', textAlign: TextAlign.center),
+          )),
+          const SizedBox(width: 8),
+          Expanded(child: FilledButton(
+            onPressed: _saving ? null : _save,
+            child: const Text('Save layout', textAlign: TextAlign.center),
+          )),
+        ]),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _posture == widget.display.activePosture;
+    final geometry = widget.display.geometryFor(_posture)?.landscape;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final previewInsets = geometry?.hasCutout == true
+        ? EdgeInsets.fromLTRB(geometry!.safeInsets.left / ratio, geometry.safeInsets.top / ratio,
+            geometry.safeInsets.right / ratio, geometry.safeInsets.bottom / ratio)
+        : EdgeInsets.zero;
+    final layout = _drafts[_posture] ?? widget.settings.layoutFor(_posture);
+    final pad = _PlayerVirtualGamepad(
+      key: ValueKey(_posture),
+      safeInsets: active
+          ? MediaQuery.viewPaddingOf(context)
+          : previewInsets,
+      layout: layout,
+      grid: _grid,
+      opacity: _opacity,
+      onEdit: (id, placement) => setState(() {
+        _drafts[_posture] = {...layout, id: placement};
+      }),
+    );
+    final measured = widget.display.sizeFor(_posture);
+    final viewport = MediaQuery.sizeOf(context);
+    final previewSize = measured == null
+        ? Size(viewport.longestSide, viewport.longestSide * 9 / 16)
+        : measured / ratio;
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
+        body: Stack(fit: StackFit.expand, children: [
+          ExcludeFocus(child: IgnorePointer(ignoring: _saving, child: active ? pad : Center(
+            child: FittedBox(fit: BoxFit.contain, child: SizedBox.fromSize(
+              size: previewSize,
+              child: MediaQuery.removePadding(
+                context: context, removeLeft: true, removeRight: true, removeTop: true, removeBottom: true,
+                child: pad,
+              ),
+            )),
+          ))),
+          _toolbar(layout),
+        ]),
+      ),
+    );
+  }
 }
 
 class _PlayerShortcutHint extends StatelessWidget {

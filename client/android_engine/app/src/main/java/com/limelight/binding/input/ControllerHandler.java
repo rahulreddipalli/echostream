@@ -131,13 +131,22 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     private boolean stopped = false;
 
     private final PreferenceConfiguration prefConfig;
+    private final boolean emulateDualShock4;
+    private volatile Boolean echoTouchVibration;
     private short currentControllers, initialControllers;
 
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig) {
+        this(activityContext, conn, gestures, prefConfig, getAttachedControllerMask(activityContext), false);
+    }
+
+    public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures,
+                             PreferenceConfiguration prefConfig, short initialControllers,
+                             boolean emulateDualShock4) {
         this.activityContext = activityContext;
         this.conn = conn;
         this.gestures = gestures;
         this.prefConfig = prefConfig;
+        this.emulateDualShock4 = emulateDualShock4;
         this.deviceVibrator = (Vibrator) activityContext.getSystemService(Context.VIBRATOR_SERVICE);
         this.deviceSensorManager = (SensorManager) activityContext.getSystemService(Context.SENSOR_SERVICE);
         this.inputManager = (InputManager) activityContext.getSystemService(Context.INPUT_SERVICE);
@@ -206,7 +215,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         // its initial InputEvent, we will move these from this set onto the
         // currentControllers set which will allow them to properly unplug
         // if they are removed.
-        initialControllers = getAttachedControllerMask(activityContext);
+        this.initialControllers = initialControllers;
 
         // Register ourselves for input device notifications
         inputManager.registerInputDeviceListener(this, null);
@@ -409,7 +418,25 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
+    public void announceEchoVirtualController() {
+        if (emulateDualShock4) {
+            int buttons = ControllerPacket.UP_FLAG | ControllerPacket.DOWN_FLAG
+                    | ControllerPacket.LEFT_FLAG | ControllerPacket.RIGHT_FLAG
+                    | ControllerPacket.PLAY_FLAG | ControllerPacket.BACK_FLAG
+                    | ControllerPacket.LS_CLK_FLAG | ControllerPacket.RS_CLK_FLAG
+                    | ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG
+                    | ControllerPacket.A_FLAG | ControllerPacket.B_FLAG
+                    | ControllerPacket.X_FLAG | ControllerPacket.Y_FLAG;
+            conn.sendControllerArrivalEvent((byte) 0, getActiveControllerMask(),
+                    MoonBridge.LI_CTYPE_PS, buttons, (short) 0);
+        }
+    }
+
     public static short getAttachedControllerMask(Context context) {
+        return getAttachedControllerMask(context, true);
+    }
+
+    public static short getAttachedControllerMask(Context context, boolean includeOnScreenController) {
         int count = 0;
         short mask = 0;
 
@@ -417,7 +444,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         InputManager im = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
         for (int id : im.getInputDeviceIds()) {
             InputDevice dev = im.getInputDevice(id);
-            if (dev == null) {
+            if (dev == null || (!includeOnScreenController && dev.isVirtual())) {
                 continue;
             }
 
@@ -443,7 +470,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
         }
 
-        if (PreferenceConfiguration.readPreferences(context).onscreenController) {
+        if (includeOnScreenController && PreferenceConfiguration.readPreferences(context).onscreenController) {
             LimeLog.info("Counting OSC gamepad");
             mask |= 1;
         }
@@ -2273,7 +2300,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             // If we didn't find a matching device, it must be the on-screen
             // controls that triggered the rumble. Vibrate the device if
             // the user has requested that behavior.
-            if (!foundMatchingDevice && prefConfig.onscreenController && !prefConfig.onlyL3R3 && prefConfig.vibrateOsc) {
+            boolean touchVibration = echoTouchVibration != null
+                    ? echoTouchVibration : prefConfig.onscreenController && !prefConfig.onlyL3R3 && prefConfig.vibrateOsc;
+            if (!foundMatchingDevice && touchVibration) {
                 rumbleSingleVibrator(deviceVibrator, lowFreqMotor, highFreqMotor);
             }
             else if (foundMatchingDevice && !vibrated && prefConfig.vibrateFallbackToDevice) {
@@ -3013,6 +3042,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         sendControllerInputPacket(defaultContext);
     }
 
+    public void setEchoTouchVibration(boolean enabled) {
+        echoTouchVibration = enabled;
+    }
+
     @Override
     public void reportControllerState(int controllerId, int buttonFlags,
                                       float leftStickX, float leftStickY,
@@ -3400,7 +3433,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
 
             conn.sendControllerArrivalEvent((byte)controllerNumber, getActiveControllerMask(),
-                    reportedType, supportedButtonFlags, capabilities);
+                    emulateDualShock4 ? MoonBridge.LI_CTYPE_PS : reportedType,
+                    supportedButtonFlags, capabilities);
 
             // After reporting arrival to the host, send initial battery state and begin monitoring
             // Might result in stutter in pointer device input. The problem happens within Android framework,
@@ -3506,7 +3540,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
 
             conn.sendControllerArrivalEvent((byte)controllerNumber, getActiveControllerMask(),
-                    type, device.getSupportedButtonFlags(), capabilities);
+                    emulateDualShock4 ? MoonBridge.LI_CTYPE_PS : type,
+                    device.getSupportedButtonFlags(), capabilities);
         }
     }
 }

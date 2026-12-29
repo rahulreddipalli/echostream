@@ -1,4 +1,4 @@
-# Echostream Host experience
+# EchoStream Host experience
 
 The Android launcher uses the pinned Artemis computer manager for LAN discovery, PC records, address resolution and Wake-on-LAN. It authorizes a selected PC using certificate-pinned GameStream server information. The library refresh is separate, so an app-list failure preserves the previous cache and successful sync time. The client stores active selection separately from the order of saved PCs and does not send a wake packet at startup.
 
@@ -6,9 +6,9 @@ New pairings use a client certificate and key specific to that Host in Android a
 
 ## Protocol and platform boundaries
 
-- Wake sends a standard magic packet with the MAC address and routes known to Artemis. It cannot determine if a PC supports waking, and the packet provides no acknowledgement. Remote wake requires a network that forwards the packet or a separately configured relay. Echostream does not provision one.
-- The current PC protocol provides a single published game session. Its server status can indicate a running game without enough catalog information to display its name or picture. Echostream retains a previously known title and portrait when available and otherwise displays a generic running-game label. The Host can reject Resume or Close game for sessions owned by another client.
-- Resume first attempts to bring the existing native player forward. If the player has exited, Echostream checks the Host and uses the existing native launcher in resume-only mode. This prevents replacing a different session or launching a new game from a stale Resume action.
+- Wake sends a standard magic packet with the MAC address and routes known to Artemis. It cannot determine if a PC supports waking, and the packet provides no acknowledgement. Remote wake requires a network that forwards the packet or a separately configured relay. EchoStream does not provision one.
+- The current PC protocol provides a single published game session. Its server status can indicate a running game without enough catalog information to display its name or picture. EchoStream retains a previously known title and portrait when available and otherwise displays a generic running-game label. The Host can reject Resume or Close game for sessions owned by another client.
+- Resume first attempts to bring the existing native player forward. If the player has exited, EchoStream checks the Host and uses the existing native launcher in resume-only mode. This prevents replacing a different session or launching a new game from a stale Resume action.
 - Windows continues to use its configured companion API and external Moonlight player. That path supports a single configured PC and local cache. The companion API does not expose the Android pairing directory or authoritative game status, resume, and closure. The browser remains a simulated demo.
 - Discovery freshness comes from the engine's most recent polling callbacks. A newly loaded saved PC may display Checking while the engine probes it. Controller family detection uses Android vendor/name metadata and standardized gamepad positions. Controllers identifying as generic devices use Xbox glyphs.
 

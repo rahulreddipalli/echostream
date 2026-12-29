@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/demo_settings.dart';
-import 'package:nightshift/demo_settings_inventory.dart';
-import 'package:nightshift/refresh_rate_control.dart';
+import 'package:echostream/demo_settings.dart';
+import 'package:echostream/demo_settings_inventory.dart';
+import 'package:echostream/refresh_rate_control.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> row(List<Map<String, dynamic>> pages, String key) => [

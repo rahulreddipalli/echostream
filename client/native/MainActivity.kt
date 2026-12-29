@@ -1,4 +1,4 @@
-package com.nightshift.gaming
+package com.echostream.client
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -27,12 +27,12 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         controllerNavigation = EchoControllerNavigation(this, flutterEngine.dartExecutor.binaryMessenger)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nightshift/stream")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "echostream/stream")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isEmbedded" -> result.success(false)
                     "openClient", "launch" -> result.error(
-                        "stream_client", "Install the standalone Echostream APK to use streaming.", null)
+                        "stream_client", "Install the standalone EchoStream APK to use streaming.", null)
                     else -> result.notImplemented()
                 }
             }

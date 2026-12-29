@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/artwork.dart' show GameCover;
-import 'package:nightshift/controller_navigation.dart';
-import 'package:nightshift/demo_settings_inventory.dart';
-import 'package:nightshift/main.dart';
-import 'package:nightshift/demo_session.dart';
-import 'package:nightshift/refresh_rate_control.dart';
-import 'package:nightshift/settings_view.dart';
-import 'package:nightshift/stream_resolution.dart';
-import 'package:nightshift/stream_resolution_view.dart';
+import 'package:echostream/artwork.dart' show GameCover;
+import 'package:echostream/controller_navigation.dart';
+import 'package:echostream/demo_settings_inventory.dart';
+import 'package:echostream/main.dart';
+import 'package:echostream/demo_session.dart';
+import 'package:echostream/refresh_rate_control.dart';
+import 'package:echostream/settings_view.dart';
+import 'package:echostream/stream_resolution.dart';
+import 'package:echostream/stream_resolution_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
@@ -17,7 +17,7 @@ import 'catalog_fixture.dart';
 Future<void> _controllerEvent(WidgetTester tester, String button, bool down,
     {String source = 'test-pad'}) async {
   await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'nightshift/controller',
+      'echostream/controller',
       const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
         'button': button,
         'source': source,
@@ -84,7 +84,7 @@ void main() {
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'nightshift/controller',
+      'echostream/controller',
       const StandardMethodCodec()
           .encodeMethodCall(const MethodCall('physicalController', 'generic')),
       (_) {},
@@ -95,6 +95,11 @@ void main() {
     await tester.ensureVisible(controller);
     await tester.tap(controller);
     await tester.pumpAndSettle();
+    expect(find.text('Physical controller'), findsOneWidget);
+    expect(find.text('On-screen controller'), findsOneWidget);
+    expect(find.text('Adjust analog stick deadzone'), findsNothing);
+    await tester.tap(find.text('Controller profile'));
+    await tester.pumpAndSettle();
 
     final profile = find.byType(SegmentedButton<ControllerLayout>);
     final toggle = find.descendant(
@@ -104,7 +109,7 @@ void main() {
       ),
       matching: find.byType(Switch),
     );
-    expect(find.text('Layout profile'), findsOneWidget);
+    expect(profile, findsOneWidget);
     expect(find.text('EchoController (Generic) Connected'), findsOneWidget);
     expect(tester.widget<SegmentedButton<ControllerLayout>>(profile).selected,
         {ControllerLayout.auto});
@@ -138,7 +143,7 @@ void main() {
       ('xbox', ControllerLayout.xbox, 'Xbox'),
     ]) {
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'nightshift/controller',
+        'echostream/controller',
         const StandardMethodCodec().encodeMethodCall(MethodCall('physicalController', family)),
         (_) {},
       );
@@ -152,7 +157,7 @@ void main() {
     }
     expect(prefs.getString('echo.controllerLayout'), 'auto');
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'nightshift/controller',
+      'echostream/controller',
       const StandardMethodCodec().encodeMethodCall(
           const MethodCall('physicalController', false)),
       (_) {},
@@ -161,6 +166,55 @@ void main() {
     expect(find.text('No controller connected'), findsOneWidget);
     expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)),
         ControllerLayout.xbox);
+
+    await tester.tap(find.byTooltip('Back to Controller'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Physical controller'));
+    await tester.pumpAndSettle();
+    expect(find.text('Adjust analog stick deadzone'), findsOneWidget);
+    expect(find.text('Change opacity'), findsNothing);
+    final advanced = find.text('Advanced settings');
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    expect(find.text('Emulate gamepad motion sensor support'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Adjust analog stick deadzone'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('On-screen controller'));
+    await tester.pumpAndSettle();
+    expect(find.text('Change opacity'), findsNothing);
+    expect(find.text('Enable vibration'), findsOneWidget);
+    expect(find.text('Show Guide Button'), findsNothing);
+    expect(find.text('Adjust analog stick deadzone'), findsNothing);
+    const streamChannel = MethodChannel('echostream/stream');
+    final fullscreen = <bool>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(streamChannel, (call) async {
+      if (call.method == 'setPlayerFullscreen') {
+        fullscreen.add(call.arguments['fullscreen'] as bool);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(streamChannel, null));
+    await tester.tap(find.text('Controller layout editor'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset to default'), findsOneWidget);
+    expect(find.text('Save layout'), findsOneWidget);
+    expect(find.byKey(const ValueKey('touch-layout-opacity')), findsOneWidget);
+    expect(fullscreen, [true]);
+    final dpad = find.byKey(const ValueKey('edit-touch-control-dpad'));
+    final position = tester.getRect(dpad);
+    await _button(tester, 'down');
+    await _button(tester, 'a');
+    expect(find.text('Grid: Small'), findsOneWidget);
+    expect(tester.getRect(dpad), position);
+    expect(find.byKey(const ValueKey('resize-touch-control-dpad')), findsNothing);
+    await _button(tester, 'b');
+    expect(find.text('Enable vibration'), findsOneWidget);
+    expect(fullscreen, [true, false]);
   });
 
   testWidgets('Library shortcuts fit beside Sort only in controller mode',
@@ -249,7 +303,7 @@ void main() {
 
     Future<void> connect(String family) async {
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'nightshift/controller',
+        'echostream/controller',
         const StandardMethodCodec()
             .encodeMethodCall(MethodCall('physicalController', family)),
         (_) {},
@@ -626,7 +680,7 @@ void main() {
 
   testWidgets('Controller Host shortcut resumes directly with reduced motion', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    const stream = MethodChannel('nightshift/stream');
+    const stream = MethodChannel('echostream/stream');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(stream, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(stream, null));
@@ -692,7 +746,7 @@ void main() {
       addTearDown(
           tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
       final stream = tester.binding.defaultBinaryMessenger;
-      const channel = MethodChannel('nightshift/stream');
+      const channel = MethodChannel('echostream/stream');
       stream.setMockMethodCallHandler(channel, (_) async => null);
       addTearDown(() => stream.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));

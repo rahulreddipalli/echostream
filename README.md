@@ -1,24 +1,24 @@
-# Nightshift — Origin & Echo
+# EchoStream
 
 **Your hardware. Your library. Available even while the host sleeps.**
 
-A personal cloud gaming launcher for Android and Windows. Nightshift is a distinct library UI for Apollo-powered personal cloud gaming. Echo Android embeds the open-source Artemis streaming engine; Echo Windows uses a compatible installed Moonlight desktop client.
+A personal cloud gaming launcher for Android and Windows. EchoStream Host handles pairing, library publishing, and streaming on Windows. EchoStream Android embeds its streaming client. EchoStream Windows uses a compatible installed Moonlight desktop client.
 
-## Echo 0.6 — integrated streaming settings
+## EchoStream 0.6 — integrated streaming settings
 
-The Android Settings tab now renders the real engine preferences directly in Echo. All lists use inline radio choices, sliders provide in-place numeric entry, and custom resolution, refresh rate and bitrate are merged with their primary controls. Advanced pages remain separate; Demo mode is on the settings hub. Engine preference keys and validation are preserved.
+The Android Settings tab now renders the real engine preferences directly in EchoStream. All lists use inline radio choices, sliders provide in-place numeric entry, and custom resolution, refresh rate and bitrate are merged with their primary controls. Advanced pages remain separate; Demo mode is on the settings hub. Engine preference keys and validation are preserved.
 
-## Echo 0.5 — unified Android Origin directory
+## EchoStream 0.5 — unified Android Origin directory
 
-0.5.1 refreshes inherited engine language, host-capability descriptions and update links with Echo branding. Diagnostics sharing no longer pre-fills an upstream email recipient. Upstream documentation and licensing remain attributed.
+0.5.1 refreshes inherited engine language, host-capability descriptions and update links with EchoStream branding. Diagnostics sharing no longer pre-fills an upstream email recipient. Upstream documentation and licensing remain attributed.
 
-**Origin** is the Python host; **Echo** is the Android/Windows client. The streaming stack remains Apollo/Artemis (or compatible Moonlight desktop).
+**EchoStream** is the Android and Windows client. **EchoStream Host** is the Windows streaming host. The optional Python companion supports the Windows client prototype and legacy host automation.
 
-Echo starts in safe demo mode until a real Origin is configured. Explore a sample library of real Steam titles with artwork and metadata resolved on demand, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo wake and launch actions never contact or control a host. Steam metadata and artwork are public and require no Steam account. An optional SteamGridDB API key in Settings → Artwork enables additional art sources. Echo keeps the key in secure storage and caches previously viewed metadata and artwork for offline use. On Android, the Origin page automatically discovers LAN PCs and lists previously paired PCs even when offline. Playable game lists are retrieved using the existing native paired client credentials and cached per PC; no external companion API is needed for this path. The browser build is deliberately demo-only. On Android, Settings opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. Echo shows the streaming settings supported by the device. Choose a discovered PC on the Origin page, enter Echo’s PIN on your PC, and select its library. Forget removes the local entry and pin; revoke host permissions in Apollo separately if required. Settings contains preferences only. Native Artemis settings and playback share one app, database and preference store.
+EchoStream starts in safe demo mode until a real Origin is configured. Explore a sample library of real Steam titles with artwork and metadata resolved on demand, favourites, search, recent sorting, game details, simulated wake/launch, and the Origin panel. Simulated demo wake and launch actions never contact or control a host. Steam metadata and artwork are public and require no Steam account. An optional SteamGridDB API key in Settings → Artwork enables additional art sources. EchoStream keeps the key in secure storage and caches previously viewed metadata and artwork for offline use. On Android, the Origin page automatically discovers LAN PCs and lists previously paired PCs even when offline. Playable game lists are retrieved using the existing native paired client credentials and cached per PC; no external companion API is needed for this path. The browser build is deliberately demo-only. On Android, Settings opens the integrated settings hub even without Origin configured. Eight categories each have a dedicated basic page and a separate Advanced settings page; toolbar and system Back return to basic, then the hub. EchoStream shows the streaming settings supported by the device. Choose a discovered PC on the Origin page, enter EchoStream’s PIN on your PC, and select its library. Forget removes the local entry and pin; revoke host permissions in Apollo separately if required. Settings contains preferences only. Native Artemis settings and playback share one app, database and preference store.
 
 ### Android installation
 
-Download the raw `Nightshift-Echo.apk` from the [GitHub Releases](https://github.com/rahulreddipalli/nightshift/releases) Android preview. No ZIP extraction, Flutter SDK or PC is required. This preview targets 64-bit ARM Android 7.0+ (non-root) and is intended for local testing. The package ID is now com.nightshift.echo; it installs independently of both Artemis and the old Echo preview. Pair your PC again inside the new app; existing settings are not imported. Android may ask for permission to install from your browser. The CI-generated debug signing identity may change between preview builds, requiring uninstall/reinstall; use test settings and do not rely on it for durable app data.
+Download `EchoStream.apk` from the [Android preview releases](https://github.com/rahulreddipalli/echostream/releases). The preview targets 64-bit ARM devices on Android 7.0 or newer. The new package ID, `com.echostream.client`, installs alongside previous previews and starts with its own settings and pairings. Android may ask for permission to install from your browser. The CI debug signing key can change between preview builds, which may require reinstalling a preview.
 
 GitHub Actions builds Android, Windows and a **web-demo artifact from the same Flutter UI**. Download the artifacts from the latest successful Check run. For local browser testing after bootstrap: `flutter run -d chrome`. The web artifact is a static Flutter build; serve its extracted directory over HTTP (e.g. `python -m http.server 8080`) rather than opening index.html directly.
 
@@ -32,13 +32,15 @@ GitHub Actions builds Android, Windows and a **web-demo artifact from the same F
 - Local-only Apollo connect/disconnect event API, grace period, reconnect cancellation and conservative input guard.
 - Optional locally configured mode-change commands. Automatic sleep is **off** until hardware validation.
 
-Not yet tested on real Windows/Android hardware. The Android engine is built into the release APK, not emulated in Flutter. Global stream settings now use the Echo category navigation with native preference widgets. The native profile editor, pairing and connection screens retain their upstream presentation. There is no guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The native connection UI or a Windows desktop may appear during slow game launches. The plan for these is in [Hardware validation](docs/hardware.md).
+Not yet tested on real Windows/Android hardware. The Android engine is built into the release APK, not emulated in Flutter. Global stream settings now use the EchoStream category navigation with native preference widgets. The native profile editor, pairing and connection screens retain their upstream presentation. There is no guaranteed dark resume, automatic local display restoration, or built-in RGB integration in this version. The native connection UI or a Windows desktop may appear during slow game launches. The plan for these is in [Hardware validation](docs/hardware.md).
 
-## Host (Windows 11, RTX 5090)
+## EchoStream Host for Windows
 
-The [Echostream Host desktop preview](host/desktop/README.md) is the new Windows UI for pairing and publishing installed Steam games to Echo. Its [native catalog engine](host/engine/README.md) uses the existing Apollo-compatible discovery, pairing, and library protocol.
+The [EchoStream Host desktop app](host/desktop/README.md) pairs EchoStream clients, publishes installed Steam games, and streams them to the client. The app bundles the [native engine built from this repository](host/engine/README.md).
 
-The current Python Origin companion is a prototype, not yet an Apollo fork. Android 0.5 uses direct Apollo-compatible discovery, pairing, library requests and playback. The companion API remains available for the Windows prototype and future integrated host automation.
+### Legacy Python Origin companion
+
+The optional Python companion serves the Windows client prototype and standalone host automation. The following instructions apply to that companion.
 
 Prerequisites: Apollo already installed; applications published in its UI; Python 3.12; Windows user logged in; Ethernet with S3 Wake-on-LAN configured. Use a static DHCP reservation for the host.
 
@@ -48,17 +50,17 @@ From PowerShell:
 cd host
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m nightshift.setup --apps "C:\Path\To\Apollo\config\apps.json" --name "Exact name shown in Artemis" --address "192.168.1.50" --mac "00:11:22:33:44:55"
-.\.venv\Scripts\python.exe -m nightshift.server
+.\.venv\Scripts\python.exe -m echostream_companion.setup --apps "C:\Path\To\Apollo\config\apps.json" --name "Exact name shown in Artemis" --address "192.168.1.50" --mac "00:11:22:33:44:55"
+.\.venv\Scripts\python.exe -m echostream_companion.server
 ```
 
 Replace the sample address, MAC, and path. You can use `--artwork-root "C:\Path\To\Apollo\assets"` for an additional trusted directory; repeat it for other directories. The host only exports image data from configured roots and never exposes app commands or credentials. Optionally pass `--uuid` with the actual Apollo host UUID. Otherwise Android uses the paired host's name.
 
-The setup command prints the URL, bearer access token, SHA-256 certificate fingerprint and MAC. Copy these into Nightshift over a private channel. Keep `host/config.json`, `host/config.pem` and `host/config.key` private. The token is a shared read-only library credential, not a Windows password or a replacement for Artemis/Apollo pairing.
+The setup command prints the URL, bearer access token, SHA-256 certificate fingerprint and MAC. Copy these into EchoStream over a private channel. Keep `host/config.json`, `host/config.pem` and `host/config.key` private. The token is a shared read-only library credential, not a Windows password or a replacement for Artemis/Apollo pairing.
 
 Allow TCP 8765 on the Windows firewall **only for your trusted LAN/private subnet**. Do not port-forward it. Internet use would require a private VPN plus a separate Wake-on-LAN relay. Restrict generated key/config files with Windows ACLs to the logged-in user; the setup tool's chmod is not equivalent to NTFS ACL enforcement.
 
-Pair Echo Android from the Origin page, and pair the Windows desktop streaming client separately, using Apollo in the normal way. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
+Pair EchoStream Android from the Origin page, and pair the Windows desktop streaming client separately, using Apollo in the normal way. Apollo manages stream permissions, resolution, HDR, HEVC and game launch. For newly paired clients, enable required launch/input permissions in Apollo.
 
 ## Client
 
@@ -79,38 +81,38 @@ The bootstrap produces standard Android and Windows build scaffolding, then inst
 flutter build windows --release
 ```
 
-The standalone Flutter Android bootstrap is retained for development of the library UI. The integrated APK builds the Flutter UI into the native streaming app in [client/android_engine](client/android_engine/UPSTREAM.md). That directory includes the native dependency sources and Echo's Android integration. The APK uses a debug signing identity.
+The standalone Flutter Android bootstrap is retained for development of the library UI. The integrated APK builds the Flutter UI into the native streaming app in [client/android_engine](client/android_engine/UPSTREAM.md). That directory includes the native dependency sources and EchoStream's Android integration. The APK uses a debug signing identity.
 
 To build the integrated APK, install Flutter, Python 3, Java 17, Android SDK platform 36 and NDK 27.0.12077973. Run from the repository root:
 
 ```sh
-python client/embedded/build.py --output Nightshift-Echo.apk
+python client/embedded/build.py --output EchoStream.apk
 ```
 
 The build creates a temporary Flutter module. Pass `--module` with a new directory to keep it for inspection. The release source archive has the same layout and uses the same command. The Android SDK and ordinary Flutter and Gradle dependencies are still required. See [Android integration](client/embedded/README.md).
 
-On Windows, open Origin and enter the companion host details. On Android, select or pair a PC from the Origin directory instead. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from Echo Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
+On Windows, open Origin and enter the companion host details. On Android, select or pair a PC from the Origin directory instead. On Windows set the path to your installed desktop streaming client if different from the default. Pair your client and choose **4K60 HEVC 100 Mbps** or **4K120 HEVC 150 Mbps** if supported by your device and network from EchoStream Android’s integrated streaming preferences or Moonlight on Windows. Set Apollo's virtual-display preference for the paired client. Refresh once while the host is awake; later the library stays available offline. On your LAN, tap a game to wake the host and start the stream. Existing game names and artwork are sourced from Apollo, not an external artwork service.
 
 ## Apollo lifecycle integration
 
-In Apollo's client-specific connect/resume and disconnect/pause commands, configure these separately for each exclusive trusted streaming client. Use absolute paths to the virtualenv Python executable, host directory and config. The hook is local-only; the user account must be able to read the config. Run both in the same Windows interactive user session as Nightshift.
+In Apollo's client-specific connect/resume and disconnect/pause commands, configure these separately for each exclusive trusted streaming client. Use absolute paths to the virtualenv Python executable, host directory and config. The hook is local-only; the user account must be able to read the config. Run both in the same Windows interactive user session as EchoStream.
 
 ```
-"C:\Nightshift\host\.venv\Scripts\python.exe" -m nightshift.hook connect phone --config "C:\Nightshift\host\config.json"
-"C:\Nightshift\host\.venv\Scripts\python.exe" -m nightshift.hook disconnect phone --config "C:\Nightshift\host\config.json"
+"C:\EchoStream\host\.venv\Scripts\python.exe" -m echostream_companion.hook connect phone --config "C:\EchoStream\host\config.json"
+"C:\EchoStream\host\.venv\Scripts\python.exe" -m echostream_companion.hook disconnect phone --config "C:\EchoStream\host\config.json"
 ```
 
-Set working directory to `C:\Nightshift\host` (or install the host package into that venv; see alternative below). Use a different identifier (e.g. `velka`) for each client. Do not count the same connection twice. If your Apollo version does not expose reliable connect/disconnect hooks, **leave auto_sleep disabled**. Built-in Virtual Display app may skip scripts; use published games. For convenience, set `PYTHONPATH=C:\Nightshift\host` in your interactive environment, or create a local `.cmd` wrapper that changes directory before invoking the hook.
+Set working directory to `C:\EchoStream\host` (or install the host package into that venv; see alternative below). Use a different identifier (e.g. `velka`) for each client. Do not count the same connection twice. If your Apollo version does not expose reliable connect/disconnect hooks, **leave auto_sleep disabled**. Built-in Virtual Display app may skip scripts; use published games. For convenience, set `PYTHONPATH=C:\EchoStream\host` in your interactive environment, or create a local `.cmd` wrapper that changes directory before invoking the hook.
 
-A manual local override can run `python -m nightshift.hook local --config ...` from the host directory. Create a desktop shortcut and global shortcut key to that command. It cancels pending sleep. Local input after a stream disconnect is conservatively treated as physical use (remote input can also cancel it).
+A manual local override can run `python -m echostream_companion.hook local --config ...` from the host directory. Create a desktop shortcut and global shortcut key to that command. It cancels pending sleep. Local input after a stream disconnect is conservatively treated as physical use (remote input can also cancel it).
 
-For optional sleep, first verify real events and the grace period in logs; then set `auto_sleep` to `true` in local JSON and restart Nightshift. Any active known streaming client cancels sleep; a new input event during the grace period cancels it. Only run this if all streams are covered by hooks. The host starts in local mode; a restart or unexpected missing hook fails safe (no automatic sleep). A connection storm, missed event, other software, race or an untracked stream can still break assumptions. Keep sleep off until tested.
+For optional sleep, first verify real events and the grace period in logs; then set `auto_sleep` to `true` in local JSON and restart EchoStream. Any active known streaming client cancels sleep; a new input event during the grace period cancels it. Only run this if all streams are covered by hooks. The host starts in local mode; a restart or unexpected missing hook fails safe (no automatic sleep). A connection storm, missed event, other software, race or an untracked stream can still break assumptions. Keep sleep off until tested.
 
 Run in the logged-in account (Task Scheduler: at logon, run only when user logged on, working directory host). Do not enable Windows automatic login just to make this demo work: that is a separate physical-security tradeoff.
 
 ## Licensing
 
-Echo client code is licensed under [GPLv3](client/LICENSE.txt); see [client notices](client/NOTICE.md) and [embedded engine credits](client/embedded/README.md). Origin is a separate program and is not relicensed by this integration.
+EchoStream client code is licensed under [GPLv3](client/LICENSE.txt); see [client notices](client/NOTICE.md) and [embedded engine credits](client/embedded/README.md). Origin is a separate program and is not relicensed by this integration.
 
 ## Open source interfaces
 
@@ -121,7 +123,7 @@ Echo client code is licensed under [GPLv3](client/LICENSE.txt); see [client noti
 - [Moonlight Qt](https://github.com/moonlight-stream/moonlight-qt/issues/1134) documents direct stream launch CLI in project discussion.
 - [Corsair iCUE Python SDK](https://github.com/CorsairOfficial/cue-sdk-python) for later RGB controller integration.
 
-Nightshift is independent orchestration code, calls the installed applications, and doesn't bundle their code. If a desktop fork no longer supports the Moonlight-compatible CLI, use the official compatible build or adapt the launcher command.
+EchoStream is independent orchestration code, calls the installed applications, and doesn't bundle their code. If a desktop fork no longer supports the Moonlight-compatible CLI, use the official compatible build or adapt the launcher command.
 
 ## Tests
 

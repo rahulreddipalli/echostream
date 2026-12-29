@@ -27,6 +27,34 @@ const _icons = <String, IconData>{
   'diagnostics': Icons.analytics_outlined,
 };
 
+const _controllerCategory = 'controller';
+
+enum _ControllerSection {
+  profile('Controller profile', Icons.tune),
+  physical('Physical controller', Icons.sports_esports_outlined),
+  onScreen('On-screen controller', Icons.touch_app_outlined);
+
+  const _ControllerSection(this.title, this.icon);
+  final String title;
+  final IconData icon;
+
+  String get route => '$_controllerCategory/$name';
+
+  bool contains(Map<String, dynamic> row) {
+    const onScreenKeys = {
+      'seekbar_osc_opacity',
+      'checkbox_vibrate_osc',
+      'checkbox_show_guide_button',
+      'option_reset_osc_preference',
+    };
+    return switch (this) {
+      profile => false,
+      physical => !onScreenKeys.contains(row['key']),
+      onScreen => onScreenKeys.contains(row['key']),
+    };
+  }
+}
+
 /// Per-library-session controller position for the settings pages of one profile.
 class SettingsNavigationMemory {
   final _scroll = PageStorageBucket();
@@ -39,6 +67,7 @@ class EchoSettingsView extends StatefulWidget {
   final String? gameName;
   final SettingsNavigationMemory? navigationMemory;
   final Widget? artworkSettings;
+  final Widget? onScreenControllerSettings;
   final VoidCallback? onDemoControls;
   final Widget Function(ResolutionChoice? legacy, bool inherit)? resolutionPage;
   final Future<SettingsRows> Function()? reset;
@@ -48,7 +77,8 @@ class EchoSettingsView extends StatefulWidget {
   final Future<SettingsRows> Function(String key) action;
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
-    this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.onDemoControls, this.resolutionPage, this.useToolbar = false});
+    this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.onScreenControllerSettings,
+    this.onDemoControls, this.resolutionPage, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -88,7 +118,13 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     });
   }
 
-  void back() => open(advanced ? category : null, backwards: true);
+  void back() => open(
+    advanced ? category : _controllerSection == null ? null : _controllerCategory,
+    backwards: true,
+  );
+
+  _ControllerSection? get _controllerSection =>
+      _ControllerSection.values.where((section) => section.route == category).firstOrNull;
   Future<bool> mutate(Future<SettingsRows> Function() operation) async {
     if (saving) return false;
     setState(() { saving = true; error = null; });
@@ -113,16 +149,26 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
 
   @override Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    Map<String, dynamic>? selected;
-    for (final page in pages) {
-      if (page['id'] == category) selected = page;
-    }
+    final section = _controllerSection;
+    final pageId = section == null ? category : _controllerCategory;
+    final selected = pages.where((page) => page['id'] == pageId).firstOrNull;
     final hub = selected == null;
+    final controllerMenu = !hub && category == _controllerCategory;
+    final controllerRows = controllerMenu
+        ? [..._maps(selected['basic']), ..._maps(selected['advanced'])]
+        : const <Map<String, dynamic>>[];
+    final controllerSections = widget.gameName == null
+        ? _ControllerSection.values
+        : _ControllerSection.values.where(
+            (entry) => controllerRows.any(entry.contains)).toList();
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic'])
-        .where((row) => row['key'] != 'list_languages').toList();
-    final hasAdvanced = _maps(selected?['advanced']).isNotEmpty;
+        .where((row) => row['key'] != 'list_languages' && (section?.contains(row) ?? true)).toList();
+    final hasAdvanced = _maps(selected?['advanced']).any((row) => section?.contains(row) ?? true);
     final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
-    final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : _str(selected['title']);
+    final pageTitle = section?.title ?? _str(selected?['title']);
+    final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : pageTitle;
+    final backLabel = hub ? 'Back' : advanced ? 'Back to category' :
+        section != null ? 'Back to Controller' : 'Back to settings';
     final menu = (category, advanced);
     final content = _SettingsFocusPage(
       key: PageStorageKey(menu),
@@ -134,7 +180,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           if (!widget.useToolbar) ...[
             Row(children: [
               if (!hub) ...[
-                IconButton(tooltip: advanced ? 'Back to category' : 'Back to settings',
+                IconButton(tooltip: backLabel,
                   onPressed: saving ? null : back, icon: const Icon(Icons.arrow_back_rounded)),
                 const SizedBox(width: 4),
               ],
@@ -143,7 +189,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                 child: CircularProgressIndicator(strokeWidth: 2)),
             ]),
             if (!hub && advanced) Padding(padding: const EdgeInsets.only(left: 52, top: 3),
-              child: Text(_str(selected['title']), style: TextStyle(color: colors.onSurfaceVariant))),
+              child: Text(pageTitle, style: TextStyle(color: colors.onSurfaceVariant))),
             const SizedBox(height: 18),
           ],
           if (error != null) Row(children: [
@@ -179,10 +225,16 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
                   onTap: widget.onDemoControls),
               ],
             const SizedBox(height: 16),
-            if (widget.gameName == null) Text('Echostream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
-          ] else ...settingsSeparated([
-            if (!advanced && category == 'controller' && widget.gameName == null)
+            if (widget.gameName == null) Text('EchoStream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
+          ] else if (controllerMenu) ...settingsSeparated([
+            for (final entry in controllerSections)
+              routeTile(entry.icon, entry.title, '', () => open(entry.route)),
+          ]) else ...settingsSeparated([
+            if (section == _ControllerSection.profile)
               const _ControllerLayoutSettings(),
+            if (section == _ControllerSection.onScreen && widget.onScreenControllerSettings != null)
+              widget.onScreenControllerSettings!
+            else
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
                 widget.resolutionPage!(
@@ -213,8 +265,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
           ]),
         ])],
       ));
-    final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
-    final subtitle = hub ? widget.gameName : advanced ? _str(selected['title']) : null;
+    final subtitle = hub ? widget.gameName : advanced ? pageTitle : null;
     void goBack() {
       if (saving) return;
       if (hub) {
@@ -233,10 +284,12 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             _ => 0,
           };
           if (step == 0) return null;
-          final index = pages.indexWhere((page) => page['id'] == category);
+          final index = pages.indexWhere((page) => page['id'] == pageId);
           final next = index + step;
           if (next >= 0 && next < pages.length) {
-            open(_str(pages[next]['id']), advancedPage: advanced && _maps(pages[next]['advanced']).isNotEmpty);
+            final nextPage = pages[next];
+            open(_str(nextPage['id']), advancedPage: advanced &&
+                nextPage['id'] != _controllerCategory && _maps(nextPage['advanced']).isNotEmpty);
           }
           return null;
         }),
@@ -344,8 +397,6 @@ class _ControllerLayoutSettings extends StatelessWidget {
         ? ControllerNavigation.connectedFamilyOf(context) ?? effectiveLayout.family!
         : effectiveLayout.family!;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SizedBox(height: SettingsStyle.headingGap),
-      Text('Layout profile', style: SettingsStyle.heading(context)),
       const SizedBox(height: SettingsStyle.headingGap),
       SizedBox(width: double.infinity, child: SegmentedButton<ControllerLayout>(
         showSelectedIcon: false,

@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/controller_navigation.dart';
-import 'package:nightshift/echo_material.dart';
-import 'package:nightshift/host_panel.dart';
-import 'package:nightshift/main.dart';
-import 'package:nightshift/models.dart';
+import 'package:echostream/controller_navigation.dart';
+import 'package:echostream/echo_material.dart';
+import 'package:echostream/host_panel.dart';
+import 'package:echostream/main.dart';
+import 'package:echostream/models.dart';
 
 OriginHost pc(String id, String name,
         {bool saved = true, String state = 'online'}) =>
@@ -42,7 +42,7 @@ Future<void> controller(WidgetTester tester, String button,
     {String family = 'xbox'}) async {
   for (final down in [true, false]) {
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'nightshift/controller',
+      'echostream/controller',
       const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
         'button': button,
         'source': 'test-controller',

@@ -50,23 +50,23 @@ public class ShortcutTrampoline extends AppCompatActivity {
     private void echoStartActivities(Intent[] intents) {
         try {
             startActivities(intents);
-            if (com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))
+            if (com.echostream.client.EchoLaunch.isCinematic(getIntent()))
                 overridePendingTransition(0, 0);
             echoHandedOff = true;
         } catch (RuntimeException error) {
-            if (!com.nightshift.gaming.EchoLaunch.isManaged(this)) throw error;
-            com.nightshift.gaming.EchoLaunch.report(this, "failed", "Could not open the streaming player.");
+            if (!com.echostream.client.EchoLaunch.isManaged(this)) throw error;
+            com.echostream.client.EchoLaunch.report(this, "failed", "Could not open the streaming player.");
         }
     }
 
     private void echoStartupError(String title, String message, boolean finishAfterDismiss) {
-        com.nightshift.gaming.EchoLaunch.report(this, "failed", message);
+        com.echostream.client.EchoLaunch.report(this, "failed", message);
         Dialog.displayDialog(this, title, message, finishAfterDismiss);
     }
 
     @Override protected void onDestroy() {
         if (!echoHandedOff && !isChangingConfigurations())
-            com.nightshift.gaming.EchoLaunch.report(this, "cancelled", null);
+            com.echostream.client.EchoLaunch.report(this, "cancelled", null);
         super.onDestroy();
     }
 
@@ -378,7 +378,7 @@ public class ShortcutTrampoline extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        com.nightshift.gaming.EchoLaunch.coverWindow(this);
+        com.echostream.client.EchoLaunch.coverWindow(this);
 
         prefConfig = PreferenceConfiguration.readPreferences(this);
 
@@ -530,7 +530,7 @@ public class ShortcutTrampoline extends AppCompatActivity {
         bindService(new Intent(this, ComputerManagerService.class), serviceConnection,
                 Service.BIND_AUTO_CREATE);
 
-        if (!com.nightshift.gaming.EchoLaunch.isCinematic(getIntent()))
+        if (!com.echostream.client.EchoLaunch.isCinematic(getIntent()))
             blockingLoadSpinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
                 getResources().getString(R.string.applist_connect_msg), true);
     }

@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nightshift/main.dart';
-import 'package:nightshift/core.dart';
-import 'package:nightshift/demo_session.dart';
+import 'package:echostream/main.dart';
+import 'package:echostream/core.dart';
+import 'package:echostream/demo_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_fixture.dart';
 
-const stream = MethodChannel('nightshift/stream');
+const stream = MethodChannel('echostream/stream');
 
 Map<String, dynamic> library(String title) => {
       'host_uuid': 'pc',
@@ -77,9 +77,9 @@ TestStorage setup(WidgetTester tester) {
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(
-      const MethodChannel('nightshift/playback'), (_) async => null);
+      const MethodChannel('echostream/playback'), (_) async => null);
   messenger.setMockMethodCallHandler(
-      const MethodChannel('nightshift/resolution-display'), (_) async => null);
+      const MethodChannel('echostream/resolution-display'), (_) async => null);
   return TestStorage();
 }
 
@@ -92,24 +92,26 @@ Future<void> flush(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Selecting an offline PC browses its cache until an explicit wake launch',
+  testWidgets('Game details share the selected PC wake cooldown and launch only when connected',
       (tester) async {
     final storage = setup(tester)..selected = null;
-    final wake = Completer<void>();
     final commands = <String>[];
+    var online = false;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
         (call) async {
       switch (call.method) {
         case 'originSnapshot':
-          return snapshot();
+          return snapshot(online: online);
         case 'originWake':
           commands.add(call.method);
-          await wake.future;
           return null;
         case 'originProbe':
-        case 'originLibrary':
+        case 'launch':
           commands.add(call.method);
           return null;
+        case 'originLibrary':
+          commands.add(call.method);
+          return library('Cached game');
         default:
           return null;
       }
@@ -140,13 +142,34 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cached game'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Launch'));
+    expect(find.text('Launch'), findsNothing);
+    await tester.tap(find.text('Wake up PC'));
     await tester.pump();
-    expect(find.text('Waking host…'), findsOneWidget);
+    expect(find.text('Waking PC · 10s'), findsOneWidget);
+    expect(tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Waking PC · 10s')).onPressed, isNull);
     expect(commands, ['originWake']);
+
+    await tester.tap(find.byKey(const ValueKey('game-back-to-library')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('origin-bubble')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Waking PC · 10s'), findsOneWidget);
+    expect(find.byTooltip('Wake PC'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cached game'));
+    await tester.pumpAndSettle();
+    expect(commands, ['originWake']);
+    expect(find.text('Wake up PC'), findsNothing);
+
+    online = true;
+    await tester.pump(const Duration(seconds: 2));
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Launch'), findsOneWidget);
+    expect(commands, ['originWake', 'originProbe', 'originLibrary']);
     await tester.pumpWidget(const SizedBox());
-    wake.complete();
-    await tester.pump();
   });
 
   testWidgets('Pull refresh reports changes to the full published library',
@@ -214,7 +237,7 @@ void main() {
         (tester) async {
       final storage = setup(tester);
       final messenger = tester.binding.defaultBinaryMessenger;
-      const player = MethodChannel('nightshift/embedded_player');
+      const player = MethodChannel('echostream/embedded_player');
       final close = Completer<void>();
       var started = false;
       var hostReady = false;
@@ -303,6 +326,12 @@ void main() {
         gameFocused = false;
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
+        expect(find.text('Game not in focus'), findsNothing);
+        expect(inputModes.last, 'blocked');
+        for (var i = 0; i < 2; i++) {
+          await tester.pump(const Duration(milliseconds: 450));
+          await tester.pumpAndSettle();
+        }
         expect(find.text('Game not in focus'), findsOneWidget);
         expect(find.text('Steam'), findsOneWidget);
         expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
@@ -324,6 +353,14 @@ void main() {
         return;
       }
       if (outcome != 'Echo close') {
+        if (outcome == 'in-game exit') {
+          gameFocused = false;
+          await tester.pump(const Duration(milliseconds: 450));
+          await tester.pump();
+          expect(inputModes.last, 'blocked');
+          expect(find.text('Game not in focus'), findsNothing);
+          expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
+        }
         streamEnded = true;
         await messenger.handlePlatformMessage(
           player.name,
@@ -335,6 +372,7 @@ void main() {
           (_) {},
         );
         await tester.pump();
+        expect(find.text('Game not in focus'), findsNothing);
         expect(find.text('The stream disconnected (-1).'), findsNothing);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump();

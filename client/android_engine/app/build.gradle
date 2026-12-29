@@ -28,9 +28,9 @@ android {
         nonRoot_game {
             resValue "string",
                     "obtainium_app_url",
-                    "https://github.com/rahulreddipalli/nightshift"
+                    "https://github.com/rahulreddipalli/echostream"
 
-            applicationId "com.nightshift.echo"
+            applicationId "com.echostream.client"
             dimension "root"
         }
     }
@@ -68,8 +68,8 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix ".noirdebug"
-            resValue "string", "app_label", "Diana"
+            applicationIdSuffix ".debug"
+            resValue "string", "app_label", "EchoStream"
 
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -106,7 +106,7 @@ android {
             //
             // TL;DR: Leave the following line alone!
             signingConfig signingConfigs.debug
-            resValue "string", "app_label", "Echostream"
+            resValue "string", "app_label", "EchoStream"
 
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

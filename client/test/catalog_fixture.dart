@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:nightshift/catalog_cache.dart';
-import 'package:nightshift/game_catalog.dart';
-import 'package:nightshift/models.dart';
+import 'package:echostream/catalog_cache.dart';
+import 'package:echostream/game_catalog.dart';
+import 'package:echostream/models.dart';
 
 const steamFixtureTitles = <int, String>{
   1091500: 'Cyberpunk 2077',
