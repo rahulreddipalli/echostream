@@ -322,6 +322,79 @@ void main() {
     expect(find.byTooltip('Disconnect'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('Switch games waits for the live host to close the running game',
+      (tester) async {
+    final storage = setup(tester);
+    final close = Completer<void>();
+    var closeRequests = 0;
+    final launches = <int>[];
+    final liveLibrary = library('Running game');
+    (liveLibrary['games'] as List).add(
+        {'id': 'pc:2', 'name': 'Next game', 'app_id': 2});
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: true);
+        case 'originProbe':
+          return {'hostUuid': 'pc', 'appId': 1};
+        case 'originLibrary':
+          return liveLibrary;
+        case 'originCloseGame':
+          closeRequests++;
+          expect(call.arguments['appId'], 1);
+          if (closeRequests == 1) throw PlatformException(code: 'close_failed');
+          await close.future;
+          return null;
+        case 'settingsLaunchQuality':
+          return {'width': 1280, 'height': 720, 'fps': 60, 'bitrate': 10000};
+        case 'launch':
+          launches.add(call.arguments['gameId'] as int);
+          return 'connected';
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    await tester.tap(find.text('Next game'));
+    await tester.pumpAndSettle();
+
+    final dialog = find.byKey(const ValueKey('game-switch-dialog'));
+    await tester.tap(find.text('Switch game'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(closeRequests, 0);
+    expect(launches, isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pumpAndSettle();
+    expect(dialog, findsOneWidget);
+    await tester.tap(find.text('Close & launch'));
+    await tester.pumpAndSettle();
+    expect(closeRequests, 1);
+    expect(dialog, findsOneWidget);
+    expect(find.text("Couldn't close game"), findsOneWidget);
+    expect(launches, isEmpty);
+
+    await tester.tap(find.text('Close & launch'));
+    await tester.pump();
+    expect(closeRequests, 2);
+    expect(find.text('Closing Running game\u2026'), findsOneWidget);
+    expect(launches, isEmpty);
+    close.complete();
+    await flush(tester);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(launches, [2]);
+  });
+
   testWidgets('Host Resume holds the fullscreen cover until native readiness and restores the panel on failure',
       (tester) async {
     final storage = setup(tester);

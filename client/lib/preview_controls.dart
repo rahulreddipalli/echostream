@@ -34,6 +34,7 @@ class PreviewControls extends StatefulWidget {
 class _PreviewControlsState extends State<PreviewControls> {
   final _pointers = <int>{};
   final _keyboard = FocusNode(skipTraversal: true);
+  final _keyboardButton = FocusNode();
   final _text = TextEditingController();
   final _minimise = FocusNode();
   Timer? _hide, _hideHint;
@@ -115,6 +116,7 @@ class _PreviewControlsState extends State<PreviewControls> {
     _hide?.cancel();
     _hideHint?.cancel();
     _minimise.dispose();
+    _keyboardButton.dispose();
     _keyboard.dispose();
     _text.dispose();
     super.dispose();
@@ -230,13 +232,25 @@ class _PreviewControlsState extends State<PreviewControls> {
                   width: 0,
                   height: 0,
                   child: ExcludeSemantics(
-                    child: EditableText(
-                        controller: _text,
-                        focusNode: _keyboard,
-                        style: const TextStyle(fontSize: 14),
-                        cursorColor: Colors.white,
-                        backgroundCursorColor: Colors.transparent,
-                        onChanged: (_) => _text.clear()),
+                    child: Actions(
+                      actions: {
+                        DismissPlayerKeyboardIntent:
+                            CallbackAction<DismissPlayerKeyboardIntent>(
+                                onInvoke: (_) {
+                          _keyboard.unfocus();
+                          if (widget.controllerOpen)
+                            _keyboardButton.requestFocus();
+                          return null;
+                        }),
+                      },
+                      child: EditableText(
+                          controller: _text,
+                          focusNode: _keyboard,
+                          style: const TextStyle(fontSize: 14),
+                          cursorColor: Colors.white,
+                          backgroundCursorColor: Colors.transparent,
+                          onChanged: (_) => _text.clear()),
+                    ),
                   )),
               Positioned(
                 left: position.dx,
@@ -286,10 +300,12 @@ class _PreviewControlsState extends State<PreviewControls> {
                                                   'preview-viewport-toggle')
                                               : null,
                                           tooltip: label,
-                                          focusNode:
-                                              icon == Icons.fullscreen_exit
-                                                  ? _minimise
-                                                  : null,
+                                          focusNode: switch (icon) {
+                                            Icons.fullscreen_exit => _minimise,
+                                            Icons.keyboard_outlined =>
+                                              _keyboardButton,
+                                            _ => null,
+                                          },
                                           padding: EdgeInsets.zero,
                                           onPressed: callback,
                                           icon: switch (label) {

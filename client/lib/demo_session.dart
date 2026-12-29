@@ -507,15 +507,18 @@ class GameLaunchButton extends StatefulWidget {
     required this.visibleHeight,
     this.leading,
     this.retainFocus = false,
+    this.surfaceKey,
+    this.autofocus = true,
   });
 
+  final GlobalKey? surfaceKey;
   final String label;
   final VoidCallback? onPressed;
   final bool luminous, loading, amber, active, closingAction;
   final TextStyle compactStyle;
   final double visibleHeight;
   final IconData? leading;
-  final bool retainFocus;
+  final bool retainFocus, autofocus;
 
   @override
   State<GameLaunchButton> createState() => _GameLaunchButtonState();
@@ -569,19 +572,18 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
     final fill = widget.closingAction ? scheme.errorContainer
         : widget.loading ? Color.alphaBlend(palette.foreground.withValues(alpha: .06), palette.launchTrack)
         : idleFill;
-    final labelColor = widget.loading
-        ? palette.foreground
-        : widget.closingAction ? scheme.onErrorContainer
+    final labelColor = widget.closingAction ? scheme.onErrorContainer
+        : widget.loading ? palette.foreground
         : widget.luminous || widget.onPressed != null ? scheme.onPrimary : palette.foreground;
 
     return ControllerFocusTarget(
-      anchor: _artwork,
+      anchor: widget.surfaceKey ?? _artwork,
       radius: 12,
       child: SizedBox(
         width: double.infinity,
         height: double.infinity,
         child: FilledButton(
-          autofocus: true,
+          autofocus: widget.autofocus,
           statesController: _states,
           onPressed: widget.retainFocus ? _ignoreActivation : widget.onPressed,
           style: FilledButton.styleFrom(
@@ -590,7 +592,7 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
             disabledBackgroundColor: Colors.transparent,
           ),
           child: Center(child: SizedBox(
-            key: _artwork,
+            key: widget.surfaceKey ?? _artwork,
             height: widget.visibleHeight,
             width: double.infinity,
             child: ValueListenableBuilder(
@@ -634,14 +636,16 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
                     ),
                   ),
                   child: TweenAnimationBuilder<Color?>(
-                    tween: ColorTween(end: (widget.amber ? hostAmber : palette.green)
+                    tween: ColorTween(end: (widget.closingAction ? palette.error
+                        : widget.amber ? hostAmber : palette.green)
                         .withValues(alpha: widget.loading ? 1 : 0)),
                     duration: duration,
                     child: Center(child: label),
                     builder: (context, color, label) => RepaintBoundary(
                       child: CustomPaint(
                         foregroundPainter: _LaunchPerimeter(_clock, color!, light,
-                          widget.active && !MediaQuery.disableAnimationsOf(context)),
+                          widget.active && !MediaQuery.disableAnimationsOf(context),
+                          closing: widget.closingAction),
                         child: label,
                       ),
                     ),
@@ -657,10 +661,11 @@ class _GameLaunchButtonState extends State<GameLaunchButton>
 }
 
 class _LaunchPerimeter extends CustomPainter {
-  _LaunchPerimeter(this.clock, this.color, this.light, this.motion) : super(repaint: clock);
+  _LaunchPerimeter(this.clock, this.color, this.light, this.motion,
+      {required this.closing}) : super(repaint: clock);
   final AnimationController clock;
   final Color color;
-  final bool light, motion;
+  final bool light, motion, closing;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -673,6 +678,20 @@ class _LaunchPerimeter extends CustomPainter {
     if (!motion || !clock.isAnimating) return;
     final perimeter = (Path()..addRRect(contour)).computeMetrics().first;
     final elapsed = (clock.lastElapsedDuration ?? Duration.zero).inMicroseconds / 1e6;
+    if (closing) {
+      final pulse = (elapsed / .68) % 1;
+      final inset = math.min(3 * pulse, size.shortestSide / 6);
+      final path = (Path()..addRRect(contour.deflate(inset))).computeMetrics().first;
+      final span = math.min(76 * (1 - pulse * .7), path.length);
+      final strength = color.a * (1 - pulse) * (light ? .62 : .9);
+      for (final offset in [0.0, .5]) {
+        paintPerimeterLight(canvas, path, color,
+          start: (path.length * (1 + offset) - elapsed * 360) % path.length,
+          span: span, fadeLength: math.min(22, span / 2),
+          alpha: strength, light: light);
+      }
+      return;
+    }
     paintPerimeterLight(canvas, perimeter, color,
       start: (elapsed * 200) % perimeter.length,
       span: math.min(68, perimeter.length), fadeLength: 23,
@@ -681,7 +700,7 @@ class _LaunchPerimeter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LaunchPerimeter old) =>
-      color != old.color || motion != old.motion || light != old.light;
+      color != old.color || motion != old.motion || light != old.light || closing != old.closing;
 }
 
 const demoLaunchDuration = Duration(milliseconds: 1700);

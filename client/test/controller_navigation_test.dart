@@ -462,6 +462,18 @@ void main() {
     expect(opacity(), 0);
     expect(preview, findsNothing);
 
+    final keyboard = find.widgetWithIcon(IconButton, Icons.keyboard_outlined);
+    await tester.tapAt(tester.getCenter(pill));
+    await tester.pump();
+    await tester.tap(keyboard);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await _button(tester, 'b', settle: false);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(preview, findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    expect(opacity(), 0);
+
     await _controllerEvent(tester, 'view', true);
     await _controllerEvent(tester, 'menu', true, source: 'second-pad');
     await tester.pump(const Duration(milliseconds: 350));
@@ -473,6 +485,15 @@ void main() {
     expect(opacity(), .5);
     final minimise = find.byKey(const ValueKey('preview-viewport-toggle'));
     expect(tester.widget<IconButton>(minimise).focusNode!.hasPrimaryFocus, isTrue);
+    final keyboardFocus = tester.widget<IconButton>(keyboard).focusNode!;
+    keyboardFocus.requestFocus();
+    await tester.pump();
+    await _button(tester, 'a', settle: false);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await _button(tester, 'b', settle: false);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(keyboardFocus.hasPrimaryFocus, isTrue);
+    expect(opacity(), .5);
     await tester.pump(const Duration(seconds: 4));
     expect(opacity(), .5);
     await _overlayShortcut(tester);

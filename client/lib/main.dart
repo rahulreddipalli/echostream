@@ -20,6 +20,7 @@ import 'demo.dart';
 import 'artwork.dart';
 import 'game_catalog.dart';
 import 'game_detail_layout.dart';
+import 'game_switch_dialog.dart';
 import 'host_panel.dart';
 import 'host_resume_transition.dart';
 import 'preview_controls.dart';
@@ -1290,57 +1291,82 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
+  GameSwitchPrompt? _gameSwitch;
+  final _gameActionSurface = GlobalKey();
+
+  Rect? _gameActionBounds() {
+    final box = _gameActionSurface.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
   Future<void> play(Game game) async {
-    if (_needsDemoHost || busy || _closingHostGame || _resumingHostGame || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured || _companionDisconnected)))) return;
+    if (_needsDemoHost || busy || _gameSwitch != null || _closingHostGame || _resumingHostGame || closingDemoGame || (!demo && (library == null || (embeddedStreaming ? selectedOrigin == null : !settings.configured || _companionDisconnected)))) return;
     if (!demo && _hostOnline && runningOriginGame?.id == game.id) {
       await resumeOriginGame(game);
       return;
     }
     final active = demoSession;
-    if (active != null) {
-      if (game.id == active.id) {
-        if (androidLayout) {
-          openInlineFullscreen();
-        } else {
-          openDemoFullscreen(previewArtworkKey);
-        }
-        return;
+    if (active?.id == game.id) {
+      if (androidLayout) {
+        openInlineFullscreen();
+      } else {
+        openDemoFullscreen(previewArtworkKey);
       }
-      final replace = await showDialog<bool>(
-        context: context,
-        builder: (context) => ListenableBuilder(
-          listenable: catalog,
-          builder: (context, _) => AlertDialog(
-          title: Text('Close ${catalog.titleFor(active)}?'),
-          content: Text('${catalog.titleFor(active)} will close before ${catalog.titleFor(game)} launches. Any unsaved progress may be lost.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Close and launch')),
-          ],
-        )),
-      );
-      if (!mounted || replace != true || demoSession != active || busy) return;
-      if (!await closeDemoGame()) {
-        if (mounted && androidLayout && demoSession == active) unawaited(detail(active));
-        return;
-      }
-      if (!mounted) return;
+      return;
     }
-    if (androidLayout) returnFocus = gameCardFocus(game.id);
-    final mode = demo;
-    final timeout = mode && demoWakeTimeout && status != 'Online';
-    final s = settings;
-    var original = library;
+
+    Future<bool> closeForSwitch(Game running, {
+      required bool Function() isCurrent,
+      required Future<bool> Function() close,
+      required String Function() closeError,
+    }) async {
+      final prompt = GameSwitchPrompt(context, running: running,
+          next: game, catalog: catalog, glass: materialsActive,
+          buttonBounds: _gameActionBounds);
+      setState(() => _gameSwitch = prompt);
+      while (await prompt.confirmed && isCurrent()) {
+        if (await close()) return mounted && !cancelled;
+        if (!isCurrent()) return false;
+        prompt.retry(closeError());
+        setState(() {});
+      }
+      return false;
+    }
+
+    Future<void> dismissSwitch() async {
+      final prompt = _gameSwitch;
+      if (prompt == null) return;
+      await prompt.dismiss();
+      if (mounted) setState(() => _gameSwitch = null);
+    }
+
+    var launchStarted = false;
     var nativeLaunchCovered = false;
-    final needsDemoWake = mode && status != 'Online';
-    setState(() {
-      busy = true; launching = game; launchStep = 0;
-      status = embeddedStreaming && !mode || mode && !needsDemoWake ? 'Connecting stream' : 'Waking Host';
-      error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
-      cancelled = false;
-    });
     try {
+      if (active != null) {
+        cancelled = false;
+        final closed = await closeForSwitch(active,
+            isCurrent: () => mounted && demoSession == active && !busy,
+            close: () => closeDemoGame(keepHostAwake: true),
+            closeError: () => demoCloseError ?? "Couldn't close game");
+        if (!closed || !mounted) return;
+      }
+      if (androidLayout) returnFocus = gameCardFocus(game.id);
+      final mode = demo;
+      final timeout = mode && demoWakeTimeout && status != 'Online';
+      final s = settings;
+      var original = library;
+      final needsDemoWake = mode && status != 'Online';
+      launchStarted = true;
+      setState(() {
+        busy = true; launching = game; launchStep = 0;
+        status = embeddedStreaming && !mode || mode && !needsDemoWake ? 'Connecting stream' : 'Waking Host';
+        error = null; demoRetry = null; launchError = null; launchErrorGameId = null;
+        cancelled = false;
+      });
       if (mode) {
+        await dismissSwitch();
         for (int i = 0; i < 3; i++) {
           if (!mounted || cancelled) return;
           setState(() => launchStep = i);
@@ -1403,9 +1429,15 @@ class _EchoScreenState extends State<EchoScreen>
         }
         if (runningOriginGame case final active?) {
           if (active.id != game.id) {
-            final replace = await _confirmHostAction('Close ${catalog.titleFor(active)}?',
-              'Any unsaved progress may be lost.', 'Close and launch');
-            if (replace != true || !await _closeRunningGame() || !mounted || cancelled) return;
+            final closed = await closeForSwitch(active,
+                isCurrent: () => mounted && !cancelled &&
+                    selectedOrigin == original?.hostUuid && runningOriginGame?.id == active.id,
+                close: _closeRunningGame,
+                closeError: () => originError ?? "Couldn't close game");
+            if (!closed || !mounted || cancelled) return;
+            setState(() { launchStep = 2; status = 'Launching'; });
+            await dismissSwitch();
+            if (!mounted || cancelled) return;
           }
         }
         setState(() => launchStep = 2);
@@ -1473,8 +1505,9 @@ class _EchoScreenState extends State<EchoScreen>
         status = 'Launch failed';
       });
     } finally {
+      await dismissSwitch();
       if (nativeLaunchCovered) await setPlayerFullscreen(false);
-      if (mounted) {
+      if (mounted && launchStarted) {
         if (initialLaunchPhase != null && demoFullscreen && (cancelled || launchError != null)) {
           demoMotion.stop();
           await setPlayerFullscreen(false);
@@ -2185,7 +2218,8 @@ class _EchoScreenState extends State<EchoScreen>
   Widget build(BuildContext context) {
     ControllerNavigation.suspend(context,
         (demoFullscreen && !androidLayout) || _hostResumeOrigin != null || _nativeResumeFullscreen);
-    ControllerNavigation.lockNavigation(context, androidLayout && launching != null);
+    ControllerNavigation.lockNavigation(context, androidLayout && launching != null &&
+        _gameSwitch?.awaitingConfirmation != true);
     ControllerNavigation.fullscreenPlayer(context,
         active: androidLayout && demoFullscreen,
         controlsOpen: androidLayout && demoFullscreen && _demoControlsOpen,
@@ -3593,19 +3627,21 @@ class _EchoScreenState extends State<EchoScreen>
             ? status
             : centered ? '$pcName · ${_hostOnline ? 'Online' : 'Offline'}'
             : status == 'Online' ? 'Host online' : 'Host · $status';
-    final supplementalAction = pending && (demo || _hostOperation != null)
-        ? 'Cancel' : disconnected && demo ? 'Close game' : null;
+    final supplementalAction = disconnected && demo && !pending ? 'Close game' : null;
     return originDetailStatus(metrics, notice ?? originStatus,
       error: notice != null,
       connecting: pending,
       centered: centered,
       actionLabel: supplementalAction,
-      action: pending ? (cancelled ? null : closeLaunch) : () => unawaited(closeDemoGame()),
+      action: supplementalAction == null ? null : () => unawaited(closeDemoGame()),
     );
   }
 
   Widget androidGameActions(Game game, GameDetailMetrics metrics, {bool showStatus = true}) {
-    final live = runningOriginGame?.id == game.id;
+    final running = runningOriginGame;
+    final live = running?.id == game.id;
+    final switching = running != null && !live;
+    final closing = live && (closingDemoGame || _closingHostGame);
     final pending = launching?.id == game.id;
     final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
     final failure = launchErrorGameId == game.id ? launchError : null;
@@ -3614,9 +3650,9 @@ class _EchoScreenState extends State<EchoScreen>
     final connecting = pending && !cancelled && !waking && (demo
         ? launchStep < 2
         : _hostOperation != null || status == 'Connecting stream');
-    final label = pending
-        ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…' : 'Launching…'
-        : (closingDemoGame || _closingHostGame) && live ? 'Closing game…'
+    final label = closing ? 'Closing game\u2026'
+        : switching ? 'Switch game'
+        : pending ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…' : 'Launching…'
         : disconnected ? 'Reconnect'
         : live ? 'Close game'
         : failure != null ? 'Retry' : 'Launch';
@@ -3630,19 +3666,23 @@ class _EchoScreenState extends State<EchoScreen>
       if (showStatus) gameDetailStatus(game, metrics),
       SizedBox(
         height: metrics.controlHeight,
-        child: GameLaunchButton(
-          key: const ValueKey('game-launch-button'),
-          label: label,
-          onPressed: action,
-          retainFocus: pending,
-          luminous: !live,
-          loading: pending && !cancelled,
-          amber: waking,
-          active: materialsActive && !demoFullscreen && !settingsOpen && initialLaunchPhase == null,
-          closingAction: live && !disconnected,
-          compactStyle: metrics.action,
-          visibleHeight: metrics.buttonHeight,
-          leading: label == 'Launch' ? Icons.play_arrow_rounded : null,
+        child: Opacity(
+          opacity: _gameSwitch != null && !MediaQuery.disableAnimationsOf(context) ? 0 : 1,
+          child: GameLaunchButton(
+            key: const ValueKey('game-launch-button'),
+            label: label,
+            onPressed: action,
+            surfaceKey: _gameActionSurface,
+            retainFocus: pending || closing,
+            luminous: !live,
+            loading: closing || pending && !switching && _gameSwitch == null && !cancelled,
+            amber: waking,
+            active: materialsActive && !demoFullscreen && !settingsOpen && initialLaunchPhase == null,
+            closingAction: closing || live && !disconnected,
+            compactStyle: metrics.action,
+            visibleHeight: metrics.buttonHeight,
+            leading: label == 'Launch' || label == 'Switch game' ? Icons.play_arrow_rounded : null,
+          ),
         ),
       ),
     ]);
@@ -3875,8 +3915,12 @@ class _EchoScreenState extends State<EchoScreen>
     final session = _knownHostGame ?? nativeOriginSession;
     if (session == null || _closingHostGame || !_hostOnline) return false;
     setState(() { _closingHostGame = true; originError = null; });
+    final feedback = androidLayout && detailGameId != null && !MediaQuery.disableAnimationsOf(context)
+        ? Future<void>.delayed(const Duration(milliseconds: 300))
+        : Future<void>.value();
     try {
       await closeOriginGame(session);
+      await feedback;
       if (!mounted || selectedOrigin != session.hostUuid) return false;
       setState(() {
         _setKnownGame(null);
@@ -3884,6 +3928,7 @@ class _EchoScreenState extends State<EchoScreen>
       });
       return true;
     } catch (_) {
+      await feedback;
       if (mounted && selectedOrigin == session.hostUuid) setState(() => originError = "Couldn't close game");
       return false;
     } finally {
@@ -4014,7 +4059,7 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Future<bool> closeDemoGame() async {
+  Future<bool> closeDemoGame({bool keepHostAwake = false}) async {
     final active = demoSession;
     if (active == null || closingDemoGame) return false;
     setState(() {
@@ -4031,7 +4076,7 @@ class _EchoScreenState extends State<EchoScreen>
       });
       return false;
     }
-    endDemoSession();
+    endDemoSession(keepHostAwake: keepHostAwake);
     return true;
   }
 
@@ -4102,12 +4147,12 @@ class _EchoScreenState extends State<EchoScreen>
     demoCloseError = null;
   }
 
-  void endDemoSession() {
+  void endDemoSession({bool keepHostAwake = false}) {
     if (demoFullscreen) unawaited(setPlayerFullscreen(false));
     demoMotion.stop();
     setState(() {
       resetDemoSession();
-      status = demoAutoSleep ? 'Sleeping' : 'Online';
+      status = demoAutoSleep && !keepHostAwake ? 'Sleeping' : 'Online';
       page = EchoPage.library;
     });
   }

@@ -24,6 +24,10 @@ class ControllerCommandIntent extends Intent {
   final ControllerCommand command;
 }
 
+class DismissPlayerKeyboardIntent extends Intent {
+  const DismissPlayerKeyboardIntent();
+}
+
 class ControllerSearchReturnIntent extends Intent {
   const ControllerSearchReturnIntent();
 }
@@ -447,6 +451,9 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   void _press(String button) {
     if (_suspended || !_foreground || (_navigationLocked && button != 'b')) return;
     if (_toggleOverlay != null) {
+      if (button == 'b' &&
+          _invoke(FocusManager.instance.primaryFocus?.context,
+              const DismissPlayerKeyboardIntent())) return;
       if (!_controlsOpen) return;
       if (button == 'b') {
         _toggleOverlay?.call();

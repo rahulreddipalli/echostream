@@ -93,6 +93,106 @@ void main() {
     expect(launchCover, findsNothing);
   }
 
+  testWidgets('Switch games defaults to Cancel and shows close and launch progress',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1040, 800);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch'));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.tap(find.text('Back to Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.tap(find.byType(GameCard).at(1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+
+    tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+    await tester.pump();
+    final dialog = find.byKey(const ValueKey('game-switch-dialog'));
+    Future<void> openPrompt() async {
+      final action = tester.widget<GameLaunchButton>(
+          find.byKey(const ValueKey('game-launch-button')));
+      final source = tester.getRect(find.byKey(action.surfaceKey!));
+      await tester.tap(find.text('Switch game'));
+      await tester.pump();
+      expect(tester.getRect(dialog).center.dx, closeTo(source.center.dx, 1));
+      expect(tester.getRect(dialog).width, closeTo(source.width, 1));
+      await tester.pump(const Duration(milliseconds: 360));
+      expect(dialog, findsOneWidget);
+    }
+
+    await openPrompt();
+    expect(tester.getSize(dialog).width, lessThanOrEqualTo(440));
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(dialog, findsNothing);
+
+    await openPrompt();
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(dialog, findsNothing);
+
+    await openPrompt();
+    for (final down in [true, false]) {
+      await messenger.handlePlatformMessage(
+          'nightshift/controller',
+          const StandardMethodCodec().encodeMethodCall(MethodCall('button', {
+            'source': 'test-pad', 'button': 'right', 'down': down,
+          })),
+          (_) {});
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pump();
+    expect(find.text('Closing Cyberpunk 2077\u2026'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonB);
+    await tester.pump();
+    expect(dialog, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(dialog, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pump();
+    expect(dialog, findsNothing);
+    expect(find.text('Connecting\u2026'), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
+
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    await finishInitialLaunch(tester);
+    expect(dialog, findsNothing);
+    expect(tester.widget<DemoScene>(find.byType(DemoScene)).game.id, 'steam-1245620');
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(InlineGamePlayer.transitionDuration);
+    await tester.tap(find.text('Close game'));
+    await tester.pump();
+    final action = find.byKey(const ValueKey('game-launch-button'));
+    expect(tester.widget<GameLaunchButton>(action).loading, isTrue);
+    expect(tester.widget<GameLaunchButton>(action).closingAction, isTrue);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Launch'), findsOneWidget);
+  });
+
   for (final (id, query, width, height, viewport) in [
     (1295510, 'DRAGON QUEST', 1440, 1080, const Size(936, 412)),
     (1999770, 'Atelier Ryza', 1920, 1200, const Size(936, 412)),
@@ -381,16 +481,20 @@ void main() {
     expect(motion.value, isNot(progress));
     await tester.tap(find.byType(GameCard).at(1));
     await finishGamePageMotion(tester);
-    await tester.tap(find.text('Launch'));
+    await tester.tap(find.text('Switch game'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Close and launch'), findsOneWidget);
-    expect(find.text('Close Cyberpunk 2077?'), findsOneWidget);
-    expect(find.text('Cyberpunk 2077 will close before ELDEN RING launches. Any unsaved progress may be lost.'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 360));
+    final switchDialog = find.byKey(const ValueKey('game-switch-dialog'));
+    expect(find.text('Switch games?'), findsOneWidget);
+    expect(find.text('Close & launch'), findsOneWidget);
+    expect(find.text('Currently running'), findsOneWidget);
+    expect(find.text('Launch next'), findsOneWidget);
+    expect(find.text('Unsaved progress in Cyberpunk 2077 may be lost.'), findsOneWidget);
+    expect(find.descendant(of: switchDialog, matching: find.byType(GameCover)), findsNWidgets(2));
     expect(find.textContaining('Steam app'), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 360));
     await tester.binding.handlePopRoute();
     await finishGamePageMotion(tester);
     final runningCard = find.byKey(const ValueKey('origin-bubble'));
@@ -1138,7 +1242,8 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pump();
     expect(find.text('Waking PC…'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
+    expect(find.text('Cancel'), findsNothing);
+    await tester.binding.handlePopRoute();
     await tester.pump(const Duration(milliseconds: 800));
     await tester.pumpAndSettle();
     expect(find.text('Launch'), findsOneWidget);

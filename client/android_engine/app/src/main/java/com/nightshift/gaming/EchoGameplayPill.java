@@ -29,6 +29,7 @@ import java.util.Set;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 /** Native controls layered over the existing player without replacing its surface. */
@@ -194,9 +195,15 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
         this.dispatch = dispatch;
         this.releaseAxes = releaseAxes;
         int key = event.getKeyCode();
-        boolean chordKey = isShortcutKey(key);
+        if (key == KeyEvent.KEYCODE_BUTTON_B && down && event.getRepeatCount() == 0 &&
+                keyboardVisible(ViewCompat.getRootWindowInsets(root))) {
+            WindowCompat.getInsetsController(activity.getWindow(), root)
+                .hide(WindowInsetsCompat.Type.ime());
+            consumedKeys.add(id);
+            return true;
+        }
 
-        if (chordKey) {
+        if (isShortcutKey(key)) {
             boolean pending = shortcut.stream().anyMatch(held -> keyId(held) == id);
             if (pending) {
                 if (down) return true;
@@ -237,12 +244,16 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
                 case KeyEvent.KEYCODE_DPAD_RIGHT: moveSelection(1); break;
                 case KeyEvent.KEYCODE_BUTTON_A:
                 case KeyEvent.KEYCODE_DPAD_CENTER:
-                    if (getChildCount() > 0) getChildAt(selection).performClick();
+                    if (fits && getChildCount() > 0) getChildAt(selection).performClick();
                     break;
                 default: break;
             }
         }
         return true;
+    }
+
+    private static boolean keyboardVisible(WindowInsetsCompat insets) {
+        return insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
     }
 
     private static boolean isMenu(int key) {
@@ -577,16 +588,18 @@ public final class EchoGameplayPill extends LinearLayout implements InputManager
             selected = safe;
             vertical = safe.width() < length() + 2 * clearance;
         }
+        boolean wasFitting = fits;
         fits = selected.width() >= (vertical ? cell : length()) + 2 * clearance &&
             selected.height() >= (vertical ? length() : cell) + 2 * clearance;
         if (!fits) {
-            setCaptured(false);
+            if (!keyboardVisible(insets)) setCaptured(false);
             animate().cancel();
             removeCallbacks(hide);
             setAlpha(0);
             setVisibility(INVISIBLE);
             return;
         }
+        if (!wasFitting && captured) reveal();
         selected.inset(clearance, clearance);
         int availableLength = vertical ? selected.height() : selected.width();
         int visibleLength = Math.min(animatedLength, availableLength);
