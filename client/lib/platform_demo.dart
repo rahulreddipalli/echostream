@@ -58,11 +58,12 @@ Future<void> stopOriginDiscovery() async {}
 Future<OriginSnapshot> originSnapshot() async => const OriginSnapshot();
 Future<String> originPin() async => throw UnsupportedError('Demo only');
 Future<OriginHost> pairOrigin(String uuid, String pin) async => throw UnsupportedError('Demo only');
+Future<OriginHost> pairOriginWithPassword(String uuid, String password) async => throw UnsupportedError('Demo only');
 Future<void> cancelOriginPair() async {}
 Future<OriginHost> addOrigin(String address) async => throw UnsupportedError('Demo only');
 Future<void> wakeSavedOrigin(String uuid) async => throw UnsupportedError('Demo only');
 Future<void> forgetOrigin(String uuid) async => throw UnsupportedError('Demo only');
-Future<Map<String,dynamic>> nativeLibrary(String uuid) async => throw UnsupportedError('Demo only');
+Future<Map<String,dynamic>> nativeLibrary(String uuid, {bool rescan = false}) async => throw UnsupportedError('Demo only');
 
 Future<List<Map<String,dynamic>>> streamSettingsSnapshot({String? profile}) async => [];
 Future<List<Map<String,dynamic>>> changeStreamSetting(String key, Object value, {String? profile}) async => [];

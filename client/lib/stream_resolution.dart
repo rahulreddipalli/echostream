@@ -84,11 +84,13 @@ class ResolutionChoice {
     this.ratio = StreamRatio.wide,
     this.native = true,
     this.manual = (1920, 1080),
-  });
+    Map<StreamRatio, Dimensions> manualByRatio = const {},
+  }) : _manualByRatio = manualByRatio;
 
   final StreamRatio ratio;
   final bool native;
   final Dimensions manual;
+  final Map<StreamRatio, Dimensions> _manualByRatio;
 
   factory ResolutionChoice.legacy(Dimensions dimensions,
       {bool native = false}) {
@@ -107,19 +109,20 @@ class ResolutionChoice {
   }
 
   ResolutionChoice select(StreamRatio next) {
-    final tier = ratio.presets.indexOf(manual);
+    if (next == ratio) return this;
     return ResolutionChoice(
-        ratio: next,
-        native: native,
-        manual:
-            tier < 0 ? next.aligned(manual.$1.toDouble()) : next.presets[tier]);
+      ratio: next,
+      native: native,
+      manual: _manualByRatio[next] ?? next.presets[2],
+      manualByRatio: {..._manualByRatio, ratio: manual},
+    );
   }
 
-  ResolutionChoice withManual(Dimensions value) =>
-      ResolutionChoice(ratio: ratio, native: native, manual: value);
+  ResolutionChoice withManual(Dimensions value) => ResolutionChoice(
+      ratio: ratio, native: native, manual: value, manualByRatio: _manualByRatio);
 
-  ResolutionChoice withNative(bool value) =>
-      ResolutionChoice(ratio: ratio, native: value, manual: manual);
+  ResolutionChoice withNative(bool value) => ResolutionChoice(
+      ratio: ratio, native: value, manual: manual, manualByRatio: _manualByRatio);
 
   // A native profile without measured dimensions cannot resolve yet.
   Dimensions? effective(Size? display) => native
@@ -132,18 +135,32 @@ class ResolutionChoice {
         'ratio': ratio.name,
         'native': native,
         'width': manual.$1,
-        'height': manual.$2
+        'height': manual.$2,
+        if (_manualByRatio.isNotEmpty)
+          'manualByRatio': {
+            for (final entry in _manualByRatio.entries)
+              entry.key.name: [entry.value.$1, entry.value.$2],
+          },
       };
 
   factory ResolutionChoice.fromJson(Map<String, dynamic> json) {
     final ratio = StreamRatio.values.byName(json['ratio'] as String);
     final manual = (json['width'] as int, json['height'] as int);
+    final savedSizes = json['manualByRatio'];
     return ResolutionChoice(
         ratio: ratio,
         native: json['native'] as bool,
         manual: ratio.presets.contains(manual)
             ? manual
-            : ratio.aligned(manual.$1.toDouble()));
+            : ratio.aligned(manual.$1.toDouble()),
+        manualByRatio: {
+          if (savedSizes is Map)
+            for (final aspect in StreamRatio.values)
+              if (savedSizes[aspect.name] case [final int width, final int height])
+                aspect: aspect.presets.contains((width, height))
+                    ? (width, height)
+                    : aspect.aligned(width.toDouble()),
+        });
   }
 }
 
@@ -326,7 +343,7 @@ class StreamResolutionSettings extends ChangeNotifier {
   final _geometries = <DisplayPosture?, Map<int, DisplayGeometry>>{};
   Size? _display;
   DisplayGeometry? activeGeometry;
-  bool _defaultCameraCutout = false;
+  bool _defaultCameraCutout = true;
   final _cameraCutoutByPosture = <DisplayPosture, bool>{};
 
   bool get useCameraCutout => cameraCutoutFor(activePosture);
@@ -355,12 +372,12 @@ class StreamResolutionSettings extends ChangeNotifier {
     try {
       final saved = jsonDecode(_prefs.getString(_key) ?? '{}') as Map;
       separate = saved['separate'] == true;
-      _defaultCameraCutout = saved['useCameraCutout'] == true;
+      final defaultCutout = saved['useCameraCutout'];
+      if (defaultCutout is bool) _defaultCameraCutout = defaultCutout;
       final cutouts = saved['cameraCutoutByPosture'];
       for (final posture in DisplayPosture.values) {
         final value = cutouts is Map ? cutouts[posture.name] : null;
-        _cameraCutoutByPosture[posture] =
-            value is bool ? value : _defaultCameraCutout;
+        if (value is bool) _cameraCutoutByPosture[posture] = value;
       }
       for (final entry in (saved['choices'] as Map? ?? {}).entries) {
         _choices[entry.key as String] = ResolutionChoice.fromJson(
@@ -526,7 +543,7 @@ class StreamResolutionSettings extends ChangeNotifier {
           ? _choices[_scope(null, posture)] ?? _choices[_scope(null, null)]
           : null) ??
       legacy ??
-      const ResolutionChoice();
+      const ResolutionChoice(native: false);
 
   Future<void> setChoice(
       String? game, DisplayPosture? posture, ResolutionChoice value) async {

@@ -59,7 +59,7 @@ void main() {
 
     final allGames = find.widgetWithText(ChoiceChip, 'All Games');
     final favourites = find.widgetWithText(FilterChip, 'Favourites');
-    final sort = find.widgetWithText(ActionChip, 'Recent');
+    final sort = find.widgetWithText(ActionChip, 'A–Z');
     final sortChip = find.byType(ActionChip);
     final host = find.byKey(const ValueKey('origin-bubble'));
     final pc = find.descendant(
@@ -98,6 +98,63 @@ void main() {
     expect([
       for (final chip in [allGames, favourites]) tester.getSize(chip).width
     ], touchWidths);
+  });
+
+  testWidgets('Connected controller refresh scrolls to the library top first',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 620);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+
+    Future<void> reportController(Object connection) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'nightshift/controller',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('physicalController', connection),
+        ),
+        (_) {},
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    final hint = find.text('Refresh');
+    await reportController('nintendo');
+    expect(hint, findsNothing);
+    await _button(tester, 'lb', settle: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(hint, findsOneWidget);
+
+    final library = find.byKey(const PageStorageKey('android-library'));
+    final position = tester.widget<CustomScrollView>(library).controller!.position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(position.pixels, greaterThan(0));
+    await _button(tester, 'view', settle: false);
+    expect(find.text('Refreshing library'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+    expect(position.pixels, position.minScrollExtent);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(find.text('Refresh library'), findsOneWidget);
+    expect(hint, findsNothing);
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+    expect(find.text('Refreshing library'), findsOneWidget);
+    await _button(tester, 'view', settle: false);
+    await tester.pump(const Duration(milliseconds: 460));
+    await tester.pump();
+    expect(find.textContaining('Refresh complete'), findsOneWidget);
+    expect(hint, findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(position.pixels, position.minScrollExtent);
+    expect(hint, findsOneWidget);
+    await reportController(false);
+    expect(hint, findsNothing);
   });
 
   testWidgets('Controller Host shortcut resumes directly with reduced motion', (tester) async {
@@ -314,7 +371,7 @@ void main() {
   }
   testWidgets('library Up selects the previous grid row above the fold',
       (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'echo.librarySort': 'recent'});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(412, 420);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -573,13 +630,14 @@ void main() {
 
     final sort = find.byType(ActionChip);
     final initialBounds = tester.getRect(sort);
+    expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 1);
     final sortFocus = tester.widget<ActionChip>(sort).focusNode!;
     sortFocus.requestFocus();
     await tester.pumpAndSettle();
     await _button(tester, 'a');
     expect(sortFocus.hasPrimaryFocus, isTrue);
     expect(find.byType(PopupMenuItem), findsNothing);
-    expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 1);
+    expect((tester.widget<ActionChip>(sort).label as IndexedStack).index, 0);
     expect(tester.getRect(sort), initialBounds);
     await _button(tester, 'down');
     final selected = FocusManager.instance.primaryFocus!;

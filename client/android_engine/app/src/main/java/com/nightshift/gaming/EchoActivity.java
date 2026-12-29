@@ -37,13 +37,16 @@ public class EchoActivity extends FlutterFragmentActivity {
         if (resolutionEvents != null) resolutionEvents.success(null);
     }
     private EchoControllerNavigation controllerNavigation;
+    private EchoEmbeddedStream embeddedStream;
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        return (controllerNavigation != null && controllerNavigation.key(event)) || super.dispatchKeyEvent(event);
+        return (embeddedStream != null && embeddedStream.key(event)) ||
+            (controllerNavigation != null && controllerNavigation.key(event)) || super.dispatchKeyEvent(event);
     }
 
     @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
-        return (controllerNavigation != null && controllerNavigation.motion(event)) ||
+        return (embeddedStream != null && embeddedStream.motion(event)) ||
+            (controllerNavigation != null && controllerNavigation.motion(event)) ||
             super.dispatchGenericMotionEvent(event);
     }
 
@@ -132,11 +135,13 @@ public class EchoActivity extends FlutterFragmentActivity {
         if (origins != null) origins.resume();
     }
     @Override protected void onPause() {
+        if (embeddedStream != null) embeddedStream.pause();
         if (controllerNavigation != null) controllerNavigation.reset();
         if (origins != null) origins.pause();
         super.onPause();
     }
     @Override protected void onDestroy() {
+        if (embeddedStream != null) embeddedStream.close();
         if (controllerNavigation != null) controllerNavigation.close();
         EchoLaunch.removePlaybackListener(playbackEvents);
         if (foldTracker != null && foldListener != null)
@@ -154,6 +159,8 @@ public class EchoActivity extends FlutterFragmentActivity {
         super.configureFlutterEngine(engine);
         controllerNavigation = new EchoControllerNavigation(this, engine.getDartExecutor().getBinaryMessenger());
         origins = new EchoHostBridge(this);
+        embeddedStream = new EchoEmbeddedStream(this, origins, engine.getRenderer(),
+            engine.getDartExecutor().getBinaryMessenger());
         settingsModel = new EchoSettingsBridge(this);
         new EventChannel(engine.getDartExecutor().getBinaryMessenger(), "nightshift/playback")
             .setStreamHandler(new EventChannel.StreamHandler() {

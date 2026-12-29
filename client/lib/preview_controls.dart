@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controller_navigation.dart';
 import 'echo_material.dart';
 
-/// Simulates input mode and controller controls for the host-free demo.
+typedef PlayerInput = void Function(String type, [Map<String, Object> values]);
+
+/// Input and playback controls shared by the demo and the embedded player.
 class PreviewControls extends StatefulWidget {
   const PreviewControls({
     super.key,
@@ -17,6 +20,11 @@ class PreviewControls extends StatefulWidget {
     this.controllerOpen = false,
     this.safeInsets = EdgeInsets.zero,
     this.videoBounds,
+    this.showMinimise = true,
+    this.showShortcutHint = true,
+    this.sendInput,
+    this.keyboardRequests,
+    this.onKeyboardFocus,
   });
 
   static const cell = 72.0;
@@ -26,6 +34,10 @@ class PreviewControls extends StatefulWidget {
   final bool physicalController, controllerOpen;
   final EdgeInsets safeInsets;
   final Rect Function(Size)? videoBounds;
+  final bool showMinimise, showShortcutHint;
+  final PlayerInput? sendInput;
+  final ValueListenable<int>? keyboardRequests;
+  final ValueChanged<bool>? onKeyboardFocus;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -42,10 +54,14 @@ class _PreviewControlsState extends State<PreviewControls> {
   Offset? _dragCenter;
   int _mode = 0;
   Offset _preferred = const Offset(1, 1);
+  static const _keyMarker = '\u200b';
 
   @override
   void initState() {
     super.initState();
+    if (widget.sendInput != null) _text.text = _keyMarker;
+    _keyboard.addListener(_reportKeyboard);
+    widget.keyboardRequests?.addListener(_openKeyboard);
     _restore();
     if (widget.physicalController) _showHint();
   }
@@ -70,8 +86,16 @@ class _PreviewControlsState extends State<PreviewControls> {
   @override
   void didUpdateWidget(PreviewControls oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.physicalController) _gamepad = false;
-    if (widget.physicalController != oldWidget.physicalController) {
+    if (widget.physicalController && _gamepad) {
+      widget.sendInput?.call('gamepad');
+      _gamepad = false;
+    }
+    if (widget.keyboardRequests != oldWidget.keyboardRequests) {
+      oldWidget.keyboardRequests?.removeListener(_openKeyboard);
+      widget.keyboardRequests?.addListener(_openKeyboard);
+    }
+    if (widget.physicalController != oldWidget.physicalController ||
+        widget.showShortcutHint != oldWidget.showShortcutHint) {
       if (widget.physicalController) {
         _showHint();
       } else {
@@ -91,6 +115,7 @@ class _PreviewControlsState extends State<PreviewControls> {
   }
 
   void _showHint() {
+    if (!widget.showShortcutHint) return;
     _hintVisible = true;
     _hideHint?.cancel();
     _hideHint = Timer(const Duration(seconds: 3), () {
@@ -117,9 +142,32 @@ class _PreviewControlsState extends State<PreviewControls> {
     _hideHint?.cancel();
     _minimise.dispose();
     _keyboardButton.dispose();
+    widget.keyboardRequests?.removeListener(_openKeyboard);
+    _keyboard.removeListener(_reportKeyboard);
     _keyboard.dispose();
     _text.dispose();
     super.dispose();
+  }
+
+  void _reportKeyboard() => widget.onKeyboardFocus?.call(_keyboard.hasFocus);
+
+  void _openKeyboard() => _keyboard.requestFocus();
+
+  void _sendKeyboardText(String value) {
+    if (widget.sendInput case final send?) {
+      final text = value.replaceAll(_keyMarker, '');
+      if (text.isNotEmpty) {
+        send('text', {'text': text});
+      } else if (value.isEmpty) {
+        send('key', {'code': 67});
+      }
+      _text.value = const TextEditingValue(
+        text: _keyMarker,
+        selection: TextSelection.collapsed(offset: 1),
+      );
+    } else {
+      _text.clear();
+    }
   }
 
   @override
@@ -129,7 +177,7 @@ class _PreviewControlsState extends State<PreviewControls> {
           final safeViewport = widget.safeInsets.deflateRect(viewport);
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
-          final count = widget.physicalController ? 3 : 4;
+          final count = 2 + (widget.physicalController ? 0 : 1) + (widget.showMinimise ? 1 : 0);
           final visible = widget.controllerOpen || _visible;
           final length = count * extent;
           final width =
@@ -208,15 +256,19 @@ class _PreviewControlsState extends State<PreviewControls> {
             (
               'Keyboard',
               Icons.keyboard_outlined,
-              () => _keyboard.requestFocus()
+              _openKeyboard
             ),
             if (!widget.physicalController)
               (
                 'Virtual gamepad',
                 _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
-                () => setState(() => _gamepad = !_gamepad),
+                () {
+                  if (_gamepad) widget.sendInput?.call('gamepad');
+                  setState(() => _gamepad = !_gamepad);
+                },
               ),
-            ('Minimise preview', Icons.fullscreen_exit, widget.onMinimise),
+            if (widget.showMinimise)
+              ('Minimise preview', Icons.fullscreen_exit, widget.onMinimise),
           ];
           return Listener(
             behavior: HitTestBehavior.translucent,
@@ -228,6 +280,12 @@ class _PreviewControlsState extends State<PreviewControls> {
             onPointerUp: _release,
             onPointerCancel: _release,
             child: Stack(children: [
+              if (widget.sendInput case final send?) ...[
+                if (!widget.controllerOpen && _mode != 2)
+                  Positioned.fromRect(rect: video, child: _PlayerTouchInput(mode: _mode, send: send)),
+                if (_gamepad && !widget.controllerOpen)
+                  Positioned.fill(child: _PlayerVirtualGamepad(send: send)),
+              ],
               Positioned(
                   width: 0,
                   height: 0,
@@ -249,7 +307,8 @@ class _PreviewControlsState extends State<PreviewControls> {
                           style: const TextStyle(fontSize: 14),
                           cursorColor: Colors.white,
                           backgroundCursorColor: Colors.transparent,
-                          onChanged: (_) => _text.clear()),
+                          onSubmitted: (_) => widget.sendInput?.call('key', {'code': 66}),
+                          onChanged: _sendKeyboardText),
                     ),
                   )),
               Positioned(
@@ -330,7 +389,7 @@ class _PreviewControlsState extends State<PreviewControls> {
                   ),
                 ),
               ),
-              if (widget.physicalController)
+              if (widget.physicalController && widget.showShortcutHint)
                 Positioned(
                   left: widget.safeInsets.left,
                   right: widget.safeInsets.right,
@@ -357,6 +416,156 @@ class _PreviewControlsState extends State<PreviewControls> {
           .clamp(region.left, region.right - size.width),
       (center.dy - size.height / 2)
           .clamp(region.top, region.bottom - size.height));
+}
+
+class _PlayerTouchInput extends StatelessWidget {
+  const _PlayerTouchInput({required this.mode, required this.send});
+  final int mode;
+  final PlayerInput send;
+
+  void _position(Offset local, Size size) {
+    if (size.isEmpty) return;
+    send('position', {
+      'x': (local.dx / size.width).clamp(0.0, 1.0),
+      'y': (local.dy / size.height).clamp(0.0, 1.0),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (event) {
+        if (mode == 1) _position(event.localPosition, constraints.biggest);
+        send('click', {'button': 1});
+      },
+      onLongPressStart: (event) {
+        if (mode == 1) _position(event.localPosition, constraints.biggest);
+        send('click', {'button': 3});
+      },
+      onPanStart: (event) {
+        if (mode == 1) {
+          _position(event.localPosition, constraints.biggest);
+          send('mouseDown');
+        }
+      },
+      onPanUpdate: (event) {
+        if (mode == 1) {
+          _position(event.localPosition, constraints.biggest);
+        } else {
+          send('move', {'x': event.delta.dx.round(), 'y': event.delta.dy.round()});
+        }
+      },
+      onPanEnd: (_) { if (mode == 1) send('mouseUp'); },
+      onPanCancel: () { if (mode == 1) send('mouseUp'); },
+    ),
+  );
+}
+
+class _PlayerVirtualGamepad extends StatefulWidget {
+  const _PlayerVirtualGamepad({required this.send});
+  final PlayerInput send;
+
+  @override
+  State<_PlayerVirtualGamepad> createState() => _PlayerVirtualGamepadState();
+}
+
+class _PlayerVirtualGamepadState extends State<_PlayerVirtualGamepad> {
+  int _buttons = 0, _leftTrigger = 0, _rightTrigger = 0;
+  Offset _leftStick = Offset.zero, _rightStick = Offset.zero;
+
+  void _send() => widget.send('gamepad', {
+    'buttons': _buttons,
+    'lt': _leftTrigger,
+    'rt': _rightTrigger,
+    'x': (_leftStick.dx * 32767).round(),
+    'y': (-_leftStick.dy * 32767).round(),
+    'rx': (_rightStick.dx * 32767).round(),
+    'ry': (-_rightStick.dy * 32767).round(),
+  });
+
+  Widget _button(String label, int flag, double size, {int trigger = 0}) {
+    void set(bool down) {
+      if (trigger == 1) {
+        _leftTrigger = down ? 255 : 0;
+      } else if (trigger == 2) {
+        _rightTrigger = down ? 255 : 0;
+      } else {
+        _buttons = down ? _buttons | flag : _buttons & ~flag;
+      }
+      _send();
+    }
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) => set(true),
+      onPointerUp: (_) => set(false),
+      onPointerCancel: (_) => set(false),
+      child: _disc(label, size),
+    );
+  }
+
+  Widget _stick(String label, bool left, double size) {
+    void move(Offset point) {
+      final delta = (point / (size / 2)) - const Offset(1, 1);
+      final value = delta.distance > 1 ? delta / delta.distance : delta;
+      if (left) {
+        _leftStick = value;
+      } else {
+        _rightStick = value;
+      }
+      _send();
+    }
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) => move(event.localPosition),
+      onPointerMove: (event) => move(event.localPosition),
+      onPointerUp: (_) => move(Offset(size / 2, size / 2)),
+      onPointerCancel: (_) => move(Offset(size / 2, size / 2)),
+      child: _disc(label, size),
+    );
+  }
+
+  Widget _disc(String label, double size) => SizedBox.square(
+    dimension: size,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0x99616161),
+        border: Border.all(color: const Color(0xb3ffffff)),
+      ),
+      child: Center(child: Text(label, style: TextStyle(color: Colors.white, fontSize: size * .36))),
+    ),
+  );
+
+  @override
+  void dispose() {
+    widget.send('gamepad');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final size = math.min(46.0, math.min(constraints.maxWidth / 10, constraints.maxHeight / 9));
+    if (size < 18) return const SizedBox.shrink();
+    Widget row(List<Widget> children) => Row(mainAxisSize: MainAxisSize.min, children: children);
+    Widget cluster(List<Widget> children) => Column(mainAxisSize: MainAxisSize.min, children: children);
+    return SafeArea(child: Stack(children: [
+      Positioned(top: 14, left: 16, child: row([_button('LT', 0, size, trigger: 1), _button('LB', 0x100, size)])),
+      Positioned(top: 14, right: 16, child: row([_button('RB', 0x200, size), _button('RT', 0, size, trigger: 2)])),
+      Positioned(bottom: 18, left: 16, child: cluster([
+        _button('↑', 1, size),
+        row([_button('←', 4, size), _button('↓', 2, size), _button('→', 8, size)]),
+        _stick('L', true, size * 1.5),
+      ])),
+      Positioned(bottom: 18, right: 16, child: cluster([
+        _button('Y', 0x8000, size),
+        row([_button('X', 0x4000, size), _button('A', 0x1000, size), _button('B', 0x2000, size)]),
+        _stick('R', false, size * 1.5),
+      ])),
+      Positioned(bottom: 14, left: (constraints.maxWidth - 2 * size) / 2,
+        child: row([_button('−', 0x20, size), _button('+', 0x10, size)])),
+    ]));
+  });
 }
 
 class _PlayerShortcutHint extends StatelessWidget {

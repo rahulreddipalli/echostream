@@ -186,9 +186,10 @@ void main() {
 
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'A–Z'), findsOneWidget);
     await tester.tap(sort);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(ActionChip, 'A–Z'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Recent'), findsOneWidget);
     for (final (query, game) in [('rdr2', reverse), ('cs2', counter)]) {
       await tester.enterText(search, query);
       await tester.pumpAndSettle();
@@ -208,6 +209,9 @@ void main() {
     await tester.tap(find.byTooltip('Clear search query'));
     await tester.pumpAndSettle();
     expect(find.byType(GameCard), findsNWidgets(2));
+    await tester.tap(sort);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'A–Z'), findsOneWidget);
     expect(
         tester.getRect(counter).left, lessThan(tester.getRect(reverse).left));
   });

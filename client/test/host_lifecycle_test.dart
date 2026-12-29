@@ -92,6 +92,203 @@ Future<void> flush(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Pull refresh reports changes to the full published library',
+      (tester) async {
+    final storage = setup(tester);
+    final refreshed = Completer<Map<String, dynamic>>();
+    var requests = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(stream,
+        (call) async {
+      switch (call.method) {
+        case 'originSnapshot':
+          return snapshot(online: true);
+        case 'originLibrary':
+          if (++requests == 1) {
+            expect(call.arguments['rescan'], isFalse);
+            return library('Old game');
+          }
+          expect(call.arguments['rescan'], isTrue);
+          return refreshed.future;
+        default:
+          return null;
+      }
+    });
+    await tester.pumpWidget(EchoApp(
+        catalog: demoCatalogFixture(),
+        embeddedHostOverride: true,
+        hostStorage: storage));
+    await flush(tester);
+    expect(find.text('Old game'), findsOneWidget);
+
+    final grid = find.byKey(const PageStorageKey('android-library'));
+    final drag =
+        await tester.startGesture(tester.getTopLeft(grid) + const Offset(8, 180));
+    await drag.moveBy(const Offset(0, 60));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 155));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(requests, 2);
+    expect(find.text('Refreshing library'), findsOneWidget);
+
+    refreshed.complete({
+      ...library('Old game'),
+      'games': [
+        {'id': 'pc:2', 'name': 'New game', 'app_id': 2},
+      ],
+    });
+    await flush(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    final complete =
+        find.text('Refresh complete · 1 game removed, 1 game added');
+    expect(complete, findsOneWidget);
+    expect(find.text('Old game'), findsNothing);
+    expect(find.text('New game'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(complete, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final outcome in ['Echo close', 'in-game exit', 'dropped stream']) {
+    testWidgets('Live startup waits for the game and handles $outcome',
+        (tester) async {
+      final storage = setup(tester);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const player = MethodChannel('nightshift/embedded_player');
+      final close = Completer<void>();
+      var started = false;
+      var hostReady = false;
+      var closeCovered = false;
+      var streamEnded = false;
+      var gameExited = false;
+      var endProbes = 0;
+      messenger.setMockMethodCallHandler(player, (call) async {
+        switch (call.method) {
+          case 'available':
+            return true;
+          case 'start':
+            started = true;
+            return 41;
+          case 'gameReady':
+            return hostReady;
+          default:
+            return null;
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(player, null));
+      messenger.setMockMethodCallHandler(stream, (call) async {
+        switch (call.method) {
+          case 'originSnapshot':
+            return snapshot(online: true);
+          case 'originLibrary':
+            return library('Live game');
+          case 'settingsLaunchQuality':
+            return {'width': 1920, 'height': 1080, 'fps': 60, 'bitrate': 10000};
+          case 'originProbe':
+            if (!streamEnded) return null;
+            endProbes++;
+            if (gameExited || (outcome == 'in-game exit' && endProbes > 1)) return null;
+            return {'hostUuid': 'pc', 'appId': 1};
+          case 'originCloseGame':
+            final inline = tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer));
+            closeCovered = inline.videoCurtain?.value == 1;
+            await close.future;
+            return null;
+          default:
+            return null;
+        }
+      });
+      await tester.pumpWidget(EchoApp(
+          catalog: demoCatalogFixture(),
+          embeddedHostOverride: true,
+          hostStorage: storage));
+      await flush(tester);
+      await tester.tap(find.text('Live game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Launch'));
+      await flush(tester);
+      expect(started, isTrue);
+      await messenger.handlePlatformMessage(
+        player.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('playerEvent', {'texture': 41, 'type': 'frame'}),
+        ),
+        (_) {},
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.text('Interact with PC'), findsNothing);
+      expect(find.byType(Texture), findsNothing);
+
+      hostReady = true;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
+      if (outcome != 'Echo close') {
+        streamEnded = true;
+        await messenger.handlePlatformMessage(
+          player.name,
+          const StandardMethodCodec().encodeMethodCall(const MethodCall('playerEvent', {
+            'texture': 41,
+            'type': 'ended',
+            'value': 'The stream disconnected (-1).',
+          })),
+          (_) {},
+        );
+        await tester.pump();
+        expect(find.text('The stream disconnected (-1).'), findsNothing);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 1600));
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(find.byType(Texture), findsNothing);
+        if (outcome == 'in-game exit') {
+          expect(find.text('Launch'), findsOneWidget);
+          expect(find.text('The stream disconnected (-1).'), findsNothing);
+          expect(endProbes, 2);
+        } else {
+          expect(find.text('Close game'), findsOneWidget);
+          expect(find.text('The stream disconnected (-1).'), findsOneWidget);
+          expect(endProbes, 5);
+          gameExited = true;
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(find.text('Launch'), findsOneWidget);
+          expect(find.text('The stream disconnected (-1).'), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox());
+        return;
+      }
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final preview = find.byKey(const ValueKey('inline-player-fullscreen'));
+      expect(tester.getRect(preview),
+          tester.getRect(find.byKey(const ValueKey('game-player'))));
+      expect(find.byKey(const ValueKey('gameplay-pill')), findsNothing);
+      await tester.tap(preview);
+      await tester.pumpAndSettle();
+      expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close game'));
+      await tester.pumpAndSettle();
+      expect(closeCovered, isTrue);
+      expect(find.byType(Texture), findsOneWidget);
+
+      close.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Launch'), findsOneWidget);
+      expect(find.byType(Texture), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets(
       'Startup restores cache without waking, then commits a fresh library only on success',
       (tester) async {

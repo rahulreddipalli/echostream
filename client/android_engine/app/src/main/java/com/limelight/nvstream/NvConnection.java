@@ -51,6 +51,11 @@ public class NvConnection {
     private static Semaphore connectionAllowed = new Semaphore(1);
     private final boolean isMonkey;
     private final Context appContext;
+    private boolean echoEmbedded;
+    private volatile boolean echoStopRequested;
+    private volatile boolean echoOwnsConnection;
+    private volatile NvHTTP echoStartupHttp;
+    private Thread echoStartThread;
 
     public NvConnection(Context appContext, ComputerDetails.AddressTuple host, int httpsPort, String uniqueId, StreamConfiguration config, LimelightCryptoProvider cryptoProvider, X509Certificate serverCert)
     {
@@ -90,6 +95,10 @@ public class NvConnection {
     }
 
     public void stop() {
+        if (echoEmbedded) {
+            stopEmbedded();
+            return;
+        }
         // Interrupt any pending connection. This is thread-safe.
         MoonBridge.interruptConnection();
 
@@ -102,6 +111,34 @@ public class NvConnection {
 
         // Now a pending connection can be processed
         connectionAllowed.release();
+    }
+
+    public void enableEchoEmbeddedPlayback() {
+        if (context.serverCert == null) throw new IllegalStateException("Pair with the PC first");
+        echoEmbedded = true;
+    }
+
+    private void stopEmbedded() {
+        echoStopRequested = true;
+        NvHTTP request = echoStartupHttp;
+        if (request != null) request.cancelEchoRequests();
+        if (echoOwnsConnection) MoonBridge.interruptConnection();
+        synchronized (MoonBridge.class) {
+            if (echoOwnsConnection) {
+                MoonBridge.stopConnection();
+                MoonBridge.cleanupBridge();
+                echoOwnsConnection = false;
+                connectionAllowed.release();
+            }
+        }
+        Thread startup = echoStartThread;
+        if (startup != null && startup != Thread.currentThread()) {
+            try {
+                startup.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private InetAddress resolveServerAddress() throws IOException {
@@ -226,7 +263,12 @@ public class NvConnection {
     {
         NvHTTP h = new NvHTTP(context.serverAddress, context.httpsPort, uniqueId, context.serverCert, cryptoProvider);
 
-        String serverInfo = h.getServerInfo(true);
+        if (echoEmbedded) {
+            echoStartupHttp = h;
+            if (echoStopRequested) return false;
+            h.requireEchoPinnedCertificate();
+        }
+        String serverInfo = echoEmbedded ? h.getEchoServerInfo() : h.getServerInfo(true);
         
         context.serverAppVersion = h.getServerVersion(serverInfo);
         if (context.serverAppVersion == null) {
@@ -321,7 +363,7 @@ public class NvConnection {
         if (h.getCurrentGame(serverInfo) != 0 || (h.getCurrentGameUUID(serverInfo) != null && !h.getCurrentGameUUID(serverInfo).isEmpty())) {
             try {
                 if (h.getCurrentGame(serverInfo) == app.getAppId() || Objects.equals(h.getCurrentGameUUID(serverInfo), app.getAppUUID())) {
-                    if (!h.launchApp(context, "resume", app.getAppUUID(), app.getAppId(), context.negotiatedHdr)) {
+                    if (!launchWithGameWindow(h, context, "resume", app)) {
                         context.connListener.displayMessage("Failed to resume existing session");
                         return false;
                     }
@@ -329,6 +371,10 @@ public class NvConnection {
                     // When launching InputOnly, we shouldn't try terminating the current running app
                     return launchNotRunningApp(h, context);
                 } else {
+                    if (echoEmbedded) {
+                        context.connListener.displayMessage("Close the other game before launching this one.");
+                        return false;
+                    }
                     return quitAndLaunch(h, context);
                 }
             } catch (HostHttpResponseException e) {
@@ -383,10 +429,49 @@ public class NvConnection {
         return launchNotRunningApp(h, context);
     }
     
+    private boolean launchWithGameWindow(NvHTTP host, ConnectionContext context, String verb, NvApp app)
+            throws IOException, XmlPullParserException {
+        long deadline = android.os.SystemClock.elapsedRealtime() + 100000;
+        while (!echoEmbedded || !echoStopRequested) {
+            try {
+                return host.launchApp(context, verb, app.getAppUUID(), app.getAppId(), context.negotiatedHdr);
+            } catch (HostHttpResponseException error) {
+                if (!echoEmbedded || error.getErrorCode() != 425 ||
+                        !"Echostream is waiting for the game window.".equals(error.getErrorMessage())) {
+                    throw error;
+                }
+            }
+
+            // The launch already started the game. Use authenticated status
+            // probes so Steam setup does not occupy the host connection.
+            verb = "resume";
+            boolean ready = false;
+            while (!echoStopRequested && android.os.SystemClock.elapsedRealtime() < deadline) {
+                android.os.SystemClock.sleep(350);
+                if (echoStopRequested) return false;
+                String info = host.getEchoServerInfo();
+                String uuid = app.getAppUUID();
+                if (host.getCurrentGame(info) != app.getAppId() &&
+                        (uuid == null || uuid.isEmpty() || !uuid.equals(host.getCurrentGameUUID(info)))) {
+                    throw new HostHttpResponseException(503, "The game stopped before its window opened.");
+                }
+                if (Boolean.TRUE.equals(host.getEchoGameReady(info))) {
+                    ready = true;
+                    break;
+                }
+            }
+            if (!ready || android.os.SystemClock.elapsedRealtime() >= deadline) {
+                if (echoStopRequested) return false;
+                throw new HostHttpResponseException(503, "The game window did not open. Check Steam or Windows on the PC.");
+            }
+        }
+        return false;
+    }
+
     private boolean launchNotRunningApp(NvHTTP h, ConnectionContext context)
             throws IOException, XmlPullParserException {
         // Launch the app since it's not running
-        if (!h.launchApp(context, "launch", context.streamConfig.getApp().getAppUUID(), context.streamConfig.getApp().getAppId(), context.negotiatedHdr)) {
+        if (!launchWithGameWindow(h, context, "launch", context.streamConfig.getApp())) {
             context.connListener.displayMessage("Failed to launch application");
             return false;
         }
@@ -398,7 +483,7 @@ public class NvConnection {
 
     public void start(final AudioRenderer audioRenderer, final VideoDecoderRenderer videoDecoderRenderer, final NvConnectionListener connectionListener)
     {
-        new Thread(new Runnable() {
+        Thread startup = new Thread(new Runnable() {
             public void run() {
                 context.connListener = connectionListener;
                 context.videoCapabilities = videoDecoderRenderer.getCapabilities();
@@ -412,7 +497,9 @@ public class NvConnection {
                 do {
                     boolean retry = false;
                     try {
+                        if (echoStopRequested) return;
                         if (!startApp()) {
+                            if (echoStopRequested) return;
                             retry = context.connListener.stageFailed(appName, 0, 0);
                             if (!retry) {
                                 return;
@@ -456,7 +543,18 @@ public class NvConnection {
                 // Acquire the connection semaphore to ensure we only have one
                 // connection going at once.
                 try {
-                    connectionAllowed.acquire();
+                    if (echoEmbedded) {
+                        boolean acquired = false;
+                        while (!echoStopRequested) {
+                            if (connectionAllowed.tryAcquire(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                                acquired = true;
+                                break;
+                            }
+                        }
+                        if (!acquired) return;
+                    } else {
+                        connectionAllowed.acquire();
+                    }
                 } catch (InterruptedException e) {
                     context.connListener.displayMessage(e.getMessage());
                     context.connListener.stageFailed(appName, 0, 0);
@@ -466,6 +564,11 @@ public class NvConnection {
                 // Moonlight-core is not thread-safe with respect to connection start and stop, so
                 // we must not invoke that functionality in parallel.
                 synchronized (MoonBridge.class) {
+                    if (echoEmbedded && echoStopRequested) {
+                        connectionAllowed.release();
+                        return;
+                    }
+                    if (echoEmbedded) echoOwnsConnection = true;
                     MoonBridge.setupBridge(videoDecoderRenderer, audioRenderer, connectionListener);
                     int ret = MoonBridge.startConnection(context.serverAddress.address,
                             context.serverAppVersion, context.serverGfeVersion, context.rtspSessionUrl,
@@ -481,6 +584,10 @@ public class NvConnection {
                             context.streamConfig.getColorSpace(),
                             context.streamConfig.getColorRange());
                     if (ret != 0) {
+                        if (echoEmbedded) {
+                            MoonBridge.cleanupBridge();
+                            echoOwnsConnection = false;
+                        }
                         // LiStartConnection() failed, so the caller is not expected
                         // to stop the connection themselves. We need to release their
                         // semaphore count for them.
@@ -489,7 +596,9 @@ public class NvConnection {
                     }
                 }
             }
-        }).start();
+        }, "GameStream startup");
+        if (echoEmbedded) echoStartThread = startup;
+        startup.start();
     }
 
     public void sendExecServerCmd(final int cmdId) {

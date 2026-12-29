@@ -30,6 +30,8 @@ Future<OriginSnapshot> originSnapshot() async => OriginSnapshot.fromJson(
 Future<String> originPin() async => (await _originChannel.invokeMethod<String>('originPin'))!;
 Future<OriginHost> pairOrigin(String uuid, String pin) async => OriginHost.fromJson(
     Map<String,dynamic>.from((await _originChannel.invokeMethod<Map>('originPair', {'uuid': uuid, 'pin': pin}))!));
+Future<OriginHost> pairOriginWithPassword(String uuid, String password) async => OriginHost.fromJson(
+    Map<String,dynamic>.from((await _originChannel.invokeMethod<Map>('originPairWithPassword', {'uuid': uuid, 'password': password}))!));
 Future<void> cancelOriginPair() => _originChannel.invokeMethod<void>('originCancelPair');
 Future<OriginHost> addOrigin(String address) async {
   final a = parseOriginAddress(address);
@@ -48,8 +50,8 @@ Future<void> closeOriginGame(NativeOriginSession session) =>
       'uuid': session.hostUuid, 'appId': session.appId, 'appUuid': session.appUuid,
     });
 
-Future<Map<String,dynamic>> nativeLibrary(String uuid) async => Map<String,dynamic>.from(
-    (await _originChannel.invokeMethod<Map>('originLibrary', {'uuid': uuid}))!);
+Future<Map<String,dynamic>> nativeLibrary(String uuid, {bool rescan = false}) async => Map<String,dynamic>.from(
+    (await _originChannel.invokeMethod<Map>('originLibrary', {'uuid': uuid, 'rescan': rescan}))!);
 
 Future<void> openStreamingClient(HostSettings settings) async {
   if (Platform.isAndroid) {

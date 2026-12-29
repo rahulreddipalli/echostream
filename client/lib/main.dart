@@ -15,6 +15,7 @@ import 'library_search.dart';
 import 'demo_settings.dart';
 import 'demo_settings_inventory.dart';
 import 'demo_session.dart';
+import 'embedded_player.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
@@ -190,7 +191,8 @@ class _EchoScreenState extends State<EchoScreen>
   HostSettings settings = const HostSettings();
   Library? library;
   EchoPage page = EchoPage.library;
-  SortMode sort = SortMode.recent;
+  static const _librarySortPreference = 'echo.librarySort';
+  SortMode sort = SortMode.alphabetical;
   final Set<String> favourites = {};
   final List<String> recent = [];
   List<String> libraryRecent = const [];
@@ -239,6 +241,8 @@ class _EchoScreenState extends State<EchoScreen>
   Future<StreamFormat>? detailQuality;
   String? qualityGameId;
   final libraryScroll = ScrollController();
+  final _libraryRefreshView = GlobalKey<LibraryRefreshState>();
+  bool _scrollingToRefresh = false;
   final _sortFocus = FocusNode(debugLabel: 'Library sort');
   final _allGamesFocus = FocusNode(debugLabel: 'All Games');
   final _favouritesFocus = FocusNode(debugLabel: 'Favourites');
@@ -252,9 +256,24 @@ class _EchoScreenState extends State<EchoScreen>
   StreamFormat? demoSessionFormat;
   bool demoFullscreen = false;
   bool _demoControlsOpen = false;
+  final _embeddedPlayer = EmbeddedPlayer();
+  Game? _liveGame;
+  ({int revision, int epoch, String uuid, Game game})? _endedStream;
+  StreamFormat? _liveFormat;
+  String? _closePreviewGameId;
+  late final _closeVideoCurtain = AnimationController(vsync: this);
+  bool _showStartupPromptHint = false;
+  bool _inlinePlayer = false;
+  bool _playerKeyboardFocused = false;
+  final _playerKeyboard = ValueNotifier<int>(0);
 
   void _toggleDemoControls() {
-    if (demoFullscreen) setState(() => _demoControlsOpen = !_demoControlsOpen);
+    if (demoFullscreen) {
+      setState(() => _demoControlsOpen = !_demoControlsOpen);
+      if (!demo) {
+        _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
+      }
+    }
   }
   bool materialsActive = true;
   final displayedArtwork = ValueNotifier<DisplayedArtwork?>(null);
@@ -299,6 +318,7 @@ class _EchoScreenState extends State<EchoScreen>
   Future<void> _hostWrites = Future.value();
   Future<bool>? _libraryRefresh;
   int? _libraryRefreshEpoch;
+  bool _libraryRefreshScans = false;
   NativeOriginSession? _knownHostGame;
   Game? _lastKnownGame;
   DateTime? _demoSyncedAt;
@@ -319,6 +339,16 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   void _setKnownGame(NativeOriginSession? session) {
+    final ended = _endedStream;
+    if (ended != null && ended.revision == _embeddedPlayer.revision &&
+        ended.epoch == _hostEpoch && ended.uuid == selectedOrigin &&
+        (session == null || !session.matches(ended.game))) {
+      _endedStream = null;
+      if (launchErrorGameId == ended.game.id) {
+        launchError = null;
+        launchErrorGameId = null;
+      }
+    }
     _knownHostGame = session;
     if (session == null) {
       nativeOriginSession = null;
@@ -344,6 +374,7 @@ class _EchoScreenState extends State<EchoScreen>
   void initState() {
     super.initState();
     catalog.addListener(_catalogChanged);
+    _configureEmbeddedPlayer();
     unawaited(catalog.initialize());
     WidgetsBinding.instance.addObserver(this);
     unawaited(loadDemoSettings());
@@ -441,6 +472,8 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _embeddedPlayer.dispose();
+    _playerKeyboard.dispose();
     catalog.removeListener(_catalogChanged);
     unawaited(resolutionDisplaySubscription?.cancel());
     resolutionDisplayDebounce?.cancel();
@@ -456,6 +489,7 @@ class _EchoScreenState extends State<EchoScreen>
     final readiness = fullscreenVideoPaint;
     if (readiness != null && !readiness.isCompleted) readiness.complete();
     initialLaunchAnimation.dispose();
+    _closeVideoCurtain.dispose();
     _resumeAnimation.dispose();
     final resumePaint = _resumeVideoPaint;
     if (resumePaint != null && !resumePaint.isCompleted) resumePaint.complete();
@@ -601,6 +635,7 @@ class _EchoScreenState extends State<EchoScreen>
           ? (uuid == null ? null : await storage.readOriginCache(uuid))
           : (s.configured ? await storage.readCache(s) : null);
       final preferences = await storage.readPreferences();
+      final savedSort = (await SharedPreferences.getInstance()).getString(_librarySortPreference);
       final saved = embedded ? await storage.savedHosts() : <OriginHost>[];
       final running = uuid == null ? null : await storage.runningHostGame(uuid);
       final savedMode = embedded ? await storage.liveHostsEnabled() : null;
@@ -619,6 +654,7 @@ class _EchoScreenState extends State<EchoScreen>
         settings = s; library = cached; loaded = true;
         demo = embedded ? !liveEnabled : !s.configured || !supportsLiveHost;
         status = demo ? 'Sleeping' : _companionDisconnected ? 'Offline' : 'Checking connection';
+        sort = savedSort == SortMode.recent.name ? SortMode.recent : SortMode.alphabetical;
         favourites.addAll(preferences['favourites'] ?? <String>[]);
         recent.addAll(preferences['recent'] ?? <String>[]);
         libraryRecent = List.of(recent);
@@ -721,12 +757,11 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Future<void> sync({bool showError = false}) async {
+  Future<bool> sync({bool showError = false, bool rescan = false}) async {
     if (embeddedStreaming && !demo) {
-      if (_hostOnline) await _refreshSelectedLibrary();
-      return;
+      return _refreshSelectedLibrary(rescan: rescan);
     }
-    if (demo || busy || _companionDisconnected || !settings.configured) return;
+    if (demo || busy || _companionDisconnected || !settings.configured) return false;
     final s = settings;
     final op = ++generation;
     setState(() { busy = true; status = 'Syncing library'; error = null; });
@@ -734,13 +769,17 @@ class _EchoScreenState extends State<EchoScreen>
       final raw = await HostApi(s).get('/v1/library');
       raw['echo_synced_at'] = DateTime.now().toUtc().toIso8601String();
       final lib = Library.fromJson(raw);
-      if (mounted && op == generation) await storage.writeCache(s, raw);
-      if (mounted && op == generation) setState(() { library = lib; status = 'Online'; });
+      if (!mounted || op != generation) return false;
+      await storage.writeCache(s, raw);
+      if (!mounted || op != generation) return false;
+      setState(() { library = lib; status = 'Online'; });
+      return true;
     } catch (_) {
       if (mounted && op == generation) setState(() {
         status = 'Offline';
         if (showError || library == null) error = embeddedStreaming ? 'Host unavailable. Check pairing and networking.' : 'Host unavailable. Check networking and credentials.';
       });
+      return false;
     } finally {
       if (mounted && op == generation) {
         setState(() => busy = false);
@@ -977,19 +1016,27 @@ class _EchoScreenState extends State<EchoScreen>
     throw TimeoutException('PC did not respond');
   }
 
-  Future<bool> _refreshSelectedLibrary() {
+  Future<bool> _refreshSelectedLibrary({bool rescan = false}) async {
     final current = _libraryRefresh;
-    if (current != null && _libraryRefreshEpoch == _hostEpoch) return current;
+    if (current != null && _libraryRefreshEpoch == _hostEpoch) {
+      if (!rescan || _libraryRefreshScans) return current;
+      final epoch = _hostEpoch;
+      await current;
+      if (!mounted || epoch != _hostEpoch) return false;
+      return _refreshSelectedLibrary(rescan: true);
+    }
     final uuid = selectedOrigin;
     if (uuid == null || !_hostOnline || demo) return Future.value(false);
     final epoch = _hostEpoch;
-    final refresh = _fetchSelectedLibrary(uuid, epoch);
+    final refresh = _fetchSelectedLibrary(uuid, epoch, rescan: rescan);
     _libraryRefresh = refresh;
     _libraryRefreshEpoch = epoch;
+    _libraryRefreshScans = rescan;
     unawaited(refresh.whenComplete(() {
       if (identical(_libraryRefresh, refresh)) {
         _libraryRefresh = null;
         _libraryRefreshEpoch = null;
+        _libraryRefreshScans = false;
         if (mounted) setState(() {});
       }
     }));
@@ -997,10 +1044,10 @@ class _EchoScreenState extends State<EchoScreen>
     return refresh;
   }
 
-  Future<bool> _fetchSelectedLibrary(String uuid, int epoch) async {
+  Future<bool> _fetchSelectedLibrary(String uuid, int epoch, {required bool rescan}) async {
     bool current() => _hostCurrent(epoch, uuid);
     try {
-      final raw = await nativeLibrary(uuid);
+      final raw = await nativeLibrary(uuid, rescan: rescan);
       if (!current()) return false;
       raw['echo_synced_at'] = DateTime.now().toUtc().toIso8601String();
       final fresh = Library.fromJson(raw);
@@ -1441,6 +1488,12 @@ class _EchoScreenState extends State<EchoScreen>
           }
         }
         setState(() => launchStep = 2);
+        if (androidLayout && _inlinePlayer) {
+          final quality = await effectiveStreamFormat(game);
+          if (!mounted || cancelled) return;
+          await _startEmbeddedGame(available, original!.hostUuid, quality);
+          return;
+        }
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final artwork = await catalog.cachedLandscapePath(game);
         if (!mounted || cancelled) return;
@@ -2212,6 +2265,42 @@ class _EchoScreenState extends State<EchoScreen>
         }
       case ControllerCommand.hostPanel:
         if (inLibrary) _toggleHost();
+      case ControllerCommand.refreshLibrary:
+        if (androidLayout && inLibrary) unawaited(_refreshFromController());
+    }
+  }
+
+  Future<void> _refreshFromController() async {
+    final refresh = _libraryRefreshView.currentState;
+    if (_scrollingToRefresh || refresh == null || !refresh.canStart ||
+        !libraryScroll.hasClients || searchFocus.hasFocus) return;
+    final position = libraryScroll.position;
+    if (!position.hasContentDimensions) return;
+    final generation = _libraryMoveGeneration;
+    final hostEpoch = _hostEpoch;
+    bool isCurrent() => mounted &&
+        generation == _libraryMoveGeneration && hostEpoch == _hostEpoch &&
+        refresh == _libraryRefreshView.currentState &&
+        libraryScroll.hasClients && position == libraryScroll.position &&
+        (position.pixels - position.minScrollExtent).abs() <= .5 &&
+        !_hostExpanded && detailGameId == null && !settingsOpen &&
+        !demoFullscreen && launching == null && _hostResumeOrigin == null &&
+        !searchFocus.hasFocus && canRefreshLibrary &&
+        ControllerNavigation.activeOf(context);
+
+    _scrollingToRefresh = true;
+    try {
+      final moved = position.pixels > position.minScrollExtent + .5;
+      await _scrollLibraryTo(position, position.minScrollExtent);
+      if (!isCurrent() || !refresh.canStart) return;
+      final focus = FocusManager.instance.primaryFocus;
+      if (moved && (focus is FocusScopeNode || gameFocus.containsValue(focus))) {
+        final filter = favouritesOnly ? _favouritesFocus : _allGamesFocus;
+        if (_focusCenter(filter) != null) filter.requestFocus();
+      }
+      await refresh.refreshFromShortcut(isCurrent);
+    } finally {
+      _scrollingToRefresh = false;
     }
   }
 
@@ -2377,7 +2466,7 @@ class _EchoScreenState extends State<EchoScreen>
         } else if (_nativeResumeFullscreen) {
           _finishNativeResumeReturn();
         } else if (launching != null) {
-          if (demo || _hostOperation != null) closeLaunch();
+          closeLaunch();
         } else if (originExpanded) {
           _hostPanel.currentState?.back();
         } else if (selected != null) {
@@ -2415,8 +2504,13 @@ class _EchoScreenState extends State<EchoScreen>
                     Offstage(offstage: compactSearch, child: FocusTraversalGroup(
                       descendantsAreTraversable: !compactSearch,
                       child: LibraryRefresh(
+                       key: _libraryRefreshView,
                       onRefresh: canRefreshLibrary && !covered && !compactSearch ? refreshLibrary : null,
-                      child: libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
+                       builder: (context, physics, refreshVisible) => libraryBody(false, wide: window.roomy, showSearchField: !compactSearch,
+                        physics: physics,
+                         showRefreshHint: canRefreshLibrary && !covered && !compactSearch &&
+                             !refreshVisible && ControllerNavigation.activeOf(context) &&
+                             ControllerNavigation.physicalControllerOf(context),
                         results: searchResults,
                         floatingOriginPadding: region == window.primary ? originCardHeight + originCardBottom : 0,
                         fullWidthHost: window.viewport.width < 600),
@@ -2553,17 +2647,22 @@ class _EchoScreenState extends State<EchoScreen>
   bool get canRefreshLibrary =>
       !busy && (demo || (embeddedStreaming ? selectedOrigin != null : settings.configured));
 
-  Future<void> refreshLibrary() async {
-    if (!canRefreshLibrary) return;
+  Future<LibraryRefreshResult?> refreshLibrary() async {
+    if (!canRefreshLibrary) return null;
     if (demo) {
       await Future.wait([
         catalog.warm(games, refresh: true),
         Future<void>.delayed(const Duration(milliseconds: 450)),
       ]);
-      if (mounted && status == 'Online') setState(() => _demoSyncedAt = DateTime.now());
-    } else {
-      await sync(showError: true);
+      if (!mounted || !demo) return null;
+      if (status == 'Online') setState(() => _demoSyncedAt = DateTime.now());
+      return (removed: 0, added: 0);
     }
+    final epoch = _hostEpoch;
+    final before = games.map((game) => game.id).toSet();
+    if (!await sync(showError: true, rescan: true) || !mounted || demo || epoch != _hostEpoch) return null;
+    final after = games.map((game) => game.id).toSet();
+    return (removed: before.difference(after).length, added: after.difference(before).length);
   }
 
   Widget buildTop(bool desktop) => Padding(
@@ -3013,10 +3112,16 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget _librarySortChip({bool iconOnly = false}) {
-    void changeSort() => setState(() {
-      sort = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
-      libraryRecent = List.of(recent);
-    });
+    void changeSort() {
+      final next = sort == SortMode.recent ? SortMode.alphabetical : SortMode.recent;
+      setState(() {
+        sort = next;
+        libraryRecent = List.of(recent);
+      });
+      unawaited(SharedPreferences.getInstance()
+          .then((prefs) => prefs.setString(_librarySortPreference, next.name))
+          .catchError((Object _) => false));
+    }
     return _libraryGridEntry(
       ActionChip(
         tooltip: 'Sort games',
@@ -3035,13 +3140,13 @@ class _EchoScreenState extends State<EchoScreen>
   }
 
   Widget libraryBody(bool desktop, {bool wide = false, double floatingOriginPadding = 0, bool fullWidthHost = true,
-    bool showSearchField = true, List<Game>? results}) {
+    bool showSearchField = true, bool showRefreshHint = false, List<Game>? results, ScrollPhysics? physics}) {
     final filtered = results ?? filteredGames();
     return CustomScrollView(
       controller: libraryScroll,
-      physics: androidLayout
+      physics: physics ?? (androidLayout
           ? const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
-          : null,
+          : null),
       key: androidLayout ? const PageStorageKey('android-library') : null,
       slivers: [
       if (androidLayout) ...[
@@ -3100,6 +3205,12 @@ class _EchoScreenState extends State<EchoScreen>
           final compact = limits.maxWidth < 260 || MediaQuery.textScalerOf(context).scale(1) > 1.4;
           return Row(children: [
             Expanded(child: libraryHostMetadata(filtered.length)),
+             if (showRefreshHint) ...[
+               const SizedBox(width: 8),
+               const ControllerHint('View'),
+               const SizedBox(width: 4),
+               Text('Refresh', style: Theme.of(context).textTheme.labelSmall),
+             ],
             if (androidLayout && demo && !compact) ...[
               const SizedBox(width: 6),
               const _Tag('DEMO', icon: Icons.science_outlined),
@@ -3233,6 +3344,11 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget androidGamePage(Game game, Future<StreamFormat>? quality, Rect inlinePane) {
     final live = demoSession?.id == game.id;
+    final embedded = !demo && _liveGame?.id == game.id;
+    final decodedVideo = embedded && _embeddedPlayer.firstFrame && _embeddedPlayer.texture != null;
+    final starting = embedded && launching?.id == game.id;
+    final waitingForGame = starting && initialLaunchPhase == null;
+    final closingPreview = _closePreviewGameId == game.id;
     return FocusScope(
       key: ValueKey('android-game-page-${game.id}'),
       child: Material(
@@ -3240,9 +3356,9 @@ class _EchoScreenState extends State<EchoScreen>
         child: FutureBuilder<StreamFormat>(
           future: quality,
           builder: (context, snapshot) {
-            final format = (live ? demoSessionFormat : null) ?? snapshot.data;
-            final fullscreen = live && demoFullscreen || _nativeResumeFullscreen;
-            final aspect = format?.aspectRatio ?? 16 / 9;
+            final format = (embedded ? _liveFormat : live ? demoSessionFormat : null) ?? snapshot.data;
+            final fullscreen = (live || embedded) && demoFullscreen || _nativeResumeFullscreen;
+            final aspect = (embedded ? _embeddedPlayer.aspectRatio : null) ?? format?.aspectRatio ?? 16 / 9;
             final screen = resolutionSettings.activeGeometry;
             Rect fullscreenVideo(Size viewport) => screen?.fitViewport(viewport, aspect,
                 includeCutout: resolutionSettings.useCameraCutout) ??
@@ -3256,11 +3372,31 @@ class _EchoScreenState extends State<EchoScreen>
             final beside = geometry.info.left >= geometry.player.right - .01 ||
                 geometry.info.right <= geometry.player.left + .01;
             final paintLeft = beside ? geometry.info.left : 0.0;
-            final canExpand = !fullscreen && !busy && !_resumingHostGame &&
+            final showVideo = decodedVideo && (!starting || fullscreen);
+            PreviewControls liveControls() => PreviewControls(
+              aspectRatio: aspect,
+              physicalController: ControllerNavigation.physicalControllerOf(context),
+              controllerOpen: fullscreen && _demoControlsOpen,
+              videoBounds: fullscreen ? fullscreenVideo : null,
+              safeInsets: fullscreen && screen?.hasCutout == true
+                  ? MediaQuery.viewPaddingOf(context) : EdgeInsets.zero,
+              onMinimise: minimizeDemoSession,
+              showMinimise: fullscreen,
+              showShortcutHint: fullscreen,
+              sendInput: _embeddedPlayer.input,
+              keyboardRequests: _playerKeyboard,
+              onKeyboardFocus: (focused) {
+                _playerKeyboardFocused = focused;
+                if (fullscreen) {
+                  _embeddedPlayer.inputMode(focused || _demoControlsOpen ? 'overlay' : 'gameplay');
+                }
+              },
+            );
+            final canExpand = !fullscreen && !closingPreview && !busy && !_resumingHostGame &&
                 (demo ? live && !demoDisconnected
                     : _hostOnline && runningOriginGame?.id == game.id);
             return InlineGamePlayer(
-              aspectRatio: format?.aspectRatio ?? 16 / 9,
+              aspectRatio: aspect,
               fullscreen: fullscreen,
               onTransitionEnd: _minimizingGame ? () {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3275,8 +3411,28 @@ class _EchoScreenState extends State<EchoScreen>
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,
               ),
-              video: live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
-              controls: fullscreen && live && !demoDisconnected
+              video: showVideo ? Texture(textureId: _embeddedPlayer.texture!)
+                  : live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
+              videoCurtain: closingPreview ? _closeVideoCurtain : null,
+              controls: showVideo && fullscreen
+                  ? liveControls()
+                  : waitingForGame && _showStartupPromptHint
+                  ? const Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Card(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Text(
+                              'If Steam or Windows is asking for approval, respond on the PC.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : fullscreen && live && !demoDisconnected
                   ? PreviewControls(
                       aspectRatio: aspect,
                       physicalController: ControllerNavigation.physicalControllerOf(context),
@@ -3297,7 +3453,7 @@ class _EchoScreenState extends State<EchoScreen>
                               child: InkWell(
                                 key: const ValueKey('inline-player-fullscreen'),
                                 focusNode: _inlinePlayerFocus,
-                                onTap: demo ? openInlineFullscreen
+                                onTap: demo || embedded ? openInlineFullscreen
                                     : () => unawaited(resumeOriginGame(game)),
                               ),
                             ),
@@ -3640,10 +3796,10 @@ class _EchoScreenState extends State<EchoScreen>
 
   Widget androidGameActions(Game game, GameDetailMetrics metrics, {bool showStatus = true}) {
     final running = runningOriginGame;
-    final live = running?.id == game.id;
-    final switching = running != null && !live;
-    final closing = live && (closingDemoGame || _closingHostGame);
     final pending = launching?.id == game.id;
+    final live = running?.id == game.id && !pending;
+    final switching = running != null && running.id != game.id;
+    final closing = live && (closingDemoGame || _closingHostGame);
     final disconnected = live && (demo ? demoDisconnected : !_hostOnline);
     final failure = launchErrorGameId == game.id ? launchError : null;
     final waking = pending && !cancelled && (_hostOperation == _HostOperation.waking ||
@@ -3652,8 +3808,9 @@ class _EchoScreenState extends State<EchoScreen>
         ? launchStep < 2
         : _hostOperation != null || status == 'Connecting stream');
     final label = closing ? 'Closing game\u2026'
+        : pending ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…'
+            : status == 'Waiting for game' ? 'Waiting for game…' : 'Launching…'
         : switching ? 'Switch game'
-        : pending ? cancelled ? 'Cancelling…' : waking ? 'Waking PC…' : connecting ? 'Connecting…' : 'Launching…'
         : disconnected ? 'Reconnect'
         : live ? 'Close game'
         : failure != null ? 'Retry' : 'Launch';
@@ -3701,6 +3858,45 @@ class _EchoScreenState extends State<EchoScreen>
   Future<void> resumeOriginGame(Game game, {bool fromHost = false}) async {
     if (runningOriginGame?.id != game.id || busy || _closingHostGame ||
         closingDemoGame || _resumingHostGame || (demo ? demoDisconnected : !_hostOnline)) return;
+    if (!demo && embeddedStreaming && androidLayout && _inlinePlayer) {
+      if (selectedOrigin == null) return;
+      setState(() {
+        _prepareResumedDetails(game);
+        _hostExpanded = false;
+        originError = null;
+      });
+      if (_liveGame?.id == game.id && _embeddedPlayer.firstFrame) {
+        openInlineFullscreen();
+        return;
+      }
+      setState(() {
+        cancelled = false;
+        busy = true;
+        launching = game;
+        status = 'Connecting stream';
+      });
+      try {
+        final format = await effectiveStreamFormat(game);
+        if (mounted && !cancelled) {
+          await _startEmbeddedGame(game, selectedOrigin!, format, resumeOnly: true);
+        }
+      } catch (error) {
+        if (mounted && !cancelled) {
+          setState(() => showLaunchError(game, _embeddedFailure(error)));
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            launching = null;
+            busy = false;
+            initialLaunchPhase = null;
+            initialLaunchBounds = null;
+            if (cancelled) status = _hostOnline ? 'Online' : 'Offline';
+          });
+        }
+      }
+      return;
+    }
     final source = fromHost && androidLayout
         ? artworkBounds(_hostPanelKey, launchViewportKey) : null;
     final morph = source != null;
@@ -3915,25 +4111,83 @@ class _EchoScreenState extends State<EchoScreen>
     }
     final session = _knownHostGame ?? nativeOriginSession;
     if (session == null || _closingHostGame || !_hostOnline) return false;
-    setState(() { _closingHostGame = true; originError = null; });
-    final feedback = androidLayout && detailGameId != null && !MediaQuery.disableAnimationsOf(context)
+    final preview = _liveGame;
+    final previewId = preview != null && session.matches(preview) ? preview.id : null;
+    final animate = androidLayout && !MediaQuery.disableAnimationsOf(context);
+    setState(() {
+      _closingHostGame = true;
+      originError = null;
+      _closePreviewGameId = previewId;
+    });
+    if (previewId != null) _embeddedPlayer.inputMode('preview');
+    final feedback = previewId == null && animate && detailGameId != null
         ? Future<void>.delayed(const Duration(milliseconds: 300))
         : Future<void>.value();
     try {
+      if (previewId != null) {
+        if (animate && detailGameId == previewId) {
+          await _closeVideoCurtain.animateTo(1, duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOut).orCancel;
+        } else {
+          _closeVideoCurtain.value = 1;
+        }
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || selectedOrigin != session.hostUuid) return false;
+      }
       await closeOriginGame(session);
+      if (mounted && previewId != null) {
+        _closeVideoCurtain.value = 1;
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (_liveGame != null) await _embeddedPlayer.stop();
       await feedback;
       if (!mounted || selectedOrigin != session.hostUuid) return false;
       setState(() {
         _setKnownGame(null);
         nativeOriginSession = null;
+        _liveGame = null;
+        _liveFormat = null;
       });
+      if (previewId != null && animate && detailGameId == previewId) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return false;
+        await _closeVideoCurtain.animateBack(0, duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOut).orCancel;
+      }
+      if (mounted && previewId != null) {
+        setState(() => _closePreviewGameId = null);
+        _closeVideoCurtain.value = 0;
+      }
       return true;
+    } on TickerCanceled {
+      return false;
+    } on PlatformException catch (error) {
+      await feedback;
+      if (mounted && selectedOrigin == session.hostUuid) {
+        setState(() {
+          originError = error.message ?? "Couldn't close game";
+        });
+      }
+      return false;
     } catch (_) {
       await feedback;
-      if (mounted && selectedOrigin == session.hostUuid) setState(() => originError = "Couldn't close game");
+      if (mounted && selectedOrigin == session.hostUuid) setState(() {
+        originError = "Couldn't close game";
+      });
       return false;
     } finally {
-      if (mounted) setState(() => _closingHostGame = false);
+      if (mounted) setState(() {
+        _closingHostGame = false;
+        if (_embeddedPlayer.texture == null && _embeddedPlayer.failure != null) {
+          _liveGame = null;
+          _liveFormat = null;
+          _closePreviewGameId = null;
+        }
+      });
+      if (mounted && _closePreviewGameId == previewId && previewId != null) {
+        setState(() => _closePreviewGameId = null);
+        _closeVideoCurtain.value = 0;
+      }
     }
   }
 
@@ -3941,6 +4195,143 @@ class _EchoScreenState extends State<EchoScreen>
     initialLaunchAnimation.value = 0;
     setState(() => initialLaunchPhase = phase);
     await initialLaunchAnimation.animateTo(1, duration: duration, curve: Curves.easeInOut).orCancel;
+  }
+
+  String _embeddedFailure(Object error) => switch (error) {
+    PlatformException(:final message) => message ?? 'Could not start the stream.',
+    StateError(:final message) => message,
+    _ => 'Could not start the stream.',
+  };
+
+  void _configureEmbeddedPlayer() {
+    unawaited(_embeddedPlayer.isAvailable().then((available) {
+      if (mounted && available) setState(() => _inlinePlayer = true);
+    }));
+    _embeddedPlayer.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _embeddedPlayer.onOverlayShortcut = _toggleDemoControls;
+    _embeddedPlayer.onKeyboardShortcut = () {
+      if (mounted && demoFullscreen && !demo) _playerKeyboard.value++;
+    };
+    _embeddedPlayer.onDisconnected = () {
+      if (!mounted || demo || launching != null || _closingHostGame) return;
+      final game = _liveGame;
+      if (demoFullscreen) minimizeDemoSession(animatePreview: false);
+      setState(() {
+        _liveGame = null;
+        _liveFormat = null;
+        _closePreviewGameId = null;
+        _closeVideoCurtain.value = 0;
+      });
+      final uuid = selectedOrigin;
+      if (game != null && uuid != null) unawaited(_reconcileStreamEnd(game, uuid));
+    };
+  }
+
+  Future<void> _reconcileStreamEnd(Game game, String uuid) async {
+    final ended = (epoch: _hostEpoch, revision: _embeddedPlayer.revision, uuid: uuid, game: game);
+    _endedStream = ended;
+    final failure = _embeddedPlayer.failure ?? 'The stream disconnected.';
+    bool current() => _hostCurrent(ended.epoch, uuid) && _endedStream == ended &&
+        ended.revision == _embeddedPlayer.revision && launching == null && !_closingHostGame;
+
+    // Steam can still report the process as running just after its window closes.
+    for (final delay in [0, 400, 1000, 1600, 2000]) {
+      if (delay > 0) await Future<void>.delayed(Duration(milliseconds: delay));
+      if (!current()) return;
+      try {
+        final running = await probeOrigin(uuid).timeout(const Duration(seconds: 2));
+        if (!current()) return;
+        if (running == null || !running.matches(game)) {
+          setState(() => _setKnownGame(running));
+          return;
+        }
+      } catch (_) {
+        // Without confirmation from the host, keep the session available to resume.
+      }
+    }
+    if (current()) setState(() => showLaunchError(game, failure));
+  }
+
+  Future<void> _startEmbeddedGame(Game game, String hostUuid, StreamFormat format,
+      {bool resumeOnly = false}) async {
+    setState(() {
+      _endedStream = null;
+      _liveGame = game;
+      _liveFormat = format;
+      _closePreviewGameId = null;
+      _closeVideoCurtain.value = 0;
+      _showStartupPromptHint = false;
+      status = 'Connecting stream';
+      launchError = null;
+      launchErrorGameId = null;
+    });
+    var keepStream = false;
+    try {
+      await _embeddedPlayer.start(game, hostUuid, gameProfileId(hostUuid, game.id),
+          format.width, format.height, resumeOnly: resumeOnly);
+      final startup = Stopwatch()..start();
+      var ready = false;
+      while (mounted && !cancelled && selectedOrigin == hostUuid &&
+          startup.elapsed < const Duration(minutes: 2)) {
+        final failure = _embeddedPlayer.failure;
+        if (failure != null) throw StateError(failure);
+        final showHint = startup.elapsed >= const Duration(seconds: 8);
+        if ((_embeddedPlayer.firstFrame || showHint) &&
+            (status != 'Waiting for game' || _showStartupPromptHint != showHint)) {
+          setState(() {
+            status = 'Waiting for game';
+            _showStartupPromptHint = showHint;
+          });
+        }
+        if (_embeddedPlayer.firstFrame && await _embeddedPlayer.gameReady()) {
+          ready = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+      if (!mounted || cancelled || selectedOrigin != hostUuid) return;
+      if (!ready || !_embeddedPlayer.firstFrame) {
+        throw StateError(_embeddedPlayer.failure ?? 'The game did not finish starting. Check Steam or Windows for a prompt on the PC.');
+      }
+      final covered = await coverInitialLaunch(game);
+      if (!mounted || cancelled || !_embeddedPlayer.firstFrame) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      await setPlayerFullscreen(true);
+      if (!mounted || cancelled || !_embeddedPlayer.firstFrame) return;
+      final painted = covered ? Completer<void>() : null;
+      fullscreenVideoPaint = painted;
+      setState(() {
+        _demoControlsOpen = false;
+        demoFullscreen = true;
+        status = 'Online';
+        if (game.nativeId case final id?) {
+          _setKnownGame(NativeOriginSession(hostUuid, id, game.uuid));
+        }
+        recordPlay(game);
+      });
+      _embeddedPlayer.inputMode('gameplay');
+      if (painted != null) {
+        await painted.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+        fullscreenVideoPaint = null;
+        if (!mounted || cancelled || !_embeddedPlayer.firstFrame) return;
+        await animateInitialLaunch(_InitialLaunchPhase.reveal, const Duration(milliseconds: 500));
+      }
+      keepStream = !cancelled && _embeddedPlayer.firstFrame;
+    } finally {
+      if (!keepStream) {
+        await _embeddedPlayer.stop();
+        if (mounted) {
+          if (demoFullscreen) await setPlayerFullscreen(false);
+          if (mounted) setState(() {
+            _liveGame = null;
+            _liveFormat = null;
+            demoFullscreen = false;
+          });
+        }
+      }
+    }
   }
 
   Future<bool> coverInitialLaunch(Game game, {bool coverWithoutMotion = false}) async {
@@ -4035,12 +4426,21 @@ class _EchoScreenState extends State<EchoScreen>
   );
 
   void openInlineFullscreen() {
-    if (demoSession == null || (detailGameId != null && demoSession!.id != detailGameId) || demoDisconnected) return;
+    final active = demo ? demoSession : _liveGame;
+    if (active == null || (detailGameId != null && active.id != detailGameId) ||
+        (demo ? demoDisconnected : !_embeddedPlayer.firstFrame)) return;
     _inlineFocusBeforeFullscreen = ControllerNavigation.activeOf(context)
         ? FocusManager.instance.primaryFocus : null;
     FocusManager.instance.primaryFocus?.unfocus();
-    if (!demoMotion.isAnimating) demoMotion.repeat();
-    setState(() => demoFullscreen = true);
+    if (demo && !demoMotion.isAnimating) demoMotion.repeat();
+    setState(() {
+      demoFullscreen = true;
+      if (!demo) {
+        _closePreviewGameId = null;
+        _closeVideoCurtain.value = 0;
+      }
+    });
+    if (!demo) _embeddedPlayer.inputMode('gameplay');
     unawaited(setPlayerFullscreen(true));
   }
 
@@ -4102,6 +4502,9 @@ class _EchoScreenState extends State<EchoScreen>
     if (cancelled) return;
     if (_hostOperation != null && !demo) _cancelHostOperation();
     setState(() { cancelled = true; status = 'Cancelling'; });
+    if (!demo && launching != null) {
+      unawaited(_embeddedPlayer.stop().catchError((Object _) {}));
+    }
     initialLaunchAnimation.stop();
     final ready = fullscreenVideoPaint;
     if (ready != null && !ready.isCompleted) ready.complete();
@@ -4168,10 +4571,14 @@ class _EchoScreenState extends State<EchoScreen>
     if (target.context?.mounted == true && target.canRequestFocus) target.requestFocus();
   }
 
-  void minimizeDemoSession() {
-    final animate = androidLayout && demoFullscreen && detailGameId != null &&
+  void minimizeDemoSession({bool animatePreview = true}) {
+    final animate = animatePreview && androidLayout && demoFullscreen && detailGameId != null &&
         !MediaQuery.disableAnimationsOf(context);
     if (demoFullscreen) unawaited(setPlayerFullscreen(false));
+    if (!demo) {
+      _playerKeyboardFocused = false;
+      _embeddedPlayer.inputMode('preview');
+    }
     setState(() {
       _minimizingGame = animate;
       cinematicSource = null;
@@ -4544,20 +4951,44 @@ class PairOriginDialog extends StatefulWidget {
   @override State<PairOriginDialog> createState() => _PairOriginDialogState();
 }
 class _PairOriginDialogState extends State<PairOriginDialog> {
+  final _password = TextEditingController();
   String? error;
-  bool waiting = true, cancelling = false;
-  @override void initState() {
-    super.initState();
-    unawaited(attempt());
+  bool waiting = false, cancelling = false, usingPin = false, passwordBlocked = false;
+  int passwordAttempts = 0;
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
   }
-  Future<void> attempt() async {
+
+  Future<void> attempt({required bool pin}) async {
+    if (waiting || (!pin && (passwordBlocked || _password.text.isEmpty))) return;
+    final password = _password.text;
+    setState(() {
+      usingPin = pin;
+      waiting = true;
+      error = null;
+    });
+    _password.clear();
+    FocusScope.of(context).unfocus();
     try {
-      final host = await pairOrigin(widget.host.uuid, widget.pin);
+      final host = pin ? await pairOrigin(widget.host.uuid, widget.pin)
+          : await pairOriginWithPassword(widget.host.uuid, password);
       if (mounted) Navigator.pop(context, cancelling ? null : host);
-    } catch (_) {
+    } catch (failure) {
       if (!mounted) return;
       if (cancelling) { Navigator.pop(context); return; }
-      setState(() { waiting = false; error = 'Pairing failed'; });
+      setState(() {
+        waiting = false;
+        if (!pin) {
+          passwordAttempts++;
+          passwordBlocked = passwordAttempts >= 3 ||
+              (failure is PlatformException && failure.code == 'pair_use_pin');
+        }
+        error = passwordAttempts >= 3 && !pin
+            ? 'Password attempts exhausted. Use PIN pairing.'
+            : failure is PlatformException ? failure.message ?? 'Pairing failed.' : 'Pairing failed.';
+      });
     }
   }
   Future<void> cancel() async {
@@ -4571,17 +5002,41 @@ class _PairOriginDialogState extends State<PairOriginDialog> {
     child: AlertDialog(
       title: Text('Pair ${widget.host.name}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Enter this PIN on your PC'),
-        const SizedBox(height: 16),
-        Text(widget.pin, style: TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: EchoColors.of(context).accent)),
-        const SizedBox(height: 18),
+        if (usingPin) ...[
+          const Text('Enter this PIN on your PC'),
+          const SizedBox(height: 16),
+          Text(widget.pin, style: TextStyle(fontSize: 40, letterSpacing: 9, fontWeight: FontWeight.w800, color: EchoColors.of(context).accent)),
+          const SizedBox(height: 18),
+        ] else if (!passwordBlocked) ...[
+          TextField(
+            controller: _password,
+            enabled: !waiting,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            maxLength: 64,
+            decoration: const InputDecoration(labelText: 'Pairing password', counterText: ''),
+            onSubmitted: (_) => unawaited(attempt(pin: false)),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (waiting) ...[
           const _HostProgressRing(),
           const SizedBox(height: 10),
           Text(cancelling ? 'Cancelling…' : 'Waiting for confirmation…'),
-        ] else Text(error ?? 'Pairing was not completed.', style: TextStyle(color: EchoColors.of(context).secondaryText)),
+        ] else if (error != null) Text(error!, style: TextStyle(color: EchoColors.of(context).secondaryText)),
       ]),
-      actions: [TextButton(autofocus: true, onPressed: cancelling && waiting ? null : cancel, child: Text(waiting ? 'Cancel' : 'Close'))],
+      actions: [
+        TextButton(onPressed: cancelling && waiting ? null : cancel, child: const Text('Cancel')),
+        if (!waiting)
+          TextButton(
+            autofocus: passwordBlocked || usingPin,
+            onPressed: () => unawaited(attempt(pin: true)),
+            child: Text(usingPin ? 'Retry PIN' : 'Use PIN'),
+          ),
+        if (!waiting && !usingPin && !passwordBlocked)
+          FilledButton(onPressed: () => unawaited(attempt(pin: false)), child: const Text('Pair')),
+      ],
     ));
 }
 

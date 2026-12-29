@@ -36,6 +36,8 @@ Not yet tested on real Windows/Android hardware. The Android engine is built int
 
 ## Host (Windows 11, RTX 5090)
 
+The [Echostream Host desktop preview](host/desktop/README.md) is the new Windows UI for pairing and publishing installed Steam games to Echo. Its [native catalog engine](host/engine/README.md) uses the existing Apollo-compatible discovery, pairing, and library protocol.
+
 The current Python Origin companion is a prototype, not yet an Apollo fork. Android 0.5 uses direct Apollo-compatible discovery, pairing, library requests and playback. The companion API remains available for the Windows prototype and future integrated host automation.
 
 Prerequisites: Apollo already installed; applications published in its UI; Python 3.12; Windows user logged in; Ethernet with S3 Wake-on-LAN configured. Use a static DHCP reservation for the host.

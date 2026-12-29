@@ -8,6 +8,7 @@ public class NvApp {
     private String appUUID = "";
     private int appId;
     private int appIndex;
+    private long steamAppId;
     private boolean initialized;
     private boolean hdrSupported;
     
@@ -74,6 +75,19 @@ public class NvApp {
     
     public int getAppId() {
         return this.appId;
+    }
+
+    public void setSteamAppId(String value) {
+        try {
+            long id = Long.parseLong(value);
+            if (id > 0 && id <= 0xffff_ffffL) steamAppId = id;
+        } catch (NumberFormatException ignored) {
+            // Optional metadata from hosts that publish Steam games.
+        }
+    }
+
+    public long getSteamAppId() {
+        return steamAppId;
     }
 
     public int getAppIndex() {

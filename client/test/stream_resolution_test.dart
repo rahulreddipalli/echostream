@@ -15,6 +15,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('unconfigured profiles default to the third 16:9 notch and use the cutout',
+      () async {
+    final settings = StreamResolutionSettings();
+    addTearDown(settings.dispose);
+    await settings.ready;
+    for (final game in [null, 'game']) {
+      final choice = settings.choice(game, null);
+      expect(choice.ratio, StreamRatio.wide);
+      expect(choice.ratio.position(choice.manual), 2);
+      expect(settings.effectiveChoice(choice), (1920, 1080));
+    }
+    expect(settings.useCameraCutout, isTrue);
+    expect(settings.cameraCutoutFor(DisplayPosture.folded), isTrue);
+    expect(settings.cameraCutoutFor(DisplayPosture.unfolded), isTrue);
+  });
+
   test('native limits, manual alignment, exact presets and quality tiers', () {
     expect(
         StreamRatio.extended
@@ -29,14 +45,26 @@ void main() {
         expect(ratio.position(preset), index);
         final choice =
             ResolutionChoice(ratio: ratio, manual: preset, native: false);
-        expect(choice.select(StreamRatio.extended).manual,
-            StreamRatio.extended.presets[index]);
         expect(ResolutionChoice.fromJson(choice.toJson()).manual, preset);
       }
     }
     expect(StreamRatio.ultra.presets[3], (3008, 1260));
     expect(StreamRatio.extended.position((2480, 1550)),
         allOf(greaterThan(3), lessThan(4)));
+  });
+
+  test('each aspect starts at the third notch and remembers its own size', () {
+    var choice = const ResolutionChoice(native: false).withManual((2560, 1440));
+    for (final ratio in StreamRatio.values.skip(1)) {
+      choice = choice.select(ratio);
+      expect(choice.manual, ratio.presets[2]);
+      choice = choice.withManual(ratio.presets[4]);
+    }
+    final reopened = ResolutionChoice.fromJson(choice.toJson());
+    expect(reopened.select(StreamRatio.wide).manual, (2560, 1440));
+    for (final ratio in StreamRatio.values.skip(1)) {
+      expect(reopened.select(ratio).manual, ratio.presets[4]);
+    }
   });
 
   test('folded and unfolded choices and measured dimensions survive restart',
@@ -89,7 +117,7 @@ void main() {
         ratio: StreamRatio.extended, native: false, manual: (2016, 1260));
     final initial = StreamResolutionSettings();
     await initial.ready;
-    expect(initial.useCameraCutout, isFalse);
+    expect(initial.useCameraCutout, isTrue);
     await initial.recordDisplay(folded.full, DisplayPosture.folded,
         geometry: folded);
     expect(initial.sizeFor(DisplayPosture.unfolded), isNull);
@@ -290,6 +318,7 @@ void main() {
     final boundary = GlobalKey();
     final settings = StreamResolutionSettings();
     await settings.ready;
+    await settings.setChoice(null, null, const ResolutionChoice());
     await settings.recordDisplay(const Size(2616, 1140), DisplayPosture.folded);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 1000);

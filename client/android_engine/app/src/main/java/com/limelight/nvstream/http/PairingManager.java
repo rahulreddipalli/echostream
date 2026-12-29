@@ -185,6 +185,14 @@ public class PairingManager {
     }
     
     public PairState pair(String serverInfo, String pin, String passphrase) throws IOException, XmlPullParserException {
+        return pair(serverInfo, pin, passphrase, false);
+    }
+
+    public PairState pairWithEchoPassword(String serverInfo, String password) throws IOException, XmlPullParserException {
+        return pair(serverInfo, password, null, true);
+    }
+
+    private PairState pair(String serverInfo, String pin, String passphrase, boolean echoPassword) throws IOException, XmlPullParserException {
         PairingHashAlgorithm hashAlgo;
 
         int serverMajorVersion = http.getServerMajorVersion(serverInfo);
@@ -208,6 +216,7 @@ public class PairingManager {
 
         String pairingArguments = "phrase=getservercert&salt="+
                 saltStr+"&clientcert="+bytesToHex(pemCertBytes);
+        if (echoPassword) pairingArguments += "&echostreampassword=1";
 
         if (passphrase != null) {
             try {
@@ -228,7 +237,7 @@ public class PairingManager {
         
         // Send the salt and get the server cert. This doesn't have a read timeout
         // because the user must enter the PIN before the server responds
-        String getCert = http.executePairingCommand(pairingArguments, false);
+        String getCert = http.executePairingCommand(pairingArguments, echoPassword);
         if (!NvHTTP.getXmlString(getCert, "paired", true).equals("1")) {
             return PairState.FAILED;
         }

@@ -1,0 +1,1810 @@
+diff --git a/cmake/compile_definitions/windows.cmake b/cmake/compile_definitions/windows.cmake
+index 7fe8143..317782b 100644
+--- a/cmake/compile_definitions/windows.cmake
++++ b/cmake/compile_definitions/windows.cmake
+@@ -102,3 +102,19 @@ if(SUNSHINE_ENABLE_TRAY)
+     list(APPEND PLATFORM_TARGET_FILES
+             "${CMAKE_SOURCE_DIR}/third-party/tray/src/tray_windows.c")
+ endif()
++
++if(MINGW)
++    include(CheckCXXSourceCompiles)
++    check_cxx_source_compiles([=[
++        #define WINVER 0x0A00
++        #include <windows.h>
++        int main() {
++            HSYNTHETICPOINTERDEVICE device = nullptr;
++            return device != nullptr;
++        }
++    ]=] ECHOSTREAM_HAS_SYNTHETIC_POINTER_DEVICE)
++    if(ECHOSTREAM_HAS_SYNTHETIC_POINTER_DEVICE)
++        set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp" APPEND
++                     PROPERTY COMPILE_DEFINITIONS ECHOSTREAM_HAS_SYNTHETIC_POINTER_DEVICE)
++    endif()
++endif()
+diff --git a/cmake/dependencies/BoostLocaleCatalog.cmake b/cmake/dependencies/BoostLocaleCatalog.cmake
+new file mode 100644
+index 0000000..a49edb9
+--- /dev/null
++++ b/cmake/dependencies/BoostLocaleCatalog.cmake
+@@ -0,0 +1,9 @@
++# Boost 1.88 groups locale.hpp alongside the nested locale headers.
++set(locale_cmake "libs/locale/CMakeLists.txt")
++file(READ "${locale_cmake}" contents)
++set(old [=[include/boost/locale" PREFIX "headers"]=])
++set(new [=[include/boost" PREFIX "headers"]=])
++string(REPLACE "${old}" "${new}" updated "${contents}")
++if(NOT contents STREQUAL updated)
++    file(WRITE "${locale_cmake}" "${updated}")
++endif()
+diff --git a/cmake/dependencies/Boost_Sunshine.cmake b/cmake/dependencies/Boost_Sunshine.cmake
+index 73695f4..d8aea8b 100644
+--- a/cmake/dependencies/Boost_Sunshine.cmake
++++ b/cmake/dependencies/Boost_Sunshine.cmake
+@@ -57,11 +57,17 @@ if(NOT Boost_FOUND)
+     set(BOOST_URL "https://github.com/boostorg/boost/releases/download/boost-${BOOST_VERSION}/boost-${BOOST_VERSION}-cmake.tar.xz")  # cmake-lint: disable=C0301
+     set(BOOST_HASH "SHA256=f48b48390380cfb94a629872346e3a81370dc498896f16019ade727ab72eb1ec")
+ 
++    if(WIN32 AND ECHOSTREAM_CATALOG_BUILD)
++        set(BOOST_PATCH_COMMAND PATCH_COMMAND
++                "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/BoostLocaleCatalog.cmake")
++    endif()
++
+     if(CMAKE_VERSION VERSION_LESS "3.24.0")
+         FetchContent_Declare(
+                 Boost
+                 URL ${BOOST_URL}
+                 URL_HASH ${BOOST_HASH}
++                ${BOOST_PATCH_COMMAND}
+         )
+     elseif(APPLE AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
+         # add SYSTEM to FetchContent_Declare, this fails on debian bookworm
+@@ -69,6 +75,7 @@ if(NOT Boost_FOUND)
+                 Boost
+                 URL ${BOOST_URL}
+                 URL_HASH ${BOOST_HASH}
++                ${BOOST_PATCH_COMMAND}
+                 SYSTEM  # requires CMake 3.25+
+                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
+         )
+@@ -77,6 +84,7 @@ if(NOT Boost_FOUND)
+                 Boost
+                 URL ${BOOST_URL}
+                 URL_HASH ${BOOST_HASH}
++                ${BOOST_PATCH_COMMAND}
+                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
+         )
+     endif()
+diff --git a/cmake/packaging/common.cmake b/cmake/packaging/common.cmake
+index 3b196a9..7812a77 100644
+--- a/cmake/packaging/common.cmake
++++ b/cmake/packaging/common.cmake
+@@ -29,9 +29,11 @@ foreach(asset ${ALL_ASSETS})  # Copy assets to build directory, excluding the we
+             DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/assets")
+ endforeach()
+ 
+-# install built vite assets
+-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assets/web"
+-        DESTINATION "${SUNSHINE_ASSETS_DIR}")
++if(NOT ECHOSTREAM_CATALOG_BUILD)
++    # install built vite assets
++    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assets/web"
++            DESTINATION "${SUNSHINE_ASSETS_DIR}")
++endif()
+ 
+ # platform specific packaging
+ if(WIN32)
+diff --git a/cmake/packaging/windows.cmake b/cmake/packaging/windows.cmake
+index 5170111..fc64e3a 100644
+--- a/cmake/packaging/windows.cmake
++++ b/cmake/packaging/windows.cmake
+@@ -4,19 +4,21 @@ install(TARGETS sunshine RUNTIME DESTINATION "." COMPONENT application)
+ # Hardening: include zlib1.dll (loaded via LoadLibrary() in openssl's libcrypto.a)
+ install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)
+ 
+-# ViGEmBus installer
+-set(VIGEMBUS_INSTALLER "${CMAKE_BINARY_DIR}/vigembus_installer.exe")
+-file(DOWNLOAD
+-        "https://github.com/nefarius/ViGEmBus/releases/download/v1.21.442.0/ViGEmBus_1.21.442_x64_x86_arm64.exe"
+-        ${VIGEMBUS_INSTALLER}
+-        SHOW_PROGRESS
+-        EXPECTED_HASH SHA256=155c50f1eec07bdc28d2f61a3e3c2c6c132fee7328412de224695f89143316bc
+-        TIMEOUT 60
+-)
+-install(FILES ${VIGEMBUS_INSTALLER}
+-        DESTINATION "scripts"
+-        RENAME "vigembus_installer.exe"
+-        COMPONENT gamepad)
++if(NOT ECHOSTREAM_CATALOG_BUILD)
++    # ViGEmBus installer
++    set(VIGEMBUS_INSTALLER "${CMAKE_BINARY_DIR}/vigembus_installer.exe")
++    file(DOWNLOAD
++            "https://github.com/nefarius/ViGEmBus/releases/download/v1.21.442.0/ViGEmBus_1.21.442_x64_x86_arm64.exe"
++            ${VIGEMBUS_INSTALLER}
++            SHOW_PROGRESS
++            EXPECTED_HASH SHA256=155c50f1eec07bdc28d2f61a3e3c2c6c132fee7328412de224695f89143316bc
++            TIMEOUT 60
++    )
++    install(FILES ${VIGEMBUS_INSTALLER}
++            DESTINATION "scripts"
++            RENAME "vigembus_installer.exe"
++            COMPONENT gamepad)
++endif()
+ 
+ # Adding tools
+ install(TARGETS dxgi-info RUNTIME DESTINATION "tools" COMPONENT dxgi)
+diff --git a/cmake/prep/options.cmake b/cmake/prep/options.cmake
+index 8438d77..bbcf6f3 100644
+--- a/cmake/prep/options.cmake
++++ b/cmake/prep/options.cmake
+@@ -7,6 +7,7 @@ set(SUNSHINE_PUBLISHER_ISSUE_URL "https://github.com/ClassicOldSong/Apollo/issue
+         CACHE STRING "The URL of the publisher's support site or issue tracker.
+         If you provide a modified version of Sunshine, we kindly request that you use your own url.")
+ 
++option(ECHOSTREAM_CATALOG_BUILD "Omit browser UI and driver installers from the catalog build" OFF)
+ option(BUILD_DOCS "Build documentation" OFF)
+ option(BUILD_TESTS "Build tests" OFF)
+ option(NPM_OFFLINE "Use offline npm packages. You must ensure packages are in your npm cache." OFF)
+diff --git a/cmake/targets/common.cmake b/cmake/targets/common.cmake
+index ba378cb..902b4ae 100644
+--- a/cmake/targets/common.cmake
++++ b/cmake/targets/common.cmake
+@@ -51,22 +51,24 @@ else()
+     set(NPM_BUILD_HOMEBREW "")
+ endif()
+ 
+-#WebUI build
+-find_program(NPM npm REQUIRED)
++if(NOT ECHOSTREAM_CATALOG_BUILD)
++    #WebUI build
++    find_program(NPM npm REQUIRED)
+ 
+-if (NPM_OFFLINE)
+-    set(NPM_INSTALL_FLAGS "--offline")
+-else()
+-    set(NPM_INSTALL_FLAGS "")
+-endif()
++    if (NPM_OFFLINE)
++        set(NPM_INSTALL_FLAGS "--offline")
++    else()
++        set(NPM_INSTALL_FLAGS "")
++    endif()
+ 
+-add_custom_target(web-ui ALL
+-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+-        COMMENT "Installing NPM Dependencies and Building the Web UI"
+-        COMMAND "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" install ${NPM_INSTALL_FLAGS}
+-        COMMAND "${CMAKE_COMMAND}" -E env "SUNSHINE_BUILD_HOMEBREW=${NPM_BUILD_HOMEBREW}" "SUNSHINE_SOURCE_ASSETS_DIR=${NPM_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${NPM_ASSETS_DIR}" "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" run build  # cmake-lint: disable=C0301
+-        COMMAND_EXPAND_LISTS
+-        VERBATIM)
++    add_custom_target(web-ui ALL
++            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
++            COMMENT "Installing NPM Dependencies and Building the Web UI"
++            COMMAND "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" install ${NPM_INSTALL_FLAGS}
++            COMMAND "${CMAKE_COMMAND}" -E env "SUNSHINE_BUILD_HOMEBREW=${NPM_BUILD_HOMEBREW}" "SUNSHINE_SOURCE_ASSETS_DIR=${NPM_SOURCE_ASSETS_DIR}" "SUNSHINE_ASSETS_DIR=${NPM_ASSETS_DIR}" "$<$<BOOL:${WIN32}>:cmd;/C>" "${NPM}" run build  # cmake-lint: disable=C0301
++            COMMAND_EXPAND_LISTS
++            VERBATIM)
++endif()
+ 
+ # docs
+ if(BUILD_DOCS)
+diff --git a/src/audio.cpp b/src/audio.cpp
+index 18cf7f0..fe12c52 100644
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -10,6 +10,7 @@
+ 
+ // local includes
+ #include "audio.h"
++#include "echostream_host.h"
+ #include "config.h"
+ #include "globals.h"
+ #include "logging.h"
+@@ -167,7 +168,10 @@ namespace audio {
+     }
+ 
+     // Prefer the virtual sink if host playback is disabled or there's no other sink
+-    if (ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
++    if (echostream_host::managed && sink->empty()) {
++      return;
++    }
++    if (!echostream_host::managed && ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
+       auto &null = *ref->sink.null;
+       switch (stream.channelCount) {
+         case 2:
+diff --git a/src/confighttp.cpp b/src/confighttp.cpp
+index e270dd7..f8549bc 100644
+--- a/src/confighttp.cpp
++++ b/src/confighttp.cpp
+@@ -24,6 +24,7 @@
+ #include <Simple-Web-Server/server_https.hpp>
+ 
+ // local includes
++#include "echostream_host.h"
+ #include "config.h"
+ #include "confighttp.h"
+ #include "crypto.h"
+@@ -573,6 +574,10 @@ namespace confighttp {
+       return;
+     }
+ 
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
+     print_req(request);
+ 
+     try {
+@@ -628,6 +633,15 @@ namespace confighttp {
+       return;
+     }
+ 
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
++    if (echostream_host::managed && (proc::proc.running() > 0 || rtsp_stream::session_count() > 0)) {
++      bad_request(response, request, "Close the current stream before updating the library.");
++      return;
++    }
++
+     print_req(request);
+ 
+     std::stringstream ss;
+@@ -662,6 +676,79 @@ namespace confighttp {
+     }
+   }
+ 
++  // Reconcile the installed Steam catalog as one transaction. The controller
++  // authenticates on loopback and never sends these writes from the client.
++  void syncSteamApps(resp_https_t response, req_https_t request) {
++    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
++      return;
++    }
++    std::lock_guard lock {echostream_host::catalog_mutex};
++    const auto temp = config::stream.file_apps + ".steam-sync";
++    auto cleanup = util::fail_guard([&]() {
++      std::error_code ec;
++      fs::remove(temp, ec);
++    });
++    try {
++      auto changes = nlohmann::json::parse(request->content);
++      auto tree = nlohmann::json::parse(file_handler::read_file(config::stream.file_apps.c_str()));
++      auto &apps = tree.at("apps");
++      const auto &remove = changes.at("remove");
++      const auto &upsert = changes.at("upsert");
++      if (!apps.is_array() || !remove.is_array() || !upsert.is_array()) {
++        throw std::invalid_argument("Invalid Steam catalog update");
++      }
++      const auto managed_game = [](const auto &app) {
++        return app.contains("echostream-steam-id") && app.at("echostream-steam-id").is_string();
++      };
++      apps.erase(std::remove_if(apps.begin(), apps.end(), [&](const auto &app) {
++        return managed_game(app) && std::find(remove.begin(), remove.end(), app.at("uuid")) != remove.end();
++      }), apps.end());
++      for (const auto &game : upsert) {
++        if (!managed_game(game) || !game.at("uuid").is_string() ||
++            !game.at("name").is_string() || !game.at("cmd").is_string()) {
++          throw std::invalid_argument("Invalid Steam game");
++        }
++        auto existing = std::find_if(apps.begin(), apps.end(), [&](const auto &app) {
++          return app.at("uuid") == game.at("uuid");
++        });
++        if (existing == apps.end()) {
++          apps.push_back(game);
++        } else if (managed_game(*existing)) {
++          *existing = game;
++        } else {
++          throw std::invalid_argument("Steam game conflicts with an unmanaged app");
++        }
++      }
++
++      std::ofstream candidate {temp, std::ios::binary | std::ios::trunc};
++      candidate << tree.dump(4);
++      candidate.close();
++      if (!candidate) {
++        throw std::runtime_error("Could not stage the Steam catalog");
++      }
++      auto parsed = proc::parse(temp);
++      if (!parsed || parsed->get_apps().size() != apps.size()) {
++        throw std::runtime_error("Could not load the Steam catalog");
++      }
++#ifdef _WIN32
++      if (!MoveFileExW(fs::u8path(temp).c_str(), fs::u8path(config::stream.file_apps).c_str(),
++                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
++        throw std::runtime_error("Could not replace the Steam catalog");
++      }
++#else
++      fs::rename(temp, config::stream.file_apps);
++#endif
++      // The active process and stream reference their own launch context.
++      proc::proc.get_apps().swap(parsed->get_apps());
++      nlohmann::json output;
++      output["status"] = true;
++      send_response(response, output);
++    } catch (const std::exception &e) {
++      BOOST_LOG(warning) << "Steam catalog sync: "sv << e.what();
++      bad_request(response, request, e.what());
++    }
++  }
++
+   /**
+    * @brief Close the currently running application.
+    * @param response The HTTP response object.
+@@ -808,6 +895,15 @@ namespace confighttp {
+       return;
+     }
+ 
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
++    if (echostream_host::managed && (proc::proc.running() > 0 || rtsp_stream::session_count() > 0)) {
++      bad_request(response, request, "Close the current stream before updating the library.");
++      return;
++    }
++
+     print_req(request);
+ 
+     try {
+@@ -893,6 +989,21 @@ namespace confighttp {
+    * }
+    * @endcode
+    */
++  void setStreamingPermission(resp_https_t response, req_https_t request) {
++    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
++      return;
++    }
++
++    try {
++      const auto body = nlohmann::json::parse(request->content);
++      std::lock_guard lock {echostream_host::catalog_mutex};
++      send_response(response, {{"status", nvhttp::set_streaming_permission(
++        body.at("uuid").get<std::string>(), body.at("allowed").get<bool>())}});
++    } catch (const std::exception &) {
++      bad_request(response, request, "Invalid device permission.");
++    }
++  }
++
+   void updateClient(resp_https_t response, req_https_t request) {
+     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+       return;
+@@ -1521,42 +1632,54 @@ namespace confighttp {
+       bad_request(response, request);
+     };
+     server.default_resource["GET"] = not_found;
+-    server.resource["^/$"]["GET"] = getIndexPage;
+-    server.resource["^/pin/?$"]["GET"] = getPinPage;
+-    server.resource["^/apps/?$"]["GET"] = getAppsPage;
+-    server.resource["^/config/?$"]["GET"] = getConfigPage;
+-    server.resource["^/password/?$"]["GET"] = getPasswordPage;
+-    server.resource["^/welcome/?$"]["GET"] = getWelcomePage;
+-    server.resource["^/login/?$"]["GET"] = getLoginPage;
+-    server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
+-    server.resource["^/api/login"]["POST"] = login;
+-    server.resource["^/api/pin$"]["POST"] = savePin;
+-    server.resource["^/api/otp$"]["POST"] = getOTP;
+-    server.resource["^/api/apps$"]["GET"] = getApps;
+-    server.resource["^/api/apps$"]["POST"] = saveApp;
+-    server.resource["^/api/apps/reorder$"]["POST"] = reorderApps;
+-    server.resource["^/api/apps/delete$"]["POST"] = deleteApp;
+-    server.resource["^/api/apps/launch$"]["POST"] = launchApp;
+-    server.resource["^/api/apps/close$"]["POST"] = closeApp;
+-    server.resource["^/api/logs$"]["GET"] = getLogs;
+-    server.resource["^/api/config$"]["GET"] = getConfig;
+-    server.resource["^/api/config$"]["POST"] = saveConfig;
+-    server.resource["^/api/configLocale$"]["GET"] = getLocale;
+-    server.resource["^/api/restart$"]["POST"] = restart;
+-    server.resource["^/api/quit$"]["POST"] = quit;
+-    server.resource["^/api/reset-display-device-persistence$"]["POST"] = resetDisplayDevicePersistence;
+-    server.resource["^/api/password$"]["POST"] = savePassword;
+-    server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
+-    server.resource["^/api/clients/list$"]["GET"] = getClients;
+-    server.resource["^/api/clients/update$"]["POST"] = updateClient;
+-    server.resource["^/api/clients/unpair$"]["POST"] = unpair;
+-    server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
+-    server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
+-    server.resource["^/images/apollo.ico$"]["GET"] = getFaviconImage;
+-    server.resource["^/images/logo-apollo-45.png$"]["GET"] = getApolloLogoImage;
+-    server.resource["^/assets\\/.+$"]["GET"] = getNodeModules;
++    if (echostream_host::managed) {
++      server.resource["^/api/login$"]["POST"] = login;
++      server.resource["^/api/pin$"]["POST"] = savePin;
++      server.resource["^/api/apps$"]["GET"] = getApps;
++      server.resource["^/api/apps$"]["POST"] = saveApp;
++      server.resource["^/api/apps/delete$"]["POST"] = deleteApp;
++      server.resource["^/api/apps/steam-sync$"]["POST"] = syncSteamApps;
++      server.resource["^/api/clients/list$"]["GET"] = getClients;
++      server.resource["^/api/clients/streaming$"]["POST"] = setStreamingPermission;
++      server.resource["^/api/clients/unpair$"]["POST"] = unpair;
++    } else {
++      server.resource["^/$"]["GET"] = getIndexPage;
++      server.resource["^/pin/?$"]["GET"] = getPinPage;
++      server.resource["^/apps/?$"]["GET"] = getAppsPage;
++      server.resource["^/config/?$"]["GET"] = getConfigPage;
++      server.resource["^/password/?$"]["GET"] = getPasswordPage;
++      server.resource["^/welcome/?$"]["GET"] = getWelcomePage;
++      server.resource["^/login/?$"]["GET"] = getLoginPage;
++      server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
++      server.resource["^/api/login"]["POST"] = login;
++      server.resource["^/api/pin$"]["POST"] = savePin;
++      server.resource["^/api/otp$"]["POST"] = getOTP;
++      server.resource["^/api/apps$"]["GET"] = getApps;
++      server.resource["^/api/apps$"]["POST"] = saveApp;
++      server.resource["^/api/apps/reorder$"]["POST"] = reorderApps;
++      server.resource["^/api/apps/delete$"]["POST"] = deleteApp;
++      server.resource["^/api/apps/launch$"]["POST"] = launchApp;
++      server.resource["^/api/apps/close$"]["POST"] = closeApp;
++      server.resource["^/api/logs$"]["GET"] = getLogs;
++      server.resource["^/api/config$"]["GET"] = getConfig;
++      server.resource["^/api/config$"]["POST"] = saveConfig;
++      server.resource["^/api/configLocale$"]["GET"] = getLocale;
++      server.resource["^/api/restart$"]["POST"] = restart;
++      server.resource["^/api/quit$"]["POST"] = quit;
++      server.resource["^/api/reset-display-device-persistence$"]["POST"] = resetDisplayDevicePersistence;
++      server.resource["^/api/password$"]["POST"] = savePassword;
++      server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
++      server.resource["^/api/clients/list$"]["GET"] = getClients;
++      server.resource["^/api/clients/update$"]["POST"] = updateClient;
++      server.resource["^/api/clients/unpair$"]["POST"] = unpair;
++      server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
++      server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
++      server.resource["^/images/apollo.ico$"]["GET"] = getFaviconImage;
++      server.resource["^/images/logo-apollo-45.png$"]["GET"] = getApolloLogoImage;
++      server.resource["^/assets\\/.+$"]["GET"] = getNodeModules;
++    }
+     server.config.reuse_address = true;
+-    server.config.address = net::af_to_any_address_string(address_family);
++    server.config.address = echostream_host::managed ? "127.0.0.1" : net::af_to_any_address_string(address_family);
+     server.config.port = port_https;
+ 
+     auto accept_and_run = [&](auto *server) {
+diff --git a/src/crypto.cpp b/src/crypto.cpp
+index 0f7fbe2..2a60c49 100644
+--- a/src/crypto.cpp
++++ b/src/crypto.cpp
+@@ -387,7 +387,8 @@ namespace crypto {
+     const ASN1_BIT_STRING *asn1 = nullptr;
+     X509_get0_signature(&asn1, nullptr, x.get());
+ 
+-    return {(const char *) asn1->data, (std::size_t) asn1->length};
++    return {reinterpret_cast<const char *>(ASN1_STRING_get0_data(asn1)),
++            static_cast<std::size_t>(ASN1_STRING_length(asn1))};
+   }
+ 
+   std::string rand(std::size_t bytes) {
+@@ -457,10 +458,14 @@ namespace crypto {
+ 
+     X509_set_pubkey(x509.get(), pkey.get());
+ 
+-    auto name = X509_get_subject_name(x509.get());
+-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const std::uint8_t *) cn.data(), cn.size(), -1, 0);
++    util::safe_ptr<X509_NAME, X509_NAME_free> name {X509_NAME_new()};
++    if (!name ||
++        X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, (const std::uint8_t *) cn.data(), cn.size(), -1, 0) != 1 ||
++        X509_set_subject_name(x509.get(), name.get()) != 1 ||
++        X509_set_issuer_name(x509.get(), name.get()) != 1) {
++      return {};
++    }
+ 
+-    X509_set_issuer_name(x509.get(), name);
+     X509_sign(x509.get(), pkey.get(), EVP_sha256());
+ 
+     return {pem(x509), pem(pkey)};
+diff --git a/src/echostream_host.h b/src/echostream_host.h
+new file mode 100644
+index 0000000..9ad9816
+--- /dev/null
++++ b/src/echostream_host.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include <cstdint>
++#include <mutex>
++
++namespace echostream_host {
++  struct window_target {
++    std::uintptr_t handle = 0;
++    std::uint32_t process = 0;
++  };
++
++  // This profile belongs to the desktop controller, even when streaming is available.
++  inline bool managed = false;
++  inline bool streaming_available = false;
++  inline std::mutex catalog_mutex;
++}
+diff --git a/src/main.cpp b/src/main.cpp
+index 51a5998..fc225ed 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -9,6 +9,7 @@
+ #include <iostream>
+ 
+ // local includes
++#include "echostream_host.h"
+ #include "confighttp.h"
+ #include "display_device.h"
+ #include "entry_handler.h"
+@@ -60,6 +61,59 @@ std::map<std::string_view, std::function<int(const char *name, int argc, char **
+      return args::version();
+    }},
+ #ifdef _WIN32
++  {"echostream-library"sv, [](const char *, int, char **) {
++     // The desktop controller owns the catalog and physical-display streaming profile.
++     const auto parent_pipe = GetStdHandle(STD_INPUT_HANDLE);
++     if (GetFileType(parent_pipe) != FILE_TYPE_PIPE ||
++         !std::filesystem::is_regular_file(config::sunshine.credentials_file)) {
++       BOOST_LOG(error) << "Echostream Host requires its local controller";
++       return 1;
++     }
++
++     echostream_host::managed = true;
++     if (http::init() || config::sunshine.username.empty()) {
++       return 1;
++     }
++
++     // Initialize the existing streaming engine without the standalone host's
++     // display recovery, NVIDIA profile changes, and other startup tweaks.
++     task_pool.start(1);
++     auto platform = platf::init();
++     std::unique_ptr<platf::deinit_t> stream_input;
++     if (platform) {
++       reed_solomon_init();
++       stream_input = input::init();
++       echostream_host::streaming_available = static_cast<bool>(stream_input);
++     }
++     proc::refresh(config::stream.file_apps);
++     auto shutdown = mail::man->event<bool>(mail::shutdown);
++     std::thread gamestream {nvhttp::start};
++     std::thread admin {confighttp::start};
++     std::thread rtsp;
++     if (echostream_host::streaming_available) {
++       rtsp = std::thread {rtsp_stream::start};
++     }
++     auto discovery = platf::publish::start();
++     while (!shutdown->peek()) {
++       DWORD buffered = 0;
++       if (!PeekNamedPipe(parent_pipe, nullptr, 0, nullptr, &buffered, nullptr) || buffered > 0) {
++         shutdown->raise(true);
++         break;
++       }
++       std::this_thread::sleep_for(100ms);
++     }
++
++     discovery.reset();
++     gamestream.join();
++     admin.join();
++     if (rtsp.joinable()) {
++       rtsp.join();
++       proc::proc.terminate();
++     }
++     task_pool.stop();
++     task_pool.join();
++     return lifetime::desired_exit_code.load();
++   }},
+   {"restore-nvprefs-undo"sv, [](const char *name, int argc, char **argv) {
+      return args::restore_nvprefs_undo();
+    }},
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index e6df1c0..6e7c6df 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -6,7 +6,11 @@
+ #define BOOST_BIND_GLOBAL_PLACEHOLDERS
+ 
+ // standard includes
++#include <deque>
+ #include <filesystem>
++#include <fstream>
++#include <optional>
++#include <thread>
+ #include <string>
+ #include <utility>
+ #include <string>
+@@ -20,6 +24,7 @@
+ #include <Simple-Web-Server/server_http.hpp>
+ 
+ // local includes
++#include "echostream_host.h"
+ #include "config.h"
+ #include "display_device.h"
+ #include "file_handler.h"
+@@ -39,6 +44,7 @@
+ #include "zwpad.h"
+ 
+ #ifdef _WIN32
++  #include "platform/windows/echo_game.h"
+   #include "platform/windows/virtual_display.h"
+ #endif
+ 
+@@ -60,6 +66,17 @@ namespace nvhttp {
+ 
+   crypto::cert_chain_t cert_chain;
+   static std::string one_time_pin;
++  static std::atomic<unsigned> password_pairing_attempts {0};
++
++  static bool reserve_password_pairing_attempt() {
++    auto used = password_pairing_attempts.load();
++    while (used < 3) {
++      if (password_pairing_attempts.compare_exchange_weak(used, used + 1)) {
++        return true;
++      }
++    }
++    return false;
++  }
+   static std::string otp_passphrase;
+   static std::string otp_device_name;
+   static std::chrono::time_point<std::chrono::steady_clock> otp_creation_time;
+@@ -458,7 +475,8 @@ namespace nvhttp {
+     launch_session->surround_params = (get_arg(args, "surroundParams", ""));
+     launch_session->gcmap = util::from_view(get_arg(args, "gcmap", "0"));
+     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+-    launch_session->virtual_display = util::from_view(get_arg(args, "virtualDisplay", "0")) || named_cert_p->always_use_virtual_display;
++    launch_session->virtual_display = !echostream_host::managed &&
++      (util::from_view(get_arg(args, "virtualDisplay", "0")) || named_cert_p->always_use_virtual_display);
+     launch_session->scale_factor = util::from_view(get_arg(args, "scaleFactor", "100"));
+ 
+     launch_session->client_do_cmds = named_cert_p->do_cmds;
+@@ -625,20 +643,22 @@ namespace nvhttp {
+       named_cert_p->cert = std::move(client.cert);
+       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
+       // If the device is the first one paired with the server, assign full permission.
+-      if (client_root.named_devices.empty()) {
++      if (echostream_host::managed) {
++        named_cert_p->perm = PERM::list;
++      } else if (client_root.named_devices.empty()) {
+         named_cert_p->perm = PERM::_all;
+       } else {
+         named_cert_p->perm = PERM::_default;
+       }
+ 
+       named_cert_p->enable_legacy_ordering = true;
+-      named_cert_p->allow_client_commands = true;
++      named_cert_p->allow_client_commands = !echostream_host::managed;
+       named_cert_p->always_use_virtual_display = false;
+ 
+-      auto it = map_id_sess.find(client.uniqueID);
+-      map_id_sess.erase(it);
+-
+       add_authorized_client(named_cert_p);
++      if (echostream_host::managed) {
++        password_pairing_attempts.store(0);
++      }
+     } else {
+       tree.put("root.paired", 0);
+       BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
+@@ -746,9 +766,34 @@ namespace nvhttp {
+         sess.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
+ 
+         BOOST_LOG(debug) << sess.client.cert;
+-        auto ptr = map_id_sess.emplace(sess.client.uniqueID, std::move(sess)).first;
++        const bool password_mode = args.find("echostreampassword") != std::end(args);
++        const char *password = nullptr;
++        if (password_mode) {
++          password = echostream_host::managed ? std::getenv("ECHOSTREAM_PAIRING_PASSWORD") : nullptr;
++          const auto origin = net::from_address(net::addr_to_normalized_string(request->remote_endpoint().address()));
++          if (!password || !*password || origin > net::LAN) {
++            tree.put("root.<xmlattr>.status_code", 403);
++            tree.put("root.<xmlattr>.status_message", "Use PIN pairing on this PC");
++            return;
++          }
++          if (!reserve_password_pairing_attempt()) {
++            tree.put("root.<xmlattr>.status_code", 429);
++            tree.put("root.<xmlattr>.status_message", "Password attempts exhausted. Pair with PIN");
++            return;
++          }
++        }
+ 
++        const auto [ptr, inserted] = map_id_sess.emplace(sess.client.uniqueID, std::move(sess));
++        if (!inserted && password_mode) {
++          tree.put("root.<xmlattr>.status_code", 409);
++          tree.put("root.<xmlattr>.status_message", "Pairing already in progress");
++          return;
++        }
+         ptr->second.async_insert_pin.salt = std::move(get_arg(args, "salt"));
++        if (password_mode) {
++          getservercert(ptr->second, tree, password);
++          return;
++        }
+ 
+         auto it = args.find("otpauth");
+         if (it != std::end(args)) {
+@@ -852,7 +897,14 @@ namespace nvhttp {
+       return false;
+     }
+ 
+-    auto &sess = std::begin(map_id_sess)->second;
++    auto pending = std::find_if(map_id_sess.begin(), map_id_sess.end(), [](const auto &entry) {
++      const auto &response = entry.second.async_insert_pin.response;
++      return (response.has_left() && response.left()) || (response.has_right() && response.right());
++    });
++    if (pending == map_id_sess.end()) {
++      return false;
++    }
++    auto &sess = pending->second;
+     getservercert(sess, tree, pin);
+ 
+     if (!name.empty()) {
+@@ -878,6 +930,30 @@ namespace nvhttp {
+     return true;
+   }
+ 
++#ifdef _WIN32
++  // Managed launch, server-info and cancel serialize access with catalog_mutex.
++  static std::shared_ptr<echostream_host::game_launch> echo_game;
++
++  static bool bind_echo_window(rtsp_stream::launch_session_t &session) {
++    if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid()) {
++      session.capture_window = echo_game->capture_target();
++      if (session.capture_window.handle) {
++        const auto window = reinterpret_cast<HWND>(session.capture_window.handle);
++        if (window != GetForegroundWindow()) {
++          const bool activated = SetForegroundWindow(window) != FALSE;
++          BOOST_LOG(info) << "Selected a background game window for capture. "sv
++            << (activated ? "Windows accepted the focus request."sv : "Windows kept the current focus."sv);
++        }
++      }
++    }
++    return session.capture_window.handle != 0;
++  }
++
++  static bool echo_game_ready(const std::string &running_uuid) {
++    return echo_game && echo_game->uuid == running_uuid && echo_game->ready();
++  }
++#endif
++
+   template<class T>
+   void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+     print_req<T>(request);
+@@ -901,6 +977,10 @@ namespace nvhttp {
+ 
+     tree.put("root.appversion", VERSION);
+     tree.put("root.GfeVersion", GFE_VERSION);
++    if (echostream_host::managed) {
++      const auto password = std::getenv("ECHOSTREAM_PAIRING_PASSWORD");
++      tree.put("root.EchostreamPasswordPairing", password && *password ? 1 : 0);
++    }
+     tree.put("root.uniqueid", http::unique_id);
+     tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
+     tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
+@@ -930,8 +1010,10 @@ namespace nvhttp {
+       tree.put("root.Permission", std::to_string((uint32_t)named_cert_p->perm));
+ 
+     #ifdef _WIN32
+-      tree.put("root.VirtualDisplayCapable", true);
+-      if (!!(named_cert_p->perm & PERM::_all_actions)) {
++      tree.put("root.VirtualDisplayCapable", !echostream_host::managed);
++      if (echostream_host::managed) {
++        tree.put("root.VirtualDisplayDriverReady", false);
++      } else if (!!(named_cert_p->perm & PERM::_all_actions)) {
+         tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK);
+       } else {
+         tree.put("root.VirtualDisplayDriverReady", true);
+@@ -990,7 +1072,26 @@ namespace nvhttp {
+     tree.put("root.PairStatus", pair_status);
+ 
+     if constexpr (std::is_same_v<SunshineHTTPS, T>) {
++      std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++      if (echostream_host::managed) {
++        catalog_lock.lock();
++#ifdef _WIN32
++        // Steam launches can leave Apollo's detached session marked busy after
++        // every tracked game process exits. Clear it before reporting status.
++        if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid() &&
++            echo_game->finished()) {
++          proc::proc.terminate();
++          echo_game.reset();
++        }
++#endif
++      }
+       int current_appid = proc::proc.running();
++#ifdef _WIN32
++      if (echostream_host::managed) {
++        tree.put("root.EchostreamGameReady", current_appid > 0 &&
++          echo_game_ready(proc::proc.get_running_app_uuid()) ? 1 : 0);
++      }
++#endif
+       // When input only mode is enabled, the only resume method should be launching the same app again.
+       if (config::input.enable_input_only_mode && current_appid != proc::input_only_app_id) {
+         current_appid = 0;
+@@ -1022,6 +1123,9 @@ namespace nvhttp {
+       named_cert_node["uuid"] = named_cert->uuid;
+       named_cert_node["display_mode"] = named_cert->display_mode;
+       named_cert_node["perm"] = static_cast<uint32_t>(named_cert->perm);
++      if (echostream_host::managed) {
++        named_cert_node["streaming_allowed"] = !!(named_cert->perm & PERM::launch);
++      }
+       named_cert_node["enable_legacy_ordering"] = named_cert->enable_legacy_ordering;
+       named_cert_node["allow_client_commands"] = named_cert->allow_client_commands;
+       named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
+@@ -1065,6 +1169,72 @@ namespace nvhttp {
+     return named_cert_nodes;
+   }
+ 
++#ifdef _WIN32
++  // The authenticated client asks for a fresh read. Only the desktop
++  // controller can scan Steam and apply changes through its private API.
++  static bool read_catalog_scan(pt::ptree &root, std::string_view request) {
++    const auto directory = _wgetenv(L"ECHOSTREAM_CATALOG_IPC");
++    const auto failed = [&]() {
++      root.put("EchostreamScan", "failed");
++      return false;
++    };
++    if (!directory || !*directory) {
++      return failed();
++    }
++    const fs::path path {directory};
++    struct scan_t {
++      std::string ticket;
++      std::chrono::steady_clock::time_point started;
++    };
++    // The HTTPS server processes these reads on a single worker.
++    static std::deque<scan_t> scans;
++    const auto now = std::chrono::steady_clock::now();
++    const auto pending = [&](const scan_t &scan) {
++      std::error_code ec;
++      return now - scan.started < 25s &&
++        !fs::exists(path / (scan.ticket + ".result"), ec) && !ec;
++    };
++
++    if (request == "new") {
++      if (scans.empty() || !pending(scans.back())) {
++        auto ticket = uuid_util::uuid_t::generate().string();
++        std::ofstream signal {path / (ticket + ".request"), std::ios::binary};
++        if (!signal) {
++          return failed();
++        }
++        signal.close();
++        scans.push_back({std::move(ticket), now});
++        if (scans.size() > 8) {
++          std::error_code ec;
++          fs::remove(path / (scans.front().ticket + ".request"), ec);
++          fs::remove(path / (scans.front().ticket + ".result"), ec);
++          scans.pop_front();
++        }
++      }
++      root.put("EchostreamScan", scans.back().ticket);
++      return false;
++    }
++
++    const auto scan = std::find_if(scans.begin(), scans.end(), [&](const auto &item) {
++      return request == item.ticket;
++    });
++    if (scan == scans.end()) {
++      return failed();
++    }
++    if (pending(*scan)) {
++      root.put("EchostreamScan", scan->ticket);
++      return false;
++    }
++    std::ifstream result {path / (scan->ticket + ".result"), std::ios::binary};
++    std::string status;
++    if (!(result >> status) || status != "complete") {
++      return failed();
++    }
++    root.put("EchostreamScan", "complete");
++    return true;
++  }
++#endif
++
+   void applist(resp_https_t response, req_https_t request) {
+     print_req<SunshineHTTPS>(request);
+ 
+@@ -1084,6 +1254,19 @@ namespace nvhttp {
+ 
+     auto named_cert_p = get_verified_cert(request);
+     if (!!(named_cert_p->perm & PERM::_all_actions)) {
++#ifdef _WIN32
++      if (echostream_host::managed) {
++        const auto args = request->parse_query_string();
++        const auto scan = get_arg(args, "echoscan", "");
++        if (!scan.empty() && !read_catalog_scan(apps, scan)) {
++          return;
++        }
++      }
++#endif
++      std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++      if (echostream_host::managed) {
++        catalog_lock.lock();
++      }
+       auto current_appid = proc::proc.running();
+       auto should_hide_inactive_apps = config::input.enable_input_only_mode && current_appid > 0 && current_appid != proc::input_only_app_id;
+ 
+@@ -1126,6 +1309,9 @@ namespace nvhttp {
+         app_node.put("UUID", app.uuid);
+         app_node.put("IDX", app.idx);
+         app_node.put("ID", app.id);
++        if (echostream_host::managed && !app.steam_app_id.empty()) {
++          app_node.put("SteamAppId", app.steam_app_id);
++        }
+ 
+         apps.push_back(std::make_pair("App", std::move(app_node)));
+       }
+@@ -1148,6 +1334,10 @@ namespace nvhttp {
+   }
+ 
+   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
+     print_req<SunshineHTTPS>(request);
+ 
+     pt::ptree tree;
+@@ -1211,6 +1401,11 @@ namespace nvhttp {
+         (config::input.enable_input_only_mode && appid == proc::terminate_app_id)
+         || appuuid_str == TERMINATE_APP_UUID
+       ) {
++        if (echostream_host::managed) {
++          tree.put("root.gamesession", 0);
++          tree.put("root.<xmlattr>.status_code", 403);
++          return;
++        }
+         proc::proc.terminate();
+ 
+         tree.put("root.resume", 0);
+@@ -1236,7 +1431,7 @@ namespace nvhttp {
+       }
+     }
+ 
+-    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
++    host_audio = echostream_host::managed || util::from_view(get_arg(args, "localAudioPlayMode"));
+     auto launch_session = make_launch_session(host_audio, is_input_only, args, named_cert_p);
+ 
+     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
+@@ -1310,8 +1505,26 @@ namespace nvhttp {
+           launch_session->client_undo_cmds.clear();
+         }
+ 
++        if (echostream_host::managed && (app_iter->steam_app_id.empty() || app_iter->cmd.empty())) {
++          tree.put("root.<xmlattr>.status_code", 503);
++          tree.put("root.<xmlattr>.status_message", "Steam could not be found for this installed game. Rescan the host library.");
++          tree.put("root.gamesession", 0);
++          return;
++        }
++#ifdef _WIN32
++        if (echostream_host::managed) {
++          echo_game = std::make_shared<echostream_host::game_launch>(
++            app_iter->uuid, app_iter->steam_app_id,
++            app_iter->echo_install_dir, app_iter->echo_executable);
++        }
++#endif
+         auto err = proc::proc.execute(*app_iter, launch_session);
+         if (err) {
++#ifdef _WIN32
++          if (echostream_host::managed) {
++            echo_game.reset();
++          }
++#endif
+           tree.put("root.<xmlattr>.status_code", err);
+           tree.put(
+             "root.<xmlattr>.status_message",
+@@ -1329,6 +1542,14 @@ namespace nvhttp {
+       tree.put("root.gamesession", 0);
+     }
+ 
++#ifdef _WIN32
++    if (echostream_host::managed && !bind_echo_window(*launch_session)) {
++      tree.put("root.gamesession", 0);
++      tree.put("root.<xmlattr>.status_code", 425);
++      tree.put("root.<xmlattr>.status_message", "Echostream is waiting for the game window.");
++      return;
++    }
++#endif
+     tree.put("root.<xmlattr>.status_code", 200);
+     tree.put("root.sessionUrl0", launch_session->rtsp_url_scheme + net::addr_to_url_escaped_string(request->local_endpoint().address()) + ':' + std::to_string(net::map_port(rtsp_stream::RTSP_SETUP_PORT)));
+     tree.put("root.gamesession", 1);
+@@ -1337,6 +1558,10 @@ namespace nvhttp {
+   }
+ 
+   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
+     print_req<SunshineHTTPS>(request);
+ 
+     pt::ptree tree;
+@@ -1385,7 +1610,7 @@ namespace nvhttp {
+     // no active sessions we could be interfering with.
+     const bool no_active_sessions {rtsp_stream::session_count() == 0};
+     if (no_active_sessions && args.find("localAudioPlayMode"s) != std::end(args)) {
+-      host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
++      host_audio = echostream_host::managed || util::from_view(get_arg(args, "localAudioPlayMode"));
+     }
+     auto launch_session = make_launch_session(host_audio, false, args, named_cert_p);
+ 
+@@ -1398,6 +1623,15 @@ namespace nvhttp {
+       launch_session->input_only = true;
+     }
+ 
++#ifdef _WIN32
++    if (echostream_host::managed && !bind_echo_window(*launch_session)) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 425);
++      tree.put("root.<xmlattr>.status_message", "Echostream is waiting for the game window.");
++      return;
++    }
++#endif
++
+     if (no_active_sessions && !proc::proc.virtual_display) {
+       // We want to prepare display only if there are no active sessions
+       // and the current session isn't virtual display at the moment.
+@@ -1440,6 +1674,10 @@ namespace nvhttp {
+   }
+ 
+   void cancel(resp_https_t response, req_https_t request) {
++    std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++    if (echostream_host::managed) {
++      catalog_lock.lock();
++    }
+     print_req<SunshineHTTPS>(request);
+ 
+     pt::ptree tree;
+@@ -1462,6 +1700,44 @@ namespace nvhttp {
+       return;
+     }
+ 
++#ifdef _WIN32
++    if (echostream_host::managed) {
++      const auto running_uuid = proc::proc.get_running_app_uuid();
++      const auto args = request->parse_query_string();
++      const auto expected = get_arg(args, "appuuid", "");
++      const bool echo_close = get_arg(args, "echoclose", "0") == "1";
++      const bool verify_only = get_arg(args, "verifyclose", "0") == "1";
++      const auto reject_close = [&](int code, const char *message) {
++        tree.put("root.cancel", 0);
++        tree.put("root.<xmlattr>.status_code", code);
++        tree.put("root.<xmlattr>.status_message", message);
++      };
++      if (!expected.empty() && !running_uuid.empty() && expected != running_uuid) {
++        reject_close(412, "The active game changed.");
++        return;
++      }
++      if (!running_uuid.empty()) {
++        if (!echo_game || echo_game->uuid != running_uuid ||
++            !(verify_only ? echo_game->close_requested : echo_game->request_close())) {
++          reject_close(422, "Could not identify a game window started by Echo.");
++          return;
++        }
++        // Echo polls for a verified exit, allowing other requests through
++        // while the game shows a save prompt or Steam finishes shutting down.
++        if (!echo_close) {
++          const auto deadline = std::chrono::steady_clock::now() + 3s;
++          while (!echo_game->exited() && std::chrono::steady_clock::now() < deadline) {
++            std::this_thread::sleep_for(100ms);
++          }
++        }
++        if (!echo_game->exited()) {
++          reject_close(409, "Game still running. Finish closing it on the PC and try again.");
++          return;
++        }
++      }
++      echo_game.reset();
++    }
++#endif
+     tree.put("root.cancel", 1);
+     tree.put("root.<xmlattr>.status_code", 200);
+ 
+@@ -1495,7 +1771,14 @@ namespace nvhttp {
+     }
+ 
+     auto args = request->parse_query_string();
+-    auto app_image = proc::proc.get_app_image(util::from_view(get_arg(args, "appid")));
++    std::string app_image;
++    {
++      std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
++      if (echostream_host::managed) {
++        catalog_lock.lock();
++      }
++      app_image = proc::proc.get_app_image(util::from_view(get_arg(args, "appid")));
++    }
+ 
+     fg.disable();
+ 
+@@ -1702,15 +1985,19 @@ namespace nvhttp {
+     https_server.resource["^/pair$"]["GET"] = pair<SunshineHTTPS>;
+     https_server.resource["^/applist$"]["GET"] = applist;
+     https_server.resource["^/appasset$"]["GET"] = appasset;
+-    https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
+-      launch(host_audio, resp, req);
+-    };
+-    https_server.resource["^/resume$"]["GET"] = [&host_audio](auto resp, auto req) {
+-      resume(host_audio, resp, req);
+-    };
+-    https_server.resource["^/cancel$"]["GET"] = cancel;
+-    https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
+-    https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
++    if (!echostream_host::managed || echostream_host::streaming_available) {
++      https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
++        launch(host_audio, resp, req);
++      };
++      https_server.resource["^/resume$"]["GET"] = [&host_audio](auto resp, auto req) {
++        resume(host_audio, resp, req);
++      };
++      https_server.resource["^/cancel$"]["GET"] = cancel;
++    }
++    if (!echostream_host::managed) {
++      https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
++      https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
++    }
+ 
+     https_server.config.reuse_address = true;
+     https_server.config.address = net::af_to_any_address_string(address_family);
+@@ -1839,6 +2126,23 @@ namespace nvhttp {
+     return false;
+   }
+ 
++  bool set_streaming_permission(const std::string &uuid, bool allowed) {
++    for (auto &device : client_root.named_devices) {
++      if (device->uuid != uuid) {
++        continue;
++      }
++      constexpr auto stream_permissions = static_cast<PERM>(
++        static_cast<uint32_t>(PERM::_all_actions) | static_cast<uint32_t>(PERM::_all_inputs));
++      device->perm = allowed ? stream_permissions : PERM::list;
++      if (!allowed) {
++        find_and_stop_session(uuid, true);
++      }
++      save_state();
++      return true;
++    }
++    return false;
++  }
++
+   bool unpair_client(const std::string_view uuid) {
+     bool removed = false;
+     client_t &client = client_root;
+diff --git a/src/nvhttp.h b/src/nvhttp.h
+index 6d2c6e0..e78ed20 100644
+--- a/src/nvhttp.h
++++ b/src/nvhttp.h
+@@ -205,6 +205,7 @@ namespace nvhttp {
+    * @examples_end
+    */
+   bool unpair_client(std::string_view uuid);
++  bool set_streaming_permission(const std::string &uuid, bool allowed);
+ 
+   /**
+    * @brief Get all paired clients.
+diff --git a/src/platform/windows/audio.cpp b/src/platform/windows/audio.cpp
+index b6853e4..3212dbe 100644
+--- a/src/platform/windows/audio.cpp
++++ b/src/platform/windows/audio.cpp
+@@ -7,6 +7,7 @@
+ // platform includes
+ #include <audioclient.h>
+ #include <avrt.h>
++#include "src/echostream_host.h"
+ #include <mmdeviceapi.h>
+ #include <newdev.h>
+ #include <roapi.h>
+@@ -533,7 +534,7 @@ namespace platf::audio {
+         return -1;
+       }
+ 
+-      {
++      if (!echostream_host::managed) {
+         DWORD task_index = 0;
+         mmcss_task_handle = AvSetMmThreadCharacteristics("Pro Audio", &task_index);
+         if (!mmcss_task_handle) {
+@@ -1184,9 +1185,11 @@ namespace platf {
+ 
+     // If Steam Streaming Speakers are currently the default audio device,
+     // change the default to something else (if another device is available).
+-    audio::audio_control_t audio_ctrl;
+-    if (audio_ctrl.init() == 0) {
+-      audio_ctrl.reset_default_device();
++    if (!echostream_host::managed) {
++      audio::audio_control_t audio_ctrl;
++      if (audio_ctrl.init() == 0) {
++        audio_ctrl.reset_default_device();
++      }
+     }
+ 
+     return co_init;
+diff --git a/src/platform/windows/display.h b/src/platform/windows/display.h
+index 74c4be7..20b41a4 100644
+--- a/src/platform/windows/display.h
++++ b/src/platform/windows/display.h
+@@ -348,6 +348,10 @@ namespace platf::dxgi {
+     winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame produced_frame {nullptr}, consumed_frame {nullptr};
+     SRWLOCK frame_lock = SRWLOCK_INIT;
+     CONDITION_VARIABLE frame_present_cv;
++    echostream_host::window_target window_target;
++    RECT window_bounds {};
++    winrt::Windows::Graphics::SizeInt32 window_size {};
++    bool get_window_bounds(RECT &bounds) const;
+ 
+     void on_frame_arrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender, winrt::Windows::Foundation::IInspectable const &);
+ 
+diff --git a/src/platform/windows/display_base.cpp b/src/platform/windows/display_base.cpp
+index 7434e4e..ee77eac 100644
+--- a/src/platform/windows/display_base.cpp
++++ b/src/platform/windows/display_base.cpp
+@@ -28,6 +28,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
+ } D3DKMT_GPU_PREFERENCE_QUERY_STATE;
+ 
+ #include "display.h"
++#include "src/echostream_host.h"
+ #include "misc.h"
+ #include "src/config.h"
+ #include "src/display_device.h"
+@@ -592,7 +593,7 @@ namespace platf::dxgi {
+       << "Virtual Desktop    : "sv << env_width << 'x' << env_height;
+ 
+     // Bump up thread priority
+-    {
++    if (!echostream_host::managed) {
+       const DWORD flags = TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
+       TOKEN_PRIVILEGES tp;
+       HANDLE token;
+@@ -688,7 +689,7 @@ namespace platf::dxgi {
+     }
+ 
+     // Try to reduce latency
+-    {
++    if (!echostream_host::managed) {
+       dxgi::dxgi1_t dxgi {};
+       status = device->QueryInterface(IID_IDXGIDevice, (void **) &dxgi);
+       if (FAILED(status)) {
+@@ -984,7 +985,7 @@ namespace platf {
+    * @param hwdevice_type enables possible use of hardware encoder
+    */
+   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+-    if (config::video.capture == "ddx" || config::video.capture.empty()) {
++    if (!config.capture_window.handle && (config::video.capture == "ddx" || config::video.capture.empty())) {
+       if (hwdevice_type == mem_type_e::dxgi) {
+         auto disp = std::make_shared<dxgi::display_ddup_vram_t>();
+ 
+@@ -1000,7 +1001,7 @@ namespace platf {
+       }
+     }
+ 
+-    if (config::video.capture == "wgc" || config::video.capture.empty()) {
++    if (config.capture_window.handle || config::video.capture == "wgc" || config::video.capture.empty()) {
+       if (hwdevice_type == mem_type_e::dxgi) {
+         auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
+ 
+diff --git a/src/platform/windows/display_wgc.cpp b/src/platform/windows/display_wgc.cpp
+index 490f10b..d3f2207 100644
+--- a/src/platform/windows/display_wgc.cpp
++++ b/src/platform/windows/display_wgc.cpp
+@@ -4,6 +4,7 @@
+  */
+ // platform includes
+ #include <dxgi1_2.h>
++#include <dwmapi.h>
+ 
+ // Gross hack to work around MINGW-packages#22160
+ #define ____FIReference_1_boolean_INTERFACE_DEFINED__
+@@ -77,6 +78,14 @@ namespace platf::dxgi {
+     frame_pool = nullptr;
+   }
+ 
++  bool wgc_capture_t::get_window_bounds(RECT &bounds) const {
++    const auto window = reinterpret_cast<HWND>(window_target.handle);
++    DWORD process = 0;
++    GetWindowThreadProcessId(window, &process);
++    return process == window_target.process &&
++      SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)));
++  }
++
+   /**
+    * @brief Initialize the Windows.Graphics.Capture backend.
+    * @return 0 on success, -1 on failure.
+@@ -107,10 +116,31 @@ namespace platf::dxgi {
+     uwp_device = d3d_comhandle.as<winrt::IDirect3DDevice>();
+     display->output->GetDesc(&output_desc);
+ 
+-    auto monitor_factory = winrt::get_activation_factory<winrt::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+-    if (monitor_factory == nullptr ||
+-        FAILED(status = monitor_factory->CreateForMonitor(output_desc.Monitor, winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)))) {
+-      BOOST_LOG(error) << "Screen capture is not supported on this device for this release of Windows: failed to acquire display: [0x"sv << util::hex(status).to_string_view() << ']';
++    window_target = config.capture_window;
++    try {
++      auto factory = winrt::get_activation_factory<winrt::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
++      if (window_target.handle) {
++        if (!get_window_bounds(window_bounds)) {
++          return -1;
++        }
++        winrt::check_hresult(factory->CreateForWindow(
++          reinterpret_cast<HWND>(window_target.handle), winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)));
++        window_size = item.Size();
++        if (window_size.Width <= 0 || window_size.Height <= 0) {
++          return -1;
++        }
++        display->width = display->width_before_rotation = window_size.Width;
++        display->height = display->height_before_rotation = window_size.Height;
++        display->display_rotation = DXGI_MODE_ROTATION_IDENTITY;
++        display->offset_x = window_bounds.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
++        display->offset_y = window_bounds.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
++        BOOST_LOG(info) << "Capturing game window ["sv << window_size.Width << 'x' << window_size.Height << ']';
++      } else {
++        winrt::check_hresult(factory->CreateForMonitor(
++          output_desc.Monitor, winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)));
++      }
++    } catch (const winrt::hresult_error &e) {
++      BOOST_LOG(error) << "Could not acquire Windows capture target: "sv << e.code();
+       return -1;
+     }
+ 
+@@ -190,8 +220,18 @@ namespace platf::dxgi {
+    * @param out_time the timestamp of the frame just captured
+    */
+   capture_e wgc_capture_t::next_frame(std::chrono::milliseconds timeout, ID3D11Texture2D **out, uint64_t &out_time) {
+-    // this CONSUMER runs in the capture thread
++    // This consumer runs on the capture thread.
+     release_frame();
++    if (window_target.handle) {
++      RECT bounds {};
++      if (!get_window_bounds(bounds)) {
++        return capture_e::error;
++      }
++      if (!IsIconic(reinterpret_cast<HWND>(window_target.handle)) && !EqualRect(&bounds, &window_bounds)) {
++        // Rebuild the texture and matching input coordinates after a move or resize.
++        return capture_e::reinit;
++      }
++    }
+ 
+     AcquireSRWLockExclusive(&frame_lock);
+     if (produced_frame == nullptr && SleepConditionVariableSRW(&frame_present_cv, &frame_lock, timeout.count(), 0) == 0) {
+@@ -211,6 +251,13 @@ namespace platf::dxgi {
+       return capture_e::timeout;
+     }
+ 
++    if (window_target.handle) {
++      const auto size = consumed_frame.ContentSize();
++      if (size.Width != window_size.Width || size.Height != window_size.Height) {
++        return capture_e::reinit;
++      }
++    }
++
+     auto capture_access = consumed_frame.Surface().as<winrt::IDirect3DDxgiInterfaceAccess>();
+     if (capture_access == nullptr) {
+       return capture_e::error;
+diff --git a/src/platform/windows/echo_game.h b/src/platform/windows/echo_game.h
+new file mode 100644
+index 0000000..7380ca3
+--- /dev/null
++++ b/src/platform/windows/echo_game.h
+@@ -0,0 +1,240 @@
++/**
++ * @file src/platform/windows/echo_game.h
++ * @brief Tracks a game started by the managed host for graceful shutdown.
++ */
++#pragma once
++
++#include <windows.h>
++#pragma push_macro("uuid_t")
++#include <dwmapi.h>
++#pragma pop_macro("uuid_t")
++
++#include <algorithm>
++#include <chrono>
++#include <filesystem>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "src/echostream_host.h"
++
++namespace echostream_host {
++  namespace fs = std::filesystem;
++
++  inline bool steam_running(const std::string &app_id) {
++    if (app_id.empty() || app_id.find_first_not_of("0123456789") != std::string::npos) {
++      return false;
++    }
++    const auto key = std::wstring {L"Software\\Valve\\Steam\\Apps\\"} +
++      std::wstring {app_id.begin(), app_id.end()};
++    DWORD running = 0;
++    DWORD size = sizeof(running);
++    return RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Running", RRF_RT_REG_DWORD,
++                        nullptr, &running, &size) == ERROR_SUCCESS && running != 0;
++  }
++
++  struct close_handle {
++    void operator()(HANDLE handle) const { CloseHandle(handle); }
++  };
++  using handle_t = std::unique_ptr<void, close_handle>;
++
++  class game_launch {
++  public:
++    game_launch(std::string uuid, std::string steam_id, const std::string &install_dir,
++                const std::string &executable):
++        uuid {std::move(uuid)},
++        steam_id {std::move(steam_id)},
++        preexisting_steam_game {steam_running(this->steam_id)},
++        use_executable {!executable.empty()} {
++      GetSystemTimeAsFileTime(&launched_at);
++      const auto folder = fs::u8path(install_dir);
++      std::error_code ec;
++      if (folder.is_absolute() && folder != folder.root_path()) {
++        directory = fs::canonical(folder, ec);
++      }
++      if (use_executable) {
++        direct_executable = fs::canonical(fs::u8path(executable), ec);
++      }
++    }
++
++    std::string uuid;
++    bool close_requested = false;
++
++    bool ready() {
++      const auto window = (use_executable || steam_running(steam_id)) ? select_window() : nullptr;
++      if (!window) {
++        ready_window = nullptr;
++        return false;
++      }
++      const auto now = std::chrono::steady_clock::now();
++      if (window != ready_window) {
++        ready_window = window;
++        visible_since = now;
++      }
++      // Give the selected game window time to render after Steam starts it
++      // or a splash screen hands off. The client also waits for decoded video.
++      return now - visible_since >= std::chrono::milliseconds {550};
++    }
++
++    window_target capture_target() {
++      if (!ready()) {
++        return {};
++      }
++      DWORD process = 0;
++      GetWindowThreadProcessId(ready_window, &process);
++      if (!process) {
++        return {};
++      }
++      return {reinterpret_cast<std::uintptr_t>(ready_window), process};
++    }
++
++    bool request_close() {
++      if (!preexisting_steam_game) {
++        refresh_windows(true);
++      }
++      close_requested = !preexisting_steam_game && observed_window;
++      return close_requested;
++    }
++
++    bool exited() const {
++      return !steam_running(steam_id) &&
++        std::all_of(processes.begin(), processes.end(), [](const auto &process) {
++          return WaitForSingleObject(process.handle.get(), 0) == WAIT_OBJECT_0;
++        });
++    }
++
++    bool finished() const {
++      return observed_window && exited();
++    }
++
++  private:
++    struct process_t {
++      DWORD pid;
++      handle_t handle;
++    };
++
++    static bool same_component(const fs::path &left, const fs::path &right) {
++      return _wcsicmp(left.c_str(), right.c_str()) == 0;
++    }
++
++    bool matches_game(const fs::path &path) const {
++      if (directory.empty()) {
++        return false;
++      }
++      const auto mismatch = std::mismatch(directory.begin(), directory.end(),
++                                          path.begin(), path.end(), same_component);
++      if (mismatch.first != directory.end() || mismatch.second == path.end()) {
++        return false;
++      }
++      // A direct launcher can hand off to Steam. Once Steam reports the title
++      // running, also recognize its game windows inside this install directory.
++      return !use_executable || steam_running(steam_id) ||
++             same_component(path, direct_executable);
++    }
++
++    bool handle_window(HWND window, bool close) {
++      if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != nullptr) {
++        return false;
++      }
++      DWORD pid = 0;
++      GetWindowThreadProcessId(window, &pid);
++      DWORD host_session = 0, session = 0;
++      if (!pid || !ProcessIdToSessionId(GetCurrentProcessId(), &host_session) ||
++          !ProcessIdToSessionId(pid, &session) || host_session != session) {
++        return false;
++      }
++
++      handle_t handle {OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid)};
++      FILETIME created {}, exited {}, kernel {}, user {};
++      std::wstring image(32768, L'\0');
++      DWORD size = static_cast<DWORD>(image.size());
++      if (!handle || !GetProcessTimes(handle.get(), &created, &exited, &kernel, &user) ||
++          ((close || !preexisting_steam_game) && CompareFileTime(&created, &launched_at) < 0) ||
++          !QueryFullProcessImageNameW(handle.get(), 0, image.data(), &size)) {
++        return false;
++      }
++      image.resize(size);
++      std::error_code ec;
++      const auto canonical_image = fs::canonical(fs::path {image}, ec);
++      if (ec || !matches_game(canonical_image)) {
++        return false;
++      }
++      DWORD owner = 0;
++      GetWindowThreadProcessId(window, &owner);
++      if (owner != pid || WaitForSingleObject(handle.get(), 0) != WAIT_TIMEOUT) {
++        return false;
++      }
++      if (close) {
++        PostMessageW(window, WM_CLOSE, 0, 0);
++      }
++      const auto already_tracked = std::any_of(processes.begin(), processes.end(),
++        [pid](const auto &process) {
++          return process.pid == pid && WaitForSingleObject(process.handle.get(), 0) == WAIT_TIMEOUT;
++        });
++      if (!already_tracked) {
++        processes.push_back({pid, std::move(handle)});
++      }
++      observed_window = true;
++      return true;
++    }
++
++    static std::uint64_t window_area(HWND window) {
++      RECT client {};
++      DWORD cloaked = 0;
++      if (!IsWindowVisible(window) || IsIconic(window) ||
++          GetWindow(window, GW_OWNER) != nullptr ||
++          (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
++          !GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0 ||
++          (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)) {
++        return 0;
++      }
++      return static_cast<std::uint64_t>(client.right) * client.bottom;
++    }
++
++    HWND select_window() {
++      struct scan_t {
++        game_launch &game;
++        HWND foreground;
++        HWND selected = nullptr;
++        std::uint64_t area = 0;
++      } scan {*this, GetForegroundWindow()};
++      EnumWindows([](HWND window, LPARAM data) -> BOOL {
++        auto &scan = *reinterpret_cast<scan_t *>(data);
++        const auto area = window_area(window);
++        const bool preferred = window == scan.foreground ||
++          (window == scan.game.ready_window && scan.selected != scan.foreground);
++        if (area && (area > scan.area || (area == scan.area && preferred)) &&
++            scan.game.handle_window(window, false)) {
++          scan.selected = window;
++          scan.area = area;
++        }
++        return TRUE;
++      }, reinterpret_cast<LPARAM>(&scan));
++      return scan.selected;
++    }
++
++    bool refresh_windows(bool close) {
++      struct scan_t {
++        game_launch &game;
++        bool close;
++        bool found = false;
++      } scan {*this, close};
++      EnumWindows([](HWND window, LPARAM data) -> BOOL {
++        auto &scan = *reinterpret_cast<scan_t *>(data);
++        scan.found |= scan.game.handle_window(window, scan.close);
++        return TRUE;
++      }, reinterpret_cast<LPARAM>(&scan));
++      return scan.found;
++    }
++
++    std::string steam_id;
++    bool preexisting_steam_game;
++    bool use_executable;
++    bool observed_window = false;
++    FILETIME launched_at {};
++    HWND ready_window = nullptr;
++    std::chrono::steady_clock::time_point visible_since;
++    fs::path directory, direct_executable;
++    std::vector<process_t> processes;
++  };
++}
+diff --git a/src/platform/windows/input.cpp b/src/platform/windows/input.cpp
+index 9d182c7..f0d9afe 100644
+--- a/src/platform/windows/input.cpp
++++ b/src/platform/windows/input.cpp
+@@ -22,7 +22,7 @@
+ #include "src/logging.h"
+ #include "src/platform/common.h"
+ 
+-#ifdef __MINGW32__
++#if defined(__MINGW32__) && !defined(ECHOSTREAM_HAS_SYNTHETIC_POINTER_DEVICE)
+ DECLARE_HANDLE(HSYNTHETICPOINTERDEVICE);
+ WINUSERAPI HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE pointerType, ULONG maxCount, POINTER_FEEDBACK_MODE mode);
+ WINUSERAPI BOOL WINAPI InjectSyntheticPointerInput(HSYNTHETICPOINTERDEVICE device, CONST POINTER_TYPE_INFO *pointerInfo, UINT32 count);
+diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
+index cf04d0f..ce71eae 100644
+--- a/src/platform/windows/misc.cpp
++++ b/src/platform/windows/misc.cpp
+@@ -45,6 +45,7 @@
+ 
+ // local includes
+ #include "misc.h"
++#include "src/echostream_host.h"
+ #include "utils.h"
+ #include "nvprefs/nvprefs_interface.h"
+ #include "src/entry_handler.h"
+@@ -127,6 +128,15 @@ namespace platf {
+   decltype(WlanSetInterface) *fn_WlanSetInterface = nullptr;
+ 
+   std::filesystem::path appdata() {
++    const auto size = GetEnvironmentVariableW(L"ECHOSTREAM_HOST_DATA", nullptr, 0);
++    if (size > 0) {
++      std::wstring location(size, L'\0');
++      const auto written = GetEnvironmentVariableW(L"ECHOSTREAM_HOST_DATA", location.data(), size);
++      if (written > 0 && written < size) {
++        location.resize(written);
++        return std::filesystem::path {location};
++      }
++    }
+     WCHAR sunshine_path[MAX_PATH];
+     GetModuleFileNameW(NULL, sunshine_path, _countof(sunshine_path));
+     return std::filesystem::path {sunshine_path}.remove_filename() / L"config"sv;
+@@ -1079,6 +1089,9 @@ namespace platf {
+   }
+ 
+   void adjust_thread_priority(thread_priority_e priority) {
++    if (echostream_host::managed) {
++      return;
++    }
+     int win32_priority;
+ 
+     switch (priority) {
+@@ -1106,6 +1119,9 @@ namespace platf {
+   }
+ 
+   void streaming_will_start() {
++    if (echostream_host::managed) {
++      return;
++    }
+     static std::once_flag load_wlanapi_once_flag;
+     std::call_once(load_wlanapi_once_flag, []() {
+       // wlanapi.dll is not installed by default on Windows Server, so we load it dynamically
+@@ -1220,6 +1236,9 @@ namespace platf {
+   }
+ 
+   void streaming_will_stop() {
++    if (echostream_host::managed) {
++      return;
++    }
+     // Demote ourselves back to normal priority class
+     SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+ 
+@@ -1614,6 +1633,9 @@ namespace platf {
+    * @param dscp_tagging Specifies whether to enable DSCP tagging on outgoing traffic.
+    */
+   std::unique_ptr<deinit_t> enable_socket_qos(uintptr_t native_socket, boost::asio::ip::address &address, uint16_t port, qos_data_type_e data_type, bool dscp_tagging) {
++    if (echostream_host::managed) {
++      return nullptr;
++    }
+     SOCKADDR_IN saddr_v4;
+     SOCKADDR_IN6 saddr_v6;
+     PSOCKADDR dest_addr;
+diff --git a/src/process.cpp b/src/process.cpp
+index b8b970b..02fef5a 100644
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -31,6 +31,7 @@
+ #include "logging.h"
+ #include "platform/common.h"
+ #include "process.h"
++#include "echostream_host.h"
+ #include "httpcommon.h"
+ #include "system_tray.h"
+ #include "utility.h"
+@@ -235,10 +236,9 @@ namespace proc {
+ 
+ #ifdef _WIN32
+     if (
+-      config::video.headless_mode        // Headless mode
+-      || launch_session->virtual_display // User requested virtual display
+-      || _app.virtual_display            // App is configured to use virtual display
+-      || !video::allow_encoder_probing() // No active display presents
++      !echostream_host::managed &&
++      (config::video.headless_mode || launch_session->virtual_display ||
++       _app.virtual_display || !video::allow_encoder_probing())
+     ) {
+       if (vDisplayDriverStatus != VDISPLAY::DRIVER_STATUS::OK) {
+         // Try init driver again
+@@ -1361,6 +1361,11 @@ namespace proc {
+           ctx.allow_client_commands = app_node.value("allow-client-commands", true);
+           ctx.terminate_on_pause = app_node.value("terminate-on-pause", false);
+           ctx.gamepad = app_node.value("gamepad", "");
++          if (const auto item = app_node.find("echostream-steam-id"); item != app_node.end() && item->is_string()) {
++            ctx.steam_app_id = item->get<std::string>();
++          }
++          ctx.echo_install_dir = app_node.value("echostream-install-dir", "");
++          ctx.echo_executable = app_node.value("echostream-executable", "");
+ 
+           // Calculate a unique application id.
+           auto possible_ids = calculate_app_id(name, ctx.image_path, i++);
+@@ -1563,6 +1568,12 @@ namespace proc {
+   }
+ 
+   void refresh(const std::string &file_name, bool needs_terminate) {
++    if (echostream_host::managed) {
++      if (auto catalog = proc::parse(file_name)) {
++        proc = std::move(*catalog);
++      }
++      return;
++    }
+     if (needs_terminate) {
+       proc.terminate(false, false);
+     }
+diff --git a/src/process.h b/src/process.h
+index 2f52d7f..6950438 100644
+--- a/src/process.h
++++ b/src/process.h
+@@ -87,6 +87,9 @@ namespace proc {
+     std::string image_path;
+     std::string id;
+     std::string gamepad;
++    std::string steam_app_id;
++    std::string echo_install_dir;
++    std::string echo_executable;
+     bool elevated;
+     bool auto_detach;
+     bool wait_all;
+diff --git a/src/rtsp.cpp b/src/rtsp.cpp
+index c81687d..80eb2a4 100644
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -1019,6 +1019,7 @@ namespace rtsp_stream {
+       config.monitor.encoderCscMode = util::from_view(args.at("x-nv-video[0].encoderCscMode"sv));
+       config.monitor.videoFormat = util::from_view(args.at("x-nv-vqos[0].bitStreamFormat"sv));
+       config.monitor.dynamicRange = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
++      config.monitor.capture_window = session.capture_window;
+       config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
+       config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
+ 
+diff --git a/src/rtsp.h b/src/rtsp.h
+index c426bd9..efe2132 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -11,6 +11,7 @@
+ 
+ // local includes
+ #include "crypto.h"
++#include "echostream_host.h"
+ #include "thread_safe.h"
+ 
+ #ifdef _WIN32
+@@ -39,6 +40,7 @@ namespace rtsp_stream {
+     crypto::PERM perm;
+ 
+     bool input_only;
++    echostream_host::window_target capture_window;
+     bool host_audio;
+     int width;
+     int height;
+diff --git a/src/video.h b/src/video.h
+index ced3711..fde5676 100644
+--- a/src/video.h
++++ b/src/video.h
+@@ -4,6 +4,8 @@
+  */
+ #pragma once
+ 
++#include "echostream_host.h"
++
+ // local includes
+ #include "input.h"
+ #include "platform/common.h"
+@@ -48,6 +50,7 @@ namespace video {
+ 
+     int encodingFramerate; // Requested display framerate
+     bool input_only;
++    echostream_host::window_target capture_window;
+   };
+ 
+   platf::mem_type_e map_base_dev_type(AVHWDeviceType type);

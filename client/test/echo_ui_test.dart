@@ -106,7 +106,7 @@ void main() {
 
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(GameCard).first);
+    await tester.tap(find.byKey(const ValueKey('steam-1091500')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Launch'));
     for (var i = 0; i < 3; i++) {
@@ -118,7 +118,7 @@ void main() {
     await tester.tap(find.text('Back to Library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
-    await tester.tap(find.byType(GameCard).at(1));
+    await tester.tap(find.byKey(const ValueKey('steam-1245620')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
 
@@ -384,7 +384,7 @@ void main() {
 
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(GameCard).first);
+    await tester.tap(find.byKey(const ValueKey('steam-1091500')));
     await tester.pumpAndSettle();
     final page = find.byType(InlineGamePlayer);
     final player = find.byKey(const ValueKey('game-player'));
@@ -526,7 +526,7 @@ void main() {
     expect(page, findsNothing);
     expect(scene, findsNothing);
     expect(motion.value, isNot(progress));
-    await tester.tap(find.byType(GameCard).at(1));
+    await tester.tap(find.byKey(const ValueKey('steam-1245620')));
     await finishGamePageMotion(tester);
     await tester.tap(find.text('Switch game'));
     await tester.pump();
@@ -812,7 +812,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    final game = find.byKey(const ValueKey('steam-1091500'));
+    final game = find.byKey(const ValueKey('steam-1999770'));
     await tester.ensureVisible(game);
     await tester.tap(game);
     await tester.pumpAndSettle();
@@ -891,7 +891,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(GameCard).first);
+    await tester.tap(find.byKey(const ValueKey('steam-1091500')));
     await tester.pumpAndSettle();
     final page = find.byType(InlineGamePlayer);
     final footer = find.byKey(const ValueKey('game-back-to-library'));
@@ -1017,6 +1017,10 @@ void main() {
     await tester.pump();
     expect(find.text('Refresh library'), findsOneWidget);
     expect(find.text('Refreshing library'), findsNothing);
+    await short.moveBy(const Offset(0, -25));
+    await tester.pump();
+    expect(scroll.pixels, 0);
+    expect(find.text('Refresh library'), findsOneWidget);
     await short.up();
     await tester.pumpAndSettle();
     expect(find.text('Refresh library'), findsNothing);
@@ -1038,8 +1042,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Refreshing library'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    final complete = find.text('Refresh complete · 0 games removed, 0 games added');
+    expect(complete, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 850));
+    expect(complete, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
     expect(find.text('Refreshing library'), findsNothing);
+    expect(complete, findsNothing);
     expect(find.text('No games found'), findsOneWidget);
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'No matching games');
   });
@@ -1297,7 +1308,22 @@ void main() {
     expect(find.byType(InlineGamePlayer), findsOneWidget);
   });
 
+  testWidgets('The first launch sorts A–Z and remembers a change to Recent', (tester) async {
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'A–Z'), findsOneWidget);
+    expect(tester.widget<GameCard>(find.byType(GameCard).first).game.steamAppId, 1999770);
+    await tester.tap(find.byTooltip('Sort games'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'Recent'), findsOneWidget);
+  });
+
   testWidgets('A completed launch keeps grid order until Recently played is reapplied', (tester) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString('echo.librarySort', 'recent');
     tester.view.physicalSize = const Size(1024, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

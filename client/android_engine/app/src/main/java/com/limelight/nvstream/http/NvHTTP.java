@@ -64,6 +64,12 @@ import okhttp3.ResponseBody;
 public class NvHTTP {
     private String uniqueId;
     private String deviceName;
+
+    public void setPairingDeviceName(String name) {
+        if (name != null && !name.trim().isEmpty()) {
+            deviceName = name.trim();
+        }
+    }
     private PairingManager pm;
 
     private static final int DEFAULT_HTTPS_PORT = 47984;
@@ -365,6 +371,11 @@ public class NvHTTP {
     public String getEchoServerInfo() throws IOException, XmlPullParserException {
         requireEchoPinnedCertificate();
         return openHttpConnectionToString(httpClientShortConnectTimeout, getHttpsUrl(false), "serverinfo");
+    }
+
+    public Boolean getEchoGameReady(String serverInfo) throws IOException, XmlPullParserException {
+        String ready = getXmlString(serverInfo, "EchostreamGameReady", false);
+        return ready == null ? null : "1".equals(ready);
     }
 
     public boolean isEchoGameRunning(String serverInfo) throws IOException, XmlPullParserException {
@@ -775,6 +786,10 @@ public class NvHTTP {
                 }
                 break;
             case (XmlPullParser.TEXT):
+                if (currentTag.size() < 2 ||
+                        !currentTag.get(currentTag.size() - 2).equals("App")) {
+                    break;
+                }
                 NvApp app = appList.getLast();
                 if (currentTag.peek().equals("AppTitle")) {
                     app.setAppName(xpp.getText());
@@ -784,6 +799,8 @@ public class NvHTTP {
                     app.setAppIndex(Integer.parseInt(xpp.getText()));
                 } else if (currentTag.peek().equals("ID")) {
                     app.setAppId(xpp.getText());
+                } else if (currentTag.peek().equals("SteamAppId")) {
+                    app.setSteamAppId(xpp.getText());
                 } else if (currentTag.peek().equals("IsHdrSupported")) {
                     app.setHdrSupported(xpp.getText().equals("1"));
                 }
@@ -826,6 +843,29 @@ public class NvHTTP {
                 return getAppListByReader(new InputStreamReader(resp.byteStream()));
             }
         }
+    }
+
+    public LinkedList<NvApp> getEchoScannedAppList() throws IOException, XmlPullParserException {
+        requireEchoPinnedCertificate();
+        long deadline = android.os.SystemClock.elapsedRealtime() + 30000;
+        String ticket = "new";
+        do {
+            String response = openHttpConnectionToString(httpClientLongConnectTimeout,
+                    getHttpsUrl(true), "applist", "echoscan=" + ticket);
+            String state = getXmlString(response, "EchostreamScan", false);
+            if ("complete".equals(state)) return getAppListByReader(new StringReader(response));
+            if (state == null)
+                throw new IllegalStateException("This PC needs an Echostream Host update to scan Steam.");
+            if (!state.matches("[a-fA-F0-9-]{36}"))
+                throw new IllegalStateException("The PC couldn’t complete the Steam scan.");
+            ticket = state;
+            android.os.SystemClock.sleep(250);
+        } while (android.os.SystemClock.elapsedRealtime() < deadline);
+        throw new IllegalStateException("The Steam scan on the PC timed out.");
+    }
+
+    public boolean hasEchoPasswordPairing(String serverInfo) throws IOException, XmlPullParserException {
+        return "1".equals(getXmlString(serverInfo, "EchostreamPasswordPairing", false));
     }
 
     String executePairingCommand(String additionalArguments, boolean enableReadTimeout) throws HostHttpResponseException, IOException {
@@ -935,7 +975,15 @@ public class NvHTTP {
     }
     
     public boolean quitApp() throws IOException, XmlPullParserException {
-        String xmlStr = openHttpConnectionToString(httpClientLongConnectNoReadTimeout, getHttpsUrl(true), "cancel");
+        return quitApp(null, false);
+    }
+
+    public boolean quitApp(String expectedAppUuid, boolean verifyOnly) throws IOException, XmlPullParserException {
+        boolean echoClose = expectedAppUuid != null && !expectedAppUuid.isEmpty();
+        String query = echoClose ? "appuuid=" + android.net.Uri.encode(expectedAppUuid)
+                + "&echoclose=1&verifyclose=" + (verifyOnly ? "1" : "0") : null;
+        OkHttpClient client = echoClose ? httpClientLongConnectTimeout : httpClientLongConnectNoReadTimeout;
+        String xmlStr = openHttpConnectionToString(client, getHttpsUrl(true), "cancel", query);
         if (getXmlString(xmlStr, "cancel", true).equals("0")) {
             return false;
         }

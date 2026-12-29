@@ -123,6 +123,7 @@ class InlineGamePlayer extends StatelessWidget {
     this.coverArtwork = false,
     this.onVideoPainted,
     this.fullscreenVideoBounds,
+    this.videoCurtain,
     this.onTransitionEnd,
   });
 
@@ -144,6 +145,7 @@ class InlineGamePlayer extends StatelessWidget {
   final bool coverArtwork;
   final VoidCallback? onVideoPainted;
   final Rect Function(Size)? fullscreenVideoBounds;
+  final Animation<double>? videoCurtain;
   final VoidCallback? onTransitionEnd;
 
   @override
@@ -183,7 +185,7 @@ class InlineGamePlayer extends StatelessWidget {
                     color: Colors.black,
                     child: _PlayerLayers(
                       artwork: artwork,
-                      skipArtworkFade: instantFullscreen,
+                      skipArtworkFade: instantFullscreen || videoCurtain != null,
                       coverArtwork: coverArtwork,
                       video: video == null
                           ? null
@@ -195,6 +197,13 @@ class InlineGamePlayer extends StatelessWidget {
                       videoBounds: expansion == 1 ? fullscreenVideoBounds : null,
                     ),
                   ),
+                  if (videoCurtain case final curtain?)
+                    IgnorePointer(
+                      child: FadeTransition(
+                        opacity: curtain,
+                        child: const ColoredBox(color: Colors.black),
+                      ),
+                    ),
                   if (controls != null) controls!,
                 ]),
               ),

@@ -8,10 +8,12 @@ import android.content.ServiceConnection;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 
 import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.HostHttpResponseException;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.PairingManager;
@@ -222,6 +224,32 @@ final class EchoHostBridge {
         return conn;
     }
 
+    void resolveEmbeddedTarget(String uuid, java.util.function.BiConsumer<EmbeddedTarget, Exception> callback) {
+        discover();
+        work.execute(() -> {
+            try {
+                ComputerManagerService.ComputerManagerBinder local = waitBinder();
+                ComputerDetails pc = awaitComputer(local, uuid, true);
+                EmbeddedTarget target = new EmbeddedTarget(pc, local.getUniqueId(), authenticated(local, pc));
+                main.post(() -> callback.accept(target, null));
+            } catch (Exception error) {
+                main.post(() -> callback.accept(null, error));
+            }
+        });
+    }
+
+    static final class EmbeddedTarget {
+        final ComputerDetails pc;
+        final String uniqueId;
+        final NvHTTP status;
+
+        EmbeddedTarget(ComputerDetails pc, String uniqueId, NvHTTP status) {
+            this.pc = pc;
+            this.uniqueId = uniqueId;
+            this.status = status;
+        }
+    }
+
     private Map<String, Object> runningGame(NvHTTP conn, String uuid) throws Exception {
         String info = conn.getEchoServerInfo();
         if (conn.getPairState(info) != PairingManager.PairState.PAIRED)
@@ -242,17 +270,41 @@ final class EchoHostBridge {
         if (running == null) return null;
         boolean same = appUuid != null && !appUuid.isEmpty() && running.get("appUuid") != null
             ? appUuid.equals(running.get("appUuid")) : java.util.Objects.equals(id, running.get("appId"));
-        if (!same || !conn.quitApp() || runningGame(conn, uuid) != null)
-            throw new IllegalStateException("Couldn't close game");
-        return null;
+        if (!same) throw new IllegalStateException("The active game changed.");
+        boolean verifying = false;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
+        while (true) {
+            try {
+                if (!conn.quitApp(appUuid, verifying) || runningGame(conn, uuid) != null)
+                    throw new IllegalStateException("Game still running.");
+                return null;
+            } catch (HostHttpResponseException error) {
+                switch (error.getErrorCode()) {
+                    case 409:
+                        if (appUuid == null || appUuid.isEmpty() ||
+                                android.os.SystemClock.elapsedRealtime() >= deadline) {
+                            throw new IllegalStateException("Game still running. Finish closing it on the PC and try again.");
+                        }
+                        verifying = true;
+                        Thread.sleep(500);
+                        break;
+                    case 412:
+                        throw new IllegalStateException("The active game changed.");
+                    case 422:
+                        throw new IllegalStateException("Echo couldn't identify the game window. Close the game on the PC.");
+                    default:
+                        throw error;
+                }
+            }
+        }
     }
 
-    private Map<String,Object> library(String uuid) throws Exception {
+    private Map<String,Object> library(String uuid, boolean rescan) throws Exception {
         ComputerManagerService.ComputerManagerBinder local = waitBinder();
         ComputerDetails pc = awaitComputer(local, uuid, true);
         NvHTTP conn = authenticated(local, pc);
         List<Map<String,Object>> games = new ArrayList<>();
-        for (NvApp app : conn.getAppList()) {
+        for (NvApp app : rescan ? conn.getEchoScannedAppList() : conn.getAppList()) {
             if (app.getAppName() == null || app.getAppName().isEmpty() || app.getAppId() <= 0) continue;
             String appUuid = app.getAppUUID();
             Map<String,Object> game = new HashMap<>();
@@ -260,6 +312,7 @@ final class EchoHostBridge {
             game.put("name", app.getAppName());
             game.put("app_uuid", appUuid == null || appUuid.isEmpty() ? null : appUuid);
             game.put("app_id", app.getAppId());
+            if (app.getSteamAppId() > 0) game.put("steam_app_id", app.getSteamAppId());
             game.put("hdr", app.isHdrSupported());
             games.add(game);
         }
@@ -278,10 +331,11 @@ final class EchoHostBridge {
         if (conn != null) conn.cancelEchoRequests();
     }
 
-    private void pair(String uuid, String pin, MethodChannel.Result result) {
+    private void pair(String uuid, String pin, boolean passwordMode, MethodChannel.Result result) {
         if (pairing) { result.error("pair", "A pairing request is already running.", null); return; }
-        if (pin == null || !pin.matches("[0-9]{4}")) {
-            result.error("pair", "Invalid PIN.", null); return;
+        if (pin == null || !(passwordMode ? pin.matches("[ -~]{1,64}") : pin.matches("[0-9]{4}"))) {
+            result.error("pair", passwordMode ? "Enter the PC's pairing password." : "Invalid PIN.", null);
+            return;
         }
         if (!ready || binder == null) { result.error("pair", "Discovery is not ready.", null); return; }
         ComputerManagerService.ComputerManagerBinder local = binder;
@@ -295,12 +349,19 @@ final class EchoHostBridge {
         stopPolling();
         work.execute(() -> {
             String failure = null;
+            String failureCode = "pair";
             Map<String,Object> host = null;
             try {
                 local.waitForPollingStopped();
                 if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
                 if (pc.serverCert == null) PlatformBinding.beginEchoPairing(activity, pc.uuid);
                 NvHTTP conn = http(local, pc);
+                try {
+                    conn.setPairingDeviceName(Settings.Global.getString(
+                            activity.getContentResolver(), Settings.Global.DEVICE_NAME));
+                } catch (SecurityException ignored) {
+                    // Some Android builds restrict access to the configured name.
+                }
                 pairingHttp = conn;
                 if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
                 conn.limitEchoPairingWait();
@@ -308,10 +369,16 @@ final class EchoHostBridge {
                     PairingManager pm = conn.getPairingManager();
                     String serverInfo = conn.getServerInfo(true);
                     if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
-                    PairingManager.PairState state = pm.pair(serverInfo, pin, null);
+                    if (passwordMode && !conn.hasEchoPasswordPairing(serverInfo)) {
+                        throw new HostHttpResponseException(403, "Password pairing is unavailable");
+                    }
+                    PairingManager.PairState state = passwordMode
+                            ? pm.pairWithEchoPassword(serverInfo, pin)
+                            : pm.pair(serverInfo, pin, null);
                     if (state != PairingManager.PairState.PAIRED || pm.getPairedCert() == null)
                         throw new IllegalStateException(state == PairingManager.PairState.PIN_WRONG ?
-                            "Incorrect PIN. Try again." : "Pairing was not accepted by the PC.");
+                            (passwordMode ? "Incorrect pairing password." : "Incorrect PIN. Try again.")
+                            : "Pairing was not accepted by the PC.");
                     if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
                     local.echoSavePairing(pc.uuid, pm.getPairedCert());
                 }
@@ -319,16 +386,25 @@ final class EchoHostBridge {
             } catch (Exception e) {
                 if (pc.serverCert == null) PlatformBinding.forgetEchoPairing(activity, pc.uuid);
                 failure = pairCancelled ? "Pairing cancelled." : safeMessage(e);
+                if (!pairCancelled && passwordMode && e instanceof HostHttpResponseException) {
+                    int status = ((HostHttpResponseException) e).getErrorCode();
+                    if (status == 403 || status == 429) {
+                        failureCode = "pair_use_pin";
+                        failure = status == 429 ? "Password attempts exhausted. Use PIN pairing."
+                                : "Password pairing is unavailable on this PC. Use PIN pairing.";
+                    }
+                }
             }
             finally { pairingHttp = null; }
             final String error = failure;
+            final String errorCode = failureCode;
             final Map<String,Object> value = host;
             main.post(() -> {
                 pairing = false;
                 if (destroyed) return;
                 startIfNeeded();
                 if (error == null) result.success(value);
-                else result.error("pair", error, null);
+                else result.error(errorCode, error, null);
             });
         });
     }
@@ -340,7 +416,8 @@ final class EchoHostBridge {
             case "originStop": requested = false; stopPolling(); result.success(null); return true;
             case "originSnapshot": result.success(snapshot()); return true;
             case "originPin": result.success(PairingManager.generatePinString()); return true;
-            case "originPair": pair(uuid, call.argument("pin"), result); return true;
+            case "originPair": pair(uuid, call.argument("pin"), false, result); return true;
+            case "originPairWithPassword": pair(uuid, call.argument("password"), true, result); return true;
             case "originCancelPair": cancelPair(); result.success(null); return true;
             case "originAdd":
                 discover();
@@ -357,7 +434,11 @@ final class EchoHostBridge {
                     return hostMap(candidate);
                 });
                 return true;
-            case "originLibrary": discover(); async(result, () -> library(uuid)); return true;
+            case "originLibrary":
+                discover();
+                boolean rescan = Boolean.TRUE.equals(call.argument("rescan"));
+                async(result, () -> library(uuid, rescan));
+                return true;
             case "originProbe":
                 discover();
                 async(result, () -> {
@@ -395,6 +476,7 @@ final class EchoHostBridge {
                     local.removeComputer(pc);
                     PlatformBinding.forgetEchoPairing(activity, uuid);
                     observed.remove(uuid);
+                    local.echoRediscoverComputer(pc);
                     return null;
                 });
                 return true;

@@ -265,6 +265,27 @@ public class ComputerManagerService extends Service {
             ComputerManagerService.this.removeComputer(computer);
         }
 
+        public void echoRediscoverComputer(ComputerDetails forgotten) {
+            DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
+            if (discovery == null) return;
+            for (MdnsComputer candidate : discovery.getComputerSet()) {
+                InetAddress address = candidate.getLocalAddress();
+                InetAddress ipv6 = candidate.getIpv6Address();
+                if (matchesDiscoveryAddress(forgotten.localAddress, address, candidate.getPort()) ||
+                        matchesDiscoveryAddress(forgotten.ipv6Address, ipv6, candidate.getPort()) ||
+                        matchesDiscoveryAddress(forgotten.activeAddress, address, candidate.getPort()) ||
+                        matchesDiscoveryAddress(forgotten.activeAddress, ipv6, candidate.getPort())) {
+                    createDiscoveryListener().notifyComputerAdded(candidate);
+                    return;
+                }
+            }
+        }
+
+        private boolean matchesDiscoveryAddress(ComputerDetails.AddressTuple saved, InetAddress address, int port) {
+            return saved != null && address != null && saved.port == port &&
+                    saved.address.equals(address.getHostAddress());
+        }
+
         public void stopPolling() {
             // Just call the unbind handler to cleanup
             ComputerManagerService.this.onUnbind(null);

@@ -16,7 +16,8 @@ enum ControllerCommand {
   hostPanel,
   previousSection,
   nextSection,
-  settings
+  settings,
+  refreshLibrary,
 }
 
 class ControllerCommandIntent extends Intent {
@@ -148,6 +149,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
     'lb': ControllerCommand.previousSection,
     'rb': ControllerCommand.nextSection,
     'menu': ControllerCommand.settings,
+    'view': ControllerCommand.refreshLibrary,
   };
 
   final active = ValueNotifier(false);
@@ -1082,16 +1084,24 @@ class ControllerHint extends StatelessWidget {
       _ => letter,
     };
     final shoulder = letter == 'LB' || letter == 'RB';
-    final menu = letter == 'Menu';
+    final icon = switch (letter) {
+      'Menu' => family == ControllerFamily.nintendo ? Icons.add : Icons.menu,
+      'View' => switch (family) {
+        ControllerFamily.xbox => Icons.filter_none,
+        ControllerFamily.playStation => Icons.flare,
+        ControllerFamily.nintendo => Icons.remove,
+      },
+      _ => null,
+    };
     return ExcludeSemantics(child: SizedBox(
       height: 16, width: shoulder ? 24 : 16,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(shoulder || menu ? 4 : 8),
+          borderRadius: BorderRadius.circular(shoulder || icon != null ? 4 : 8),
           border: Border.all(color: color),
         ),
-        child: Center(child: menu
-          ? Icon(family == ControllerFamily.nintendo ? Icons.add : Icons.menu, size: 12, color: color)
+        child: Center(child: icon != null
+          ? Icon(icon, size: 12, color: color)
           : Text(glyph, textScaler: TextScaler.noScaling,
             style: TextStyle(color: color, fontSize: shoulder ? 8 : 11,
               height: 1, fontWeight: FontWeight.w600))),
