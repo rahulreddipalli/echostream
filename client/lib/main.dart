@@ -1929,7 +1929,8 @@ class _EchoScreenState extends State<EchoScreen>
     return render.localToGlobal(render.size.center(Offset.zero));
   }
 
-  bool get _hideLibraryIndicator => _offscreenGridMove || _minimizingGame || _returningToLibrary ||
+  bool get _hideLibraryIndicator => _offscreenGridMove || _minimizingGame ||
+      _returningToLibrary || initialLaunchPhase != null ||
       (androidLayout && detailGameId != null && gamePageAnimation.value < 1);
 
   void _cancelLibraryMove() {

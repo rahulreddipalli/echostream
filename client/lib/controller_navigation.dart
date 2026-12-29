@@ -630,6 +630,7 @@ class _ControllerNavigationState extends State<ControllerNavigation>
             widget.child,
             IgnorePointer(
                 child: RepaintBoundary(
+                    key: const ValueKey('controller-focus-indicator'),
                     child: CustomPaint(
               key: _surface,
               painter: _FocusPainter(

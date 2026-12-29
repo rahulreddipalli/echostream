@@ -1,8 +1,9 @@
 import 'catalog_fixture.dart';
 // ignore: deprecated_member_use
-import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType, ImageByteFormat;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nightshift/main.dart';
@@ -317,6 +318,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(key('game-launch-button').hitTestable(), findsOneWidget);
     expect(key('game-back-to-library').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('Controller selector clears before the fullscreen cover fades in',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(GameCard).first);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.gameButtonA);
+    await tester.pump();
+
+    final selector = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(const ValueKey('controller-focus-indicator')));
+    Future<bool?> selectorPaints() => tester.runAsync(() async {
+          final image = await selector.toImage();
+          try {
+            final bytes = (await image.toByteData(format: ImageByteFormat.rawRgba))!;
+            for (var alpha = 3; alpha < bytes.lengthInBytes; alpha += 4) {
+              if (bytes.getUint8(alpha) != 0) return true;
+            }
+            return false;
+          } finally {
+            image.dispose();
+          }
+        });
+
+    for (var i = 0; i < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 750));
+    }
+    expect(launchCover, findsNothing);
+    expect(await selectorPaints(), isTrue);
+
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pump();
+    expect(tester.widget<ColoredBox>(launchCover).color.a, 0);
+    expect(await selectorPaints(), isFalse);
+
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.widget<ColoredBox>(launchCover).color.a, closeTo(.5, .02));
+    expect(await selectorPaints(), isFalse);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('Launch stays inline until ready and Back preserves the session', (tester) async {
