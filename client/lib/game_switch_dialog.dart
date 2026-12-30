@@ -418,14 +418,14 @@ class RefocusGameCard extends StatelessWidget {
                     children: [
                       Semantics(
                         header: true,
-                        child: Text('Game not in focus', style: typography.titleLarge),
+                        child: Text('Active window changed on PC', style: typography.titleLarge),
                       ),
                       const SizedBox(height: 16),
                       GameTransitionRow(
                         from: GameTransitionTile(
                           image: const Icon(Icons.window_outlined),
                           title: foregroundApp,
-                          label: 'In front on PC',
+                          label: 'Active window',
                         ),
                         to: GameTransitionTile(
                           image: GameCover(game: game),
@@ -449,7 +449,7 @@ class RefocusGameCard extends StatelessWidget {
                             autofocus: true,
                             focusNode: focusNode,
                             onPressed: requesting ? () {} : onRefocus,
-                            child: const Text('Refocus game'),
+                            child: const Text('Return to game'),
                           ),
                         ),
                       ),

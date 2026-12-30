@@ -3759,6 +3759,9 @@ class _EchoScreenState extends State<EchoScreen>
               showMinimise: fullscreen,
               showShortcutHint: fullscreen,
               sendInput: _embeddedPlayer.input,
+              dualShock4: _embeddedPlayer.dualShock4,
+              controllerMouseExitRevision: _embeddedPlayer.controllerMouseExitRevision,
+              onCloseControllerOverlay: _toggleDemoControls,
               touchController: touchControllerSettings,
               controllerPosture: resolutionSettings.activePosture,
               keyboardRequests: _playerKeyboard,
@@ -4654,6 +4657,9 @@ class _EchoScreenState extends State<EchoScreen>
       setState(() {});
     });
     _embeddedPlayer.onOverlayShortcut = _toggleDemoControls;
+    _embeddedPlayer.onControllerMouseExit = () {
+      if (mounted && !_demoControlsOpen) _toggleDemoControls();
+    };
     _embeddedPlayer.onKeyboardShortcut = () {
       if (mounted && demoFullscreen && !demo) _playerKeyboard.value++;
     };

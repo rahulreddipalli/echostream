@@ -4,6 +4,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart'
+    show BoxParentData, PaintingContext, RenderObjectVisitor, RenderShiftedBox;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +16,20 @@ import 'stream_resolution.dart';
 import 'touch_controller_settings.dart';
 
 typedef PlayerInput = void Function(String type, [Map<String, Object> values]);
+
+enum _TouchMode {
+  mouseTouchpad('Touchpad', Icons.laptop_outlined,
+      'Mouse touchpad', 'Swipe to move the pointer. Tap to click.'),
+  directTouch('Touchscreen', Icons.pan_tool_alt_outlined,
+      'Direct touch', 'Tap to click. Hold to right-click.'),
+  disabled('Touch mouse disabled', Icons.mouse_outlined, 'Touch mouse off', ''),
+  ds4Touchpad('DS4 touchpad', Icons.touch_app_outlined,
+      'DS4 touchpad', 'Swipe inside the outline. Tap to click.');
+
+  const _TouchMode(this.tooltip, this.icon, this.title, this.hint);
+  final String tooltip, title, hint;
+  final IconData icon;
+}
 
 /// Input and playback controls shared by the demo and the embedded player.
 class PreviewControls extends StatefulWidget {
@@ -32,6 +48,9 @@ class PreviewControls extends StatefulWidget {
     this.onKeyboardFocus,
     this.touchController,
     this.controllerPosture,
+    this.dualShock4 = false,
+    this.onCloseControllerOverlay,
+    this.controllerMouseExitRevision = 0,
   });
 
   static const cell = 72.0;
@@ -47,6 +66,9 @@ class PreviewControls extends StatefulWidget {
   final ValueChanged<bool>? onKeyboardFocus;
   final TouchControllerSettings? touchController;
   final DisplayPosture? controllerPosture;
+  final bool dualShock4;
+  final VoidCallback? onCloseControllerOverlay;
+  final int controllerMouseExitRevision;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -59,9 +81,11 @@ class _PreviewControlsState extends State<PreviewControls> {
   final _text = TextEditingController();
   final _minimise = FocusNode();
   Timer? _hide, _hideHint;
-  bool _visible = false, _gamepad = false, _hintVisible = false;
+  bool _visible = false, _gamepad = false, _controllerMouse = false, _hintVisible = false;
+  bool _hintControllerMouse = false;
+  _TouchMode? _hintTouchMode;
   Offset? _dragCenter;
-  int _mode = 0;
+  _TouchMode _mode = _TouchMode.mouseTouchpad;
   Offset _preferred = const Offset(1, 1);
   static const _keyMarker = '\u200b';
 
@@ -71,7 +95,6 @@ class _PreviewControlsState extends State<PreviewControls> {
     if (widget.sendInput != null) _text.text = _keyMarker;
     _keyboard.addListener(_reportKeyboard);
     widget.keyboardRequests?.addListener(_openKeyboard);
-    widget.touchController?.addListener(_reportGamepadVibration);
     _restore();
     if (widget.physicalController) _showHint();
   }
@@ -80,7 +103,10 @@ class _PreviewControlsState extends State<PreviewControls> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted || _pointers.isNotEmpty) return;
     setState(() {
-      _mode = (prefs.getInt('demo.pill.mode') ?? 0).clamp(0, 2);
+      final index = prefs.getInt('demo.pill.mode') ?? 0;
+      final mode = _TouchMode.values[index.clamp(0, _TouchMode.values.length - 1)];
+      _mode = !widget.dualShock4 && mode == _TouchMode.ds4Touchpad
+          ? _TouchMode.mouseTouchpad : mode;
       _preferred = Offset(prefs.getDouble('demo.pill.x') ?? 1,
           prefs.getDouble('demo.pill.y') ?? 1);
     });
@@ -88,7 +114,7 @@ class _PreviewControlsState extends State<PreviewControls> {
 
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('demo.pill.mode', _mode);
+    await prefs.setInt('demo.pill.mode', _mode.index);
     await prefs.setDouble('demo.pill.x', _preferred.dx);
     await prefs.setDouble('demo.pill.y', _preferred.dy);
   }
@@ -96,15 +122,21 @@ class _PreviewControlsState extends State<PreviewControls> {
   @override
   void didUpdateWidget(PreviewControls oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.controllerMouseExitRevision != oldWidget.controllerMouseExitRevision) {
+      _controllerMouse = false;
+      if (_hintControllerMouse) _hintVisible = false;
+    }
+    if (!widget.dualShock4 && _mode == _TouchMode.ds4Touchpad) {
+      _mode = _TouchMode.mouseTouchpad;
+      _hintVisible = false;
+    }
+    if (!widget.physicalController && _controllerMouse) {
+      _controllerMouse = false;
+      widget.sendInput?.call('controllerMouse', {'enabled': false});
+    }
     if (widget.physicalController && _gamepad) {
       widget.sendInput?.call('gamepad');
       _gamepad = false;
-      _reportGamepadVibration();
-    }
-    if (widget.touchController != oldWidget.touchController) {
-      oldWidget.touchController?.removeListener(_reportGamepadVibration);
-      widget.touchController?.addListener(_reportGamepadVibration);
-      if (_gamepad) _reportGamepadVibration();
     }
     if (widget.keyboardRequests != oldWidget.keyboardRequests) {
       oldWidget.keyboardRequests?.removeListener(_openKeyboard);
@@ -120,7 +152,6 @@ class _PreviewControlsState extends State<PreviewControls> {
       }
     }
     if (widget.controllerOpen == oldWidget.controllerOpen) return;
-    if (_gamepad) _reportGamepadVibration();
     if (widget.controllerOpen) {
       _hintVisible = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -131,11 +162,13 @@ class _PreviewControlsState extends State<PreviewControls> {
     }
   }
 
-  void _showHint() {
-    if (!widget.showShortcutHint) return;
+  void _showHint({_TouchMode? touchMode, bool controllerMouse = false}) {
+    if (touchMode == null && !controllerMouse && !widget.showShortcutHint) return;
+    _hintTouchMode = touchMode;
+    _hintControllerMouse = controllerMouse;
     _hintVisible = true;
     _hideHint?.cancel();
-    _hideHint = Timer(const Duration(seconds: 3), () {
+    _hideHint = Timer(Duration(seconds: controllerMouse ? 12 : 8), () {
       if (mounted) setState(() => _hintVisible = false);
     });
   }
@@ -160,8 +193,7 @@ class _PreviewControlsState extends State<PreviewControls> {
     _minimise.dispose();
     _keyboardButton.dispose();
     widget.keyboardRequests?.removeListener(_openKeyboard);
-    widget.touchController?.removeListener(_reportGamepadVibration);
-    if (_gamepad) widget.sendInput?.call('touchVibration', {'enabled': false});
+    if (_controllerMouse) widget.sendInput?.call('controllerMouse', {'enabled': false});
     _keyboard.removeListener(_reportKeyboard);
     _keyboard.dispose();
     _text.dispose();
@@ -178,14 +210,28 @@ class _PreviewControlsState extends State<PreviewControls> {
       _gamepad = false;
       _visible = true;
     });
-    _reportGamepadVibration();
   }
 
-  void _reportGamepadVibration() {
-    widget.sendInput?.call('touchVibration', {
-      'enabled': _gamepad && !widget.controllerOpen &&
-          (widget.touchController?.vibration ?? true),
+  void _nextTouchMode() {
+    final count = widget.dualShock4 ? _TouchMode.values.length : _TouchMode.ds4Touchpad.index;
+    setState(() {
+      _mode = _TouchMode.values[(_mode.index + 1) % count];
+      _showHint(touchMode: _mode);
     });
+    unawaited(_save());
+  }
+
+  void _toggleControllerMouse() {
+    setState(() {
+      _controllerMouse = !_controllerMouse;
+      if (_controllerMouse) {
+        _showHint(controllerMouse: true);
+      } else if (_hintControllerMouse) {
+        _hintVisible = false;
+      }
+    });
+    widget.sendInput?.call('controllerMouse', {'enabled': _controllerMouse});
+    if (widget.controllerOpen) widget.onCloseControllerOverlay?.call();
   }
 
   void _sendKeyboardText(String value) {
@@ -212,7 +258,7 @@ class _PreviewControlsState extends State<PreviewControls> {
           final safeViewport = widget.safeInsets.deflateRect(viewport);
           const edge = PreviewControls.clearance;
           const extent = PreviewControls.cell;
-          final count = 2 + (widget.physicalController ? 0 : 1) + (widget.showMinimise ? 1 : 0);
+          final count = 3 + (widget.showMinimise ? 1 : 0);
           final visible = widget.controllerOpen || (_visible && !_gamepad);
           final length = count * extent;
           final width =
@@ -275,32 +321,32 @@ class _PreviewControlsState extends State<PreviewControls> {
             placement = (_fit(safe, size, target), size);
           }
           final (position, pillSize) = placement;
+          final hintBands = [
+            for (final index in [1, 3, 0, 2])
+              bands[index].$1.intersect(safeViewport).deflate(8),
+          ];
+          final hintFamily = widget.dualShock4
+              ? ControllerFamily.playStation : ControllerNavigation.familyOf(context);
           final actions = <(String, IconData, VoidCallback)>[
-            (
-              ['Touchpad', 'Touchscreen', 'Touch mouse disabled'][_mode],
-              [
-                Icons.laptop_outlined,
-                Icons.pan_tool_alt_outlined,
-                Icons.mouse_outlined
-              ][_mode],
-              () {
-                setState(() => _mode = (_mode + 1) % 3);
-                unawaited(_save());
-              }
-            ),
+            (_mode.tooltip, _mode.icon, _nextTouchMode),
             (
               'Keyboard',
               Icons.keyboard_outlined,
               _openKeyboard
             ),
-            if (!widget.physicalController)
+            if (widget.physicalController)
+              (
+                _controllerMouse ? 'Turn off controller mouse' : 'Controller mouse',
+                _controllerMouse ? Icons.sports_esports : Icons.sports_esports_outlined,
+                _toggleControllerMouse,
+              )
+            else
               (
                 'Virtual gamepad',
                 _gamepad ? Icons.sports_esports : Icons.sports_esports_outlined,
                 () {
                   if (_gamepad) widget.sendInput?.call('gamepad');
                   setState(() => _gamepad = !_gamepad);
-                  _reportGamepadVibration();
                 },
               ),
             if (widget.showMinimise)
@@ -317,7 +363,15 @@ class _PreviewControlsState extends State<PreviewControls> {
             onPointerCancel: _release,
             child: Stack(children: [
               if (widget.sendInput case final send?) ...[
-                if (!widget.controllerOpen && _mode != 2)
+                if (!widget.controllerOpen && _mode == _TouchMode.ds4Touchpad)
+                  Positioned.fromRect(
+                    rect: fitCenteredVideo(viewport, 1920 / 943),
+                    child: _PlayerDs4Touchpad(
+                      send: send,
+                      outlined: _hintVisible && _hintTouchMode == _TouchMode.ds4Touchpad,
+                    ),
+                  )
+                else if (!widget.controllerOpen && _mode != _TouchMode.disabled)
                   Positioned.fromRect(rect: video, child: _PlayerTouchInput(mode: _mode, send: send)),
                 if (_gamepad && !widget.controllerOpen)
                   Positioned.fill(child: _virtualGamepad(send)),
@@ -411,7 +465,9 @@ class _PreviewControlsState extends State<PreviewControls> {
                                                   child: CustomPaint(
                                                       painter: _MouseIcon(
                                                           disabled:
-                                                              _mode == 2))),
+                                                              _mode == _TouchMode.disabled))),
+                                            'Controller mouse' || 'Turn off controller mouse' =>
+                                              _ControllerMouseIcon(size: cell / 2, active: _controllerMouse),
                                             _ => Icon(icon,
                                                 color: Colors.white,
                                                 size: cell / 2),
@@ -425,20 +481,28 @@ class _PreviewControlsState extends State<PreviewControls> {
                   ),
                 ),
               ),
-              if (widget.physicalController && widget.showShortcutHint)
-                Positioned(
-                  left: widget.safeInsets.left,
-                  right: widget.safeInsets.right,
-                  bottom: widget.safeInsets.bottom + 20,
+              if (_hintTouchMode != null || _hintControllerMouse ||
+                  (widget.physicalController && widget.showShortcutHint))
+                Positioned.fill(
                   child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: _hintVisible ? 1 : 0,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: _hintVisible ? 1.0 : 0.0),
                       duration: const Duration(milliseconds: 180),
-                      child: Center(
-                        child: _PlayerShortcutHint(
-                          family: ControllerNavigation.familyOf(context),
-                        ),
+                      builder: (context, opacity, child) => _PlayerHintLayout(
+                        key: const ValueKey('player-hint-layout'),
+                        safeViewport: safeViewport,
+                        bands: hintBands,
+                        pill: (position & pillSize).inflate(4),
+                        fallbackOpacity: opacity,
+                        keepInLetterbox: _hintTouchMode != null ||
+                            (_hintControllerMouse ? _controllerMouse : !widget.controllerOpen),
+                        child: child!,
                       ),
+                      child: switch (_hintTouchMode) {
+                        final mode? => _TouchModeHint(mode: mode),
+                        null when _hintControllerMouse => _ControllerMouseHint(family: hintFamily),
+                        null => _PlayerShortcutHint(family: hintFamily),
+                      },
                     ),
                   ),
                 ),
@@ -454,9 +518,110 @@ class _PreviewControlsState extends State<PreviewControls> {
           .clamp(region.top, region.bottom - size.height));
 }
 
+/// Measures the actual hint at each available width, including accessibility
+/// text scaling, before deciding whether a letterbox can hold it.
+class _PlayerHintLayout extends SingleChildRenderObjectWidget {
+  const _PlayerHintLayout({
+    super.key,
+    required this.safeViewport,
+    required this.bands,
+    required this.pill,
+    required this.fallbackOpacity,
+    required this.keepInLetterbox,
+    required super.child,
+  });
+
+  final Rect safeViewport, pill;
+  final List<Rect> bands;
+  final double fallbackOpacity;
+  final bool keepInLetterbox;
+
+  @override
+  _RenderPlayerHint createRenderObject(BuildContext context) => _RenderPlayerHint(this);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPlayerHint renderObject) {
+    renderObject.update(this);
+  }
+}
+
+class _RenderPlayerHint extends RenderShiftedBox {
+  _RenderPlayerHint(this._layout) : super(null);
+  _PlayerHintLayout _layout;
+  bool _inLetterbox = false;
+  double get _opacity => _inLetterbox ? 1 : _layout.fallbackOpacity;
+
+  @override
+  bool get alwaysNeedsCompositing => child != null;
+
+  void update(_PlayerHintLayout layout) {
+    final previous = _layout;
+    _layout = layout;
+    if (previous.safeViewport != layout.safeViewport || previous.pill != layout.pill ||
+        previous.keepInLetterbox != layout.keepInLetterbox || !listEquals(previous.bands, layout.bands)) {
+      markNeedsLayout();
+    }
+    if (previous.fallbackOpacity != layout.fallbackOpacity) {
+      markNeedsPaint();
+      markNeedsSemanticsUpdate();
+    }
+  }
+
+  Iterable<Rect> _available(Rect band) sync* {
+    if (!band.overlaps(_layout.pill)) {
+      yield band;
+      return;
+    }
+    final pill = band.intersect(_layout.pill);
+    yield Rect.fromLTRB(band.left, band.top, band.right, pill.top);
+    yield Rect.fromLTRB(band.left, pill.bottom, band.right, band.bottom);
+    yield Rect.fromLTRB(band.left, band.top, pill.left, band.bottom);
+    yield Rect.fromLTRB(pill.right, band.top, band.right, band.bottom);
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    _inLetterbox = false;
+    final hint = child;
+    if (hint == null) return;
+    final data = hint.parentData! as BoxParentData;
+    if (_layout.keepInLetterbox) {
+      for (final band in _layout.bands.expand(_available)) {
+        if (band.width < 160 || band.height < 28) continue;
+        hint.layout(BoxConstraints(maxWidth: band.width), parentUsesSize: true);
+        if (hint.size.height > band.height) continue;
+        data.offset = band.center - hint.size.center(Offset.zero);
+        _inLetterbox = true;
+        return;
+      }
+    }
+    final safe = _layout.safeViewport;
+    hint.layout(BoxConstraints(maxWidth: math.max(0, safe.width - 16)), parentUsesSize: true);
+    data.offset = Offset(safe.center.dx - hint.size.width / 2,
+        math.max(safe.top, safe.bottom - hint.size.height - 20));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final hint = child;
+    if (hint == null || _opacity == 0) return;
+    if (_opacity == 1) {
+      super.paint(context, offset);
+    } else {
+      context.pushOpacity(offset, (_opacity * 255).round(), super.paint);
+    }
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (_opacity > 0) super.visitChildrenForSemantics(visitor);
+  }
+}
+
 class _PlayerTouchInput extends StatelessWidget {
   const _PlayerTouchInput({required this.mode, required this.send});
-  final int mode;
+  final _TouchMode mode;
   final PlayerInput send;
 
   void _position(Offset local, Size size) {
@@ -472,30 +637,111 @@ class _PlayerTouchInput extends StatelessWidget {
     builder: (context, constraints) => GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapUp: (event) {
-        if (mode == 1) _position(event.localPosition, constraints.biggest);
+        if (mode == _TouchMode.directTouch) _position(event.localPosition, constraints.biggest);
         send('click', {'button': 1});
       },
       onLongPressStart: (event) {
-        if (mode == 1) _position(event.localPosition, constraints.biggest);
+        if (mode == _TouchMode.directTouch) _position(event.localPosition, constraints.biggest);
         send('click', {'button': 3});
       },
       onPanStart: (event) {
-        if (mode == 1) {
+        if (mode == _TouchMode.directTouch) {
           _position(event.localPosition, constraints.biggest);
           send('mouseDown');
         }
       },
       onPanUpdate: (event) {
-        if (mode == 1) {
+        if (mode == _TouchMode.directTouch) {
           _position(event.localPosition, constraints.biggest);
         } else {
           send('move', {'x': event.delta.dx.round(), 'y': event.delta.dy.round()});
         }
       },
-      onPanEnd: (_) { if (mode == 1) send('mouseUp'); },
-      onPanCancel: () { if (mode == 1) send('mouseUp'); },
+      onPanEnd: (_) { if (mode == _TouchMode.directTouch) send('mouseUp'); },
+      onPanCancel: () { if (mode == _TouchMode.directTouch) send('mouseUp'); },
     ),
   );
+}
+
+class _PlayerDs4Touchpad extends StatefulWidget {
+  const _PlayerDs4Touchpad({required this.send, required this.outlined});
+  final PlayerInput send;
+  final bool outlined;
+
+  @override
+  State<_PlayerDs4Touchpad> createState() => _PlayerDs4TouchpadState();
+}
+
+class _PlayerDs4TouchpadState extends State<_PlayerDs4Touchpad> {
+  int? _pointer;
+  Offset _start = Offset.zero, _last = Offset.zero;
+  Duration _startedAt = Duration.zero;
+  bool _moved = false;
+
+  void _send(String phase, {bool click = false}) {
+    widget.send('ds4Touch', {
+      'phase': phase,
+      'x': _last.dx,
+      'y': _last.dy,
+      if (click) 'click': true,
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_pointer != null) _send('cancel');
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, constraints) {
+    final size = constraints.biggest;
+    if (size.isEmpty) return const SizedBox.shrink();
+    void track(PointerEvent event) {
+      final point = event.localPosition;
+      _last = Offset((point.dx / size.width).clamp(0.0, 1.0),
+          (point.dy / size.height).clamp(0.0, 1.0));
+      _moved |= (point - _start).distanceSquared > 12 * 12;
+    }
+
+    return Listener(
+      key: const ValueKey('player-ds4-touchpad'),
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) {
+        if (_pointer != null) return;
+        _pointer = event.pointer;
+        _start = event.localPosition;
+        _startedAt = event.timeStamp;
+        _moved = false;
+        track(event);
+        _send('down');
+      },
+      onPointerMove: (event) {
+        if (_pointer != event.pointer) return;
+        track(event);
+        _send('move');
+      },
+      onPointerUp: (event) {
+        if (_pointer != event.pointer) return;
+        track(event);
+        _send('up', click: !_moved &&
+            event.timeStamp - _startedAt <= const Duration(milliseconds: 250));
+        _pointer = null;
+      },
+      onPointerCancel: (event) {
+        if (_pointer != event.pointer) return;
+        _send('cancel');
+        _pointer = null;
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        decoration: BoxDecoration(
+          border: Border.all(color: widget.outlined ? Colors.white70 : Colors.transparent),
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+    );
+  });
 }
 
 extension on _PreviewControlsState {
@@ -1094,7 +1340,7 @@ class _TouchControllerSettingsPanelState extends State<TouchControllerSettingsPa
         ...settingsSeparated([
         if (widget.perGame)
           const Text('These on-screen controller settings apply to all games on this device.'),
-        SettingsSwitch(title: 'Enable vibration', description: 'Feel button presses and game rumble on this device.',
+        SettingsSwitch(title: 'Enable vibration', description: 'Feel on-screen button presses on this device.',
           value: settings.vibration,
           onChanged: editable ? (value) => _save(() => settings.setVibration(value)) : null),
         SettingsRow(
@@ -1355,42 +1601,149 @@ class _PlayerShortcutHint extends StatelessWidget {
     return Semantics(
       label: 'Hold $label for player controls',
       excludeSemantics: true,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Stack(
-          children: [
-            const Positioned.fill(child: OriginMaterial(active: true)),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: const Color(0x55d3e0f5)),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Hold ',
-                        style: TextStyle(fontSize: 14, color: foreground)),
-                    prompt('View'),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text('+',
-                          style: TextStyle(fontSize: 14, color: foreground)),
-                    ),
-                    prompt('Menu'),
-                    Flexible(
-                        child: Text(' for player controls',
-                            style: TextStyle(fontSize: 14, color: foreground))),
-                  ],
-                ),
-              ),
-            ),
-          ],
+      child: _PlayerHintPill(child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Hold '),
+          prompt('View'),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Text('+')),
+          prompt('Menu'),
+          const Flexible(child: Text(' for player controls')),
+        ],
+      )),
+    );
+  }
+}
+
+class _PlayerHintPill extends StatelessWidget {
+  const _PlayerHintPill({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(16),
+    child: Stack(children: [
+      const Positioned.fill(child: OriginMaterial(active: true)),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0x55d3e0f5)),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(fontSize: 14, color: EchoColors.of(context).foreground),
+            child: child,
+          ),
         ),
       ),
-    );
+    ]),
+  );
+}
+
+class _TouchModeHint extends StatelessWidget {
+  const _TouchModeHint({required this.mode});
+  final _TouchMode mode;
+
+  @override
+  Widget build(BuildContext context) => _PlayerHintPill(child: Text.rich(
+    TextSpan(children: [
+      TextSpan(text: mode.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (mode.hint.isNotEmpty) TextSpan(text: ' · ${mode.hint}'),
+    ]),
+    textAlign: TextAlign.center,
+  ));
+}
+
+class _ControllerMouseIcon extends StatelessWidget {
+  const _ControllerMouseIcon({required this.size, required this.active});
+  final double size;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: Stack(clipBehavior: Clip.none, children: [
+      Positioned(top: 0, left: 0, child: Icon(
+        active ? Icons.sports_esports : Icons.sports_esports_outlined,
+        size: size * .88, color: Colors.white,
+      )),
+      Positioned(right: 0, bottom: 0, child: DecoratedBox(
+        decoration: const BoxDecoration(color: Color(0xff303030), shape: BoxShape.circle),
+        child: Transform.rotate(
+          angle: -math.pi / 2,
+          child: Icon(Icons.near_me, size: size * .46, color: Colors.white),
+        ),
+      )),
+    ]),
+  );
+}
+
+class _ControllerMouseHint extends StatelessWidget {
+  const _ControllerMouseHint({required this.family});
+  final ControllerFamily family;
+
+  String _buttonName(String key) => switch ((family, key)) {
+    (_, 'stick_l') => 'Left stick',
+    (_, 'stick_r') => 'Right stick',
+    (_, 'dpad_left') => 'D-pad left',
+    (_, 'dpad_right') => 'D-pad right',
+    (ControllerFamily.playStation, 'a') => 'Cross',
+    (ControllerFamily.playStation, 'b') => 'Circle',
+    (ControllerFamily.playStation, 'lb') => 'L1',
+    (ControllerFamily.playStation, 'rb') => 'R1',
+    (ControllerFamily.nintendo, 'a') => 'B',
+    (ControllerFamily.nintendo, 'b') => 'A',
+    (ControllerFamily.nintendo, 'lb') => 'L',
+    (ControllerFamily.nintendo, 'rb') => 'R',
+    _ => key.toUpperCase(),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    const bindings = [
+      ('Move pointer', ['stick_r'], null), ('Scroll', ['stick_l'], null),
+      ('Left-click', ['a', 'lb'], null), ('Right-click', ['a', 'rb'], 'a'),
+      ('Back', ['dpad_left'], null), ('Forward', ['dpad_right'], null),
+      ('Return to overlay', ['b'], null),
+    ];
+    final color = EchoColors.of(context).foreground;
+    return _PlayerHintPill(child: LayoutBuilder(builder: (context, limits) {
+      final wide = limits.maxWidth >= 410;
+      final width = math.min(limits.maxWidth, wide ? 196.0 : 252.0);
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Controller mouse', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          SizedBox(width: wide ? width * 2 + 12 : width, child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              for (final (label, buttons, holdButton) in bindings)
+                SizedBox(width: width, child: Semantics(
+                  label: '$label, ${buttons.map((button) =>
+                      '${button == holdButton ? 'hold ' : ''}${_buttonName(button)}').join(' or ')}',
+                  excludeSemantics: true,
+                  child: Row(children: [
+                    for (var index = 0; index < buttons.length; index++) ...[
+                      if (index > 0) const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 2), child: Text('/'),
+                      ),
+                      ControllerPromptGlyph(family: family, button: buttons[index],
+                        width: 22, height: 18, color: color),
+                      if (buttons[index] == holdButton) const Padding(
+                        padding: EdgeInsets.only(left: 3), child: Text('hold'),
+                      ),
+                    ],
+                    const SizedBox(width: 7),
+                    Flexible(child: Text(label)),
+                  ]),
+                )),
+            ],
+          )),
+        ],
+      );
+    }));
   }
 }
 

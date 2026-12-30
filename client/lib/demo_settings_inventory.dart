@@ -45,6 +45,16 @@ class DemoSettingsInventory {
     final override = game == null ? null : await _read(key, game);
     final global = await _read(key, null);
     final raw = override ?? global;
+    if (seed['kind'] == 'rumbleMode') {
+      final value = switch (raw) {
+        'off' || 'controller' || 'device' => raw!,
+        'false' => 'off',
+        _ => global == 'device' || await effective('checkbox_vibrate_fallback') == 'true' ||
+              await effective('checkbox_enable_device_rumble') == 'true'
+            ? 'device' : 'controller',
+      };
+      return {...seed, 'value': value, 'overridden': override != null};
+    }
     final Object? value = raw == null
         ? seed['value']
         : switch (key) {

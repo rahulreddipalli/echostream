@@ -273,16 +273,9 @@ void main() {
         }
         if (file == 'performance') sliderSpacing('Video bitrate');
         if (file == 'controller') {
-          await tapText('Physical controller');
           sliderSpacing('Adjust analog stick deadzone');
-          await tapText('Advanced settings');
-          await capture('settings-dark-advanced');
-          await back();
-          await back();
-          await tapText('On-screen controller');
           await tapText('Controller layout editor');
           sliderSpacing('Opacity 100%');
-          await back();
           await back();
         }
         if (file == 'interface' && !baseline) {
@@ -416,10 +409,7 @@ void main() {
       await capture('settings-game-categories');
       await tester.tap(find.text('Controller'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Physical controller'));
       await capture('settings-game-physical-controller');
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Video & display'));

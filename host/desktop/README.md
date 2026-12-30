@@ -31,6 +31,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File host/desktop/package-w
 
 `host/desktop/build/installer/EchoStreamHostSetup.exe` requires SudoVDA. Extract `drivers/sudovda` from the [Apollo 0.4.6 release](https://github.com/ClassicOldSong/Apollo/releases/tag/v0.4.6) for packaging. Setup installs the driver when it is missing and adds the bundled SudoVDA signing certificate to the machine trust stores.
 
+Install Steam before running EchoStream Host Setup. Setup uses Steam's local Steam Streaming Speakers driver package to enable phone-only audio and skips this step if the playback endpoint is already active.
+
 Setup offers gamepad support when Windows is missing ViGEmBus. It bundles the verified, signed ViGEmBus 1.22.0 release. Existing installations can use **Overview → Gamepad support → Set up** while the host is stopped. Windows asks for administrator approval to install drivers.
 
 Run `echostream_host.exe`, start the host in Overview, and open the PC picker in EchoStream. Select the PC and enter EchoStream's four-digit PIN in Devices. To enable password pairing on the local network, set the pairing password in Devices and enter it in EchoStream. The initial suggested password is `pairing`. The host requires a successful PIN after three unsuccessful password attempts during the running session. The pairing password is stored using Windows DPAPI.

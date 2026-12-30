@@ -363,6 +363,12 @@ void main() {
         key: key, snapshot: OriginSnapshot(hosts: [...saved, ...nearby])));
     key.currentState!.focus.requestFocus();
     await tester.pump();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'echostream/controller',
+      const StandardMethodCodec()
+          .encodeMethodCall(const MethodCall('physicalController', 'nintendo')),
+      (_) {},
+    );
     await controller(tester, 'x', family: 'nintendo');
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'Host game');
     await controller(tester, 'up', family: 'nintendo');

@@ -44,6 +44,7 @@ import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.EchoRumbleMode;
 import com.limelight.ui.GameGestures;
 import com.limelight.utils.Vector2d;
 
@@ -53,8 +54,10 @@ import org.cgutman.shieldcontrollerextensions.SceManager;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class ControllerHandler implements InputManager.InputDeviceListener, UsbDriverListener {
 
@@ -132,16 +135,23 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     private final PreferenceConfiguration prefConfig;
     private final boolean emulateDualShock4;
-    private volatile Boolean echoTouchVibration;
+    private final EchoControllerMouse echoControllerMouse;
+    private boolean echoControllerMouseActive;
+    private boolean releasingEchoControllerInput;
+    private boolean echoPhoneTouchpadClick;
+    private int echoTouchpadControllers;
+    private final Set<Integer> echoPhysicalTouches = new HashSet<>();
+    private EchoRumbleMode echoRumbleMode;
+    private short echoDeviceLow, echoDeviceHigh, echoDeviceLeftTrigger, echoDeviceRightTrigger;
     private short currentControllers, initialControllers;
 
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures, PreferenceConfiguration prefConfig) {
-        this(activityContext, conn, gestures, prefConfig, getAttachedControllerMask(activityContext), false);
+        this(activityContext, conn, gestures, prefConfig, getAttachedControllerMask(activityContext), false, () -> {});
     }
 
     public ControllerHandler(Activity activityContext, NvConnection conn, GameGestures gestures,
                              PreferenceConfiguration prefConfig, short initialControllers,
-                             boolean emulateDualShock4) {
+                             boolean emulateDualShock4, Runnable exitControllerMouse) {
         this.activityContext = activityContext;
         this.conn = conn;
         this.gestures = gestures;
@@ -151,6 +161,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.deviceSensorManager = (SensorManager) activityContext.getSystemService(Context.SENSOR_SERVICE);
         this.inputManager = (InputManager) activityContext.getSystemService(Context.INPUT_SERVICE);
         this.mainThreadHandler = new Handler(Looper.getMainLooper());
+        this.echoControllerMouse = new EchoControllerMouse(mainThreadHandler, conn, exitControllerMouse);
 
         // Create a HandlerThread to process battery state updates. These can be slow enough
         // that they lead to ANRs if we do them on the main thread.
@@ -248,6 +259,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         InputDeviceContext context = inputDeviceContexts.get(deviceId);
         if (context != null) {
             LimeLog.info("Removed controller: "+context.name+" ("+deviceId+")");
+            if (echoPhysicalTouches.remove(deviceId)) cancelEchoTouchpadInput();
             releaseControllerNumber(context);
             context.destroy();
             inputDeviceContexts.remove(deviceId);
@@ -428,7 +440,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     | ControllerPacket.A_FLAG | ControllerPacket.B_FLAG
                     | ControllerPacket.X_FLAG | ControllerPacket.Y_FLAG;
             conn.sendControllerArrivalEvent((byte) 0, getActiveControllerMask(),
-                    MoonBridge.LI_CTYPE_PS, buttons, (short) 0);
+                    MoonBridge.LI_CTYPE_PS, buttons | ControllerPacket.TOUCHPAD_FLAG,
+                    (short) (MoonBridge.LI_CCAP_TOUCHPAD |
+                            (echoRumbleMode == EchoRumbleMode.DEVICE ? MoonBridge.LI_CCAP_RUMBLE : 0)));
         }
     }
 
@@ -490,6 +504,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         // We must do this after clearing the currentControllers entry so this
         // causes the device to be removed on the server PC.
         if (context.assignedControllerNumber) {
+            if (echoControllerMouseActive) echoControllerMouse.remove(context.controllerNumber);
             conn.sendControllerInput(context.controllerNumber, getActiveControllerMask(),
                     (short) 0,
                     (byte) 0, (byte) 0,
@@ -807,7 +822,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         context.hasPaddles = MoonBridge.guessControllerHasPaddles(context.vendorId, context.productId);
         context.hasShare = MoonBridge.guessControllerHasShareButton(context.vendorId, context.productId);
 
-        if (prefConfig.enableDeviceRumble) {
+        if (echoRumbleMode == null && prefConfig.enableDeviceRumble) {
             context.vibrator = deviceVibrator;
         } else {
             // Try to use the InputDevice's associated vibrators first
@@ -822,7 +837,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             else if (dev.getVibrator().hasVibrator()) {
                 context.vibrator = dev.getVibrator();
             }
-            else if (!context.external) {
+            else if (echoRumbleMode == null && !context.external) {
                 // If this is an internal controller, try to use the device's vibrator
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasQuadAmplitudeControlledRumbleVibrators(deviceVibratorManager)) {
                     context.vibratorManager = deviceVibratorManager;
@@ -1329,12 +1344,25 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
         if (defaultContext.controllerNumber == controllerNumber) {
             inputMap |= defaultContext.inputMap;
+            if (echoPhoneTouchpadClick) inputMap |= ControllerPacket.TOUCHPAD_FLAG;
             leftTrigger |= maxByMagnitude(leftTrigger, defaultContext.leftTrigger);
             rightTrigger |= maxByMagnitude(rightTrigger, defaultContext.rightTrigger);
             leftStickX |= maxByMagnitude(leftStickX, defaultContext.leftStickX);
             leftStickY |= maxByMagnitude(leftStickY, defaultContext.leftStickY);
             rightStickX |= maxByMagnitude(rightStickX, defaultContext.rightStickX);
             rightStickY |= maxByMagnitude(rightStickY, defaultContext.rightStickY);
+        }
+
+        if (echoControllerMouseActive) {
+            if (!releasingEchoControllerInput) {
+                echoControllerMouse.update(controllerNumber, inputMap,
+                        leftStickX, leftStickY, rightStickX, rightStickY);
+            }
+            return;
+        }
+
+        if (emulateDualShock4 && (inputMap & ControllerPacket.BACK_FLAG) != 0) {
+            inputMap = (inputMap & ~ControllerPacket.BACK_FLAG) | ControllerPacket.TOUCHPAD_FLAG;
         }
 
         if (originalContext.mouseEmulationActive) {
@@ -1988,6 +2016,89 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
     }
 
+    public boolean tryHandleEchoTouchpadEvent(MotionEvent event) {
+        if (!emulateDualShock4) return false;
+        int source = event.getSource();
+        if (source != InputDevice.SOURCE_TOUCHPAD && source != InputDevice.SOURCE_MOUSE) return false;
+        InputDeviceContext context = inputDeviceContexts.get(event.getDeviceId());
+        if (context == null) {
+            InputDevice device = event.getDevice();
+            if (device == null || device.isVirtual()) return false;
+            // A newly attached DS4 can report a separate touchpad before any joystick input.
+            boolean gamepad = (device.getSources() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+            if (!gamepad && !isAssociatedJoystick(device, InputDevice.getDevice(device.getId() + 1))
+                    && !isAssociatedJoystick(device, InputDevice.getDevice(device.getId() - 1))) return false;
+            context = getContextForEvent(event);
+            if (context == null) return false;
+        }
+
+        int action = event.getActionMasked();
+        if (source == InputDevice.SOURCE_TOUCHPAD &&
+                (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP ||
+                 action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) &&
+                !echoPhysicalTouches.contains(event.getDeviceId())) return true;
+
+        assignControllerNumberIfNeeded(context);
+        if (!tryHandleTouchpadEvent(event)) return false;
+        if (source == InputDevice.SOURCE_TOUCHPAD) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                echoPhysicalTouches.add(event.getDeviceId());
+                echoTouchpadControllers |= 1 << context.controllerNumber;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                echoPhysicalTouches.remove(event.getDeviceId());
+            }
+        }
+        return true;
+    }
+
+    public boolean sendEchoPhoneTouchpad(byte type, float x, float y) {
+        if (!emulateDualShock4) return false;
+        // Android hardware touchpad pointer IDs are nonnegative.
+        int result = conn.sendControllerTouchEvent((byte) 0, type, -1, x, y, 0);
+        if (result == 0 && type == MoonBridge.LI_TOUCH_EVENT_DOWN) echoTouchpadControllers |= 1;
+        return result == 0;
+    }
+
+    public void setEchoPhoneTouchpadClick(boolean down) {
+        if (!emulateDualShock4 || echoPhoneTouchpadClick == down) return;
+        echoPhoneTouchpadClick = down;
+        sendControllerInputPacket(defaultContext);
+    }
+
+    public void cancelEchoTouchpadInput() {
+        if (!emulateDualShock4) return;
+        for (byte id = 0; id < MAX_GAMEPADS; id++) {
+            if ((echoTouchpadControllers & (1 << id)) != 0) {
+                conn.sendControllerTouchEvent(id, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0);
+            }
+        }
+        echoTouchpadControllers = 0;
+        echoPhysicalTouches.clear();
+        setEchoPhoneTouchpadClick(false);
+        for (int i = 0; i < inputDeviceContexts.size(); i++) {
+            InputDeviceContext context = inputDeviceContexts.valueAt(i);
+            if ((context.inputMap & ControllerPacket.TOUCHPAD_FLAG) != 0) {
+                context.inputMap &= ~ControllerPacket.TOUCHPAD_FLAG;
+                sendControllerInputPacket(context);
+            }
+        }
+    }
+
+    public void setEchoControllerMouseActive(boolean active) {
+        if (echoControllerMouseActive == active) return;
+        echoControllerMouse.reset();
+        echoControllerMouseActive = active;
+    }
+
+    public void beginEchoControllerInputRelease() {
+        releasingEchoControllerInput = true;
+        echoControllerMouse.reset();
+    }
+
+    public void endEchoControllerInputRelease() {
+        releasingEchoControllerInput = false;
+    }
+
     // Release the analog state before the fullscreen player takes controller focus.
     public void releaseAndroidControllerAxes() {
         for (int i = 0; i < inputDeviceContexts.size(); i++) {
@@ -2188,6 +2299,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     private void rumbleSingleVibrator(Vibrator vibrator, short lowFreqMotor, short highFreqMotor) {
+        if (vibrator == null || !vibrator.hasVibrator()) return;
         // Since we can only use a single amplitude value, compute the desired amplitude
         // by taking 80% of the big motor and 33% of the small motor, then capping to 255.
         // NB: This value is now 0-255 as required by VibrationEffect.
@@ -2248,7 +2360,15 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         boolean foundMatchingDevice = false;
         boolean vibrated = false;
 
-        if (stopped) {
+        if (stopped || echoRumbleMode == EchoRumbleMode.OFF) {
+            return;
+        }
+        if (echoRumbleMode == EchoRumbleMode.DEVICE) {
+            if (controllerNumber == 0) {
+                echoDeviceLow = lowFreqMotor;
+                echoDeviceHigh = highFreqMotor;
+                rumbleEchoDevice();
+            }
             return;
         }
 
@@ -2296,12 +2416,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         }
 
         // We may decide to rumble the device for player 1
-        if (controllerNumber == 0) {
+        if (echoRumbleMode == null && controllerNumber == 0) {
             // If we didn't find a matching device, it must be the on-screen
             // controls that triggered the rumble. Vibrate the device if
             // the user has requested that behavior.
-            boolean touchVibration = echoTouchVibration != null
-                    ? echoTouchVibration : prefConfig.onscreenController && !prefConfig.onlyL3R3 && prefConfig.vibrateOsc;
+            boolean touchVibration = prefConfig.onscreenController && !prefConfig.onlyL3R3 && prefConfig.vibrateOsc;
             if (!foundMatchingDevice && touchVibration) {
                 rumbleSingleVibrator(deviceVibrator, lowFreqMotor, highFreqMotor);
             }
@@ -2312,18 +2431,21 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                 // We cast the unsigned short value to a signed int before multiplying by
                 // the preferred strength. The resulting value is capped at 65534 before
                 // we cast it back to a short so it doesn't go above 100%.
-                short lowFreqMotorAdjusted = (short)(Math.min((((lowFreqMotor & 0xffff)
-                        * prefConfig.vibrateFallbackToDeviceStrength) / 100), Short.MAX_VALUE*2));
-                short highFreqMotorAdjusted = (short)(Math.min((((highFreqMotor & 0xffff)
-                        * prefConfig.vibrateFallbackToDeviceStrength) / 100), Short.MAX_VALUE*2));
-
-                rumbleSingleVibrator(deviceVibrator, lowFreqMotorAdjusted, highFreqMotorAdjusted);
+                rumbleDeviceWithStrength(lowFreqMotor & 0xffff, highFreqMotor & 0xffff);
             }
         }
     }
 
     public void handleRumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) {
-        if (stopped) {
+        if (stopped || echoRumbleMode == EchoRumbleMode.OFF) {
+            return;
+        }
+        if (echoRumbleMode == EchoRumbleMode.DEVICE) {
+            if (controllerNumber == 0) {
+                echoDeviceLeftTrigger = leftTrigger;
+                echoDeviceRightTrigger = rightTrigger;
+                rumbleEchoDevice();
+            }
             return;
         }
 
@@ -2351,6 +2473,19 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                 deviceContext.device.rumbleTriggers(leftTrigger, rightTrigger);
             }
         }
+    }
+
+    private void rumbleEchoDevice() {
+        // A single phone vibrator represents both motor and trigger rumble on player 1.
+        rumbleDeviceWithStrength(Math.max(echoDeviceLow & 0xffff, echoDeviceLeftTrigger & 0xffff),
+                Math.max(echoDeviceHigh & 0xffff, echoDeviceRightTrigger & 0xffff));
+    }
+
+    private void rumbleDeviceWithStrength(int low, int high) {
+        int strength = prefConfig.vibrateFallbackToDeviceStrength;
+        rumbleSingleVibrator(deviceVibrator,
+                (short) Math.min(low * strength / 100, 0xffff),
+                (short) Math.min(high * strength / 100, 0xffff));
     }
 
     private SensorEventListener createSensorListener(final short controllerNumber, final byte motionType, final boolean needsDeviceOrientationCorrection) {
@@ -2553,7 +2688,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             return (keyCode == REMAP_CONSUME);
         }
 
-        if (prefConfig.flipFaceButtons) {
+        if (prefConfig.flipFaceButtons && !echoControllerMouseActive) {
             keyCode = handleFlipFaceButtons(keyCode);
         }
 
@@ -2800,7 +2935,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             return (keyCode == REMAP_CONSUME);
         }
 
-        if (prefConfig.flipFaceButtons) {
+        if (prefConfig.flipFaceButtons && !echoControllerMouseActive) {
             keyCode = handleFlipFaceButtons(keyCode);
         }
 
@@ -3042,8 +3177,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         sendControllerInputPacket(defaultContext);
     }
 
-    public void setEchoTouchVibration(boolean enabled) {
-        echoTouchVibration = enabled;
+    public void setEchoRumbleMode(EchoRumbleMode mode) {
+        echoRumbleMode = mode;
     }
 
     @Override
@@ -3431,6 +3566,11 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                     supportedButtonFlags |= ControllerPacket.TOUCHPAD_FLAG;
                 }
             }
+            if (emulateDualShock4) {
+                capabilities |= MoonBridge.LI_CCAP_TOUCHPAD;
+                supportedButtonFlags |= ControllerPacket.TOUCHPAD_FLAG;
+            }
+            if (echoRumbleMode == EchoRumbleMode.DEVICE) capabilities |= MoonBridge.LI_CCAP_RUMBLE;
 
             conn.sendControllerArrivalEvent((byte)controllerNumber, getActiveControllerMask(),
                     emulateDualShock4 ? MoonBridge.LI_CTYPE_PS : reportedType,
@@ -3541,7 +3681,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
             conn.sendControllerArrivalEvent((byte)controllerNumber, getActiveControllerMask(),
                     emulateDualShock4 ? MoonBridge.LI_CTYPE_PS : type,
-                    device.getSupportedButtonFlags(), capabilities);
+                    device.getSupportedButtonFlags() | (emulateDualShock4 ? ControllerPacket.TOUCHPAD_FLAG : 0),
+                    (short) (capabilities | (emulateDualShock4 ? MoonBridge.LI_CCAP_TOUCHPAD : 0)
+                            | (echoRumbleMode == EchoRumbleMode.DEVICE ? MoonBridge.LI_CCAP_RUMBLE : 0)));
         }
     }
 }

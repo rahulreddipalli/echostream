@@ -21,6 +21,7 @@ import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.EchoGameProfile;
+import com.limelight.preferences.EchoRumbleMode;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
 
@@ -192,9 +193,15 @@ final class EchoEmbeddedStream {
     }
 
     boolean motion(MotionEvent event) {
+        if (touchpad(event)) return true;
         if (session == null || !session.gameplay() ||
                 !EchoControllerNavigation.controller(event.getSource())) return false;
         return session.controller.handleMotionEvent(event);
+    }
+
+    boolean touchpad(MotionEvent event) {
+        return session != null && session.gameplay()
+                && session.controller.tryHandleEchoTouchpadEvent(event);
     }
 
     void pause() {
@@ -252,6 +259,8 @@ final class EchoEmbeddedStream {
         String mode = "preview";
         boolean connected, firstFrame, mouseDown;
         boolean virtualPadInputSent;
+        boolean controllerMouse, phoneTouchActive;
+        final Runnable releasePhoneClick = () -> controller.setEchoPhoneTouchpadClick(false);
         final boolean invertFaceButtons;
         final boolean emulateDualShock4;
         volatile String failure;
@@ -276,7 +285,11 @@ final class EchoEmbeddedStream {
                     ? PreferenceManager.getDefaultSharedPreferences(activity)
                     : EchoGameProfile.editor(activity, profile);
             PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity, values);
-            if (invertFaceButtons) prefs.flipFaceButtons = false;
+            prefs.flipFaceButtons = false;
+            // The embedded overlay owns controller mode changes.
+            prefs.mouseEmulation = false;
+            prefs.enableBackMenu = false;
+            prefs.gamepadTouchpadAsMouse = false;
             final short physicalGamepads = ControllerHandler.getAttachedControllerMask(activity, false);
             // The Flutter overlay can enable its pad at any time. Keep controller 0
             // present in this session without changing the saved Artemis preferences.
@@ -332,10 +345,10 @@ final class EchoEmbeddedStream {
             connection.enableEchoEmbeddedPlayback();
             connection.setEchoResumeOnly(resumeOnly);
             controller = new ControllerHandler(activity, connection, () -> event("keyboard", null),
-                    prefs, physicalGamepads, emulateDualShock4);
-            controller.setEchoTouchVibration(false);
+                    prefs, physicalGamepads, emulateDualShock4, this::exitControllerMouse);
+            controller.setEchoRumbleMode(EchoRumbleMode.read(values));
             keyboard = new KeyboardTranslator(prefs);
-            connection.start(new AndroidAudioRenderer(activity, prefs.playHostAudio), decoder, this);
+            connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx), decoder, this);
         }
 
         void event(String type, Object value) {
@@ -372,13 +385,20 @@ final class EchoEmbeddedStream {
 
         void setMode(String next) {
             if (next == null || next.equals(mode)) return;
+            if ("overlay".equals(mode) || "overlay".equals(next)) activity.resetControllerNavigation();
             releaseInput();
             mode = next;
+            if ("preview".equals(next)) controllerMouse = false;
+            if (controller != null) controller.setEchoControllerMouseActive(controllerMouse && gameplay());
         }
 
         void releaseInput() {
             controllerShortcut.cancelAll(event -> swallowed.add(keyId(event)));
             if (controller == null) return;
+            controller.beginEchoControllerInputRelease();
+            main.removeCallbacks(releasePhoneClick);
+            phoneTouchActive = false;
+            if (connected) controller.cancelEchoTouchpadInput();
             if (connected && virtualPadInputSent) {
                 resetVirtualPad();
                 virtualPadInputSent = false;
@@ -387,6 +407,7 @@ final class EchoEmbeddedStream {
                 controller.handleButtonUp(KeyEvent.changeAction(down, KeyEvent.ACTION_UP));
             }
             controller.releaseAndroidControllerAxes();
+            controller.endEchoControllerInputRelease();
             if (mouseDown) {
                 connection.sendMouseButtonUp((byte) 1);
                 mouseDown = false;
@@ -411,8 +432,16 @@ final class EchoEmbeddedStream {
         private void toggleControllerOverlay(KeyEvent first, KeyEvent second) {
             swallowed.add(keyId(first));
             swallowed.add(keyId(second));
-            releaseInput();
+            if (gameplay()) setMode("overlay");
+            else releaseInput();
             event("toggleOverlay", null);
+        }
+
+        private void exitControllerMouse() {
+            if (session != this || !gameplay() || !controllerMouse) return;
+            controllerMouse = false;
+            setMode("overlay");
+            event("exitControllerMouse", null);
         }
 
         boolean key(KeyEvent event) {
@@ -440,13 +469,20 @@ final class EchoEmbeddedStream {
 
         void sendInput(MethodCall call) {
             String type = call.argument("type");
-            if ("touchVibration".equals(type)) {
-                if (controller != null) {
-                    controller.setEchoTouchVibration(Boolean.TRUE.equals(call.argument("enabled")) && fullscreen());
+            if (!connected || !fullscreen()) return;
+            if ("controllerMouse".equals(type)) {
+                boolean enabled = Boolean.TRUE.equals(call.argument("enabled"));
+                if (controllerMouse != enabled) {
+                    releaseInput();
+                    controllerMouse = enabled;
+                    controller.setEchoControllerMouseActive(enabled && gameplay());
                 }
                 return;
             }
-            if (!connected || !fullscreen()) return;
+            if ("ds4Touch".equals(type)) {
+                if (gameplay() && emulateDualShock4) sendPhoneTouchpad(call);
+                return;
+            }
             if ("text".equals(type)) {
                 String text = call.argument("text");
                 if (text != null && !text.isEmpty()) connection.sendUtf8Text(text);
@@ -499,6 +535,41 @@ final class EchoEmbeddedStream {
                         resetVirtualPad();
                         virtualPadInputSent = false;
                     }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private void sendPhoneTouchpad(MethodCall call) {
+            String phase = call.argument("phase");
+            float x = Math.max(0, Math.min(1, number(call, "x").floatValue()));
+            float y = Math.max(0, Math.min(1, number(call, "y").floatValue()));
+            switch (phase == null ? "" : phase) {
+                case "down":
+                    if (!phoneTouchActive) {
+                        phoneTouchActive = controller.sendEchoPhoneTouchpad(MoonBridge.LI_TOUCH_EVENT_DOWN, x, y);
+                    }
+                    break;
+                case "move":
+                    if (phoneTouchActive) controller.sendEchoPhoneTouchpad(MoonBridge.LI_TOUCH_EVENT_MOVE, x, y);
+                    break;
+                case "up":
+                    if (!phoneTouchActive) break;
+                    if (Boolean.TRUE.equals(call.argument("click"))) {
+                        main.removeCallbacks(releasePhoneClick);
+                        controller.setEchoPhoneTouchpadClick(false);
+                        controller.setEchoPhoneTouchpadClick(true);
+                        main.postDelayed(releasePhoneClick, 45);
+                    }
+                    controller.sendEchoPhoneTouchpad(MoonBridge.LI_TOUCH_EVENT_UP, x, y);
+                    phoneTouchActive = false;
+                    break;
+                case "cancel":
+                    if (phoneTouchActive) controller.sendEchoPhoneTouchpad(MoonBridge.LI_TOUCH_EVENT_CANCEL, x, y);
+                    phoneTouchActive = false;
+                    main.removeCallbacks(releasePhoneClick);
+                    controller.setEchoPhoneTouchpadClick(false);
                     break;
                 default:
                     break;

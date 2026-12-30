@@ -10,6 +10,7 @@
 #include <list>
 
 // local includes
+#include "audio.h"
 #include "crypto.h"
 #include "echostream_host.h"
 #include "thread_safe.h"
@@ -43,6 +44,7 @@ namespace rtsp_stream {
     bool input_only;
     echostream_host::window_target capture_window;
     bool host_audio;
+    audio::audio_ctx_ref_t prepared_audio;
     int width;
     int height;
     int fps;

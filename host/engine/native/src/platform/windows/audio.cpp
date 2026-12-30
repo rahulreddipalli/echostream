@@ -4,16 +4,22 @@
  */
 #define INITGUID
 
+#include <array>
+
 // platform includes
 #include <audioclient.h>
 #include <avrt.h>
 #include "src/echostream_host.h"
 #include <mmdeviceapi.h>
+#include <knownfolders.h>
 #include <newdev.h>
 #include <roapi.h>
+#include <setupapi.h>
+#include <shlobj.h>
 #include <synchapi.h>
 
 // local includes
+#include "audio_install.h"
 #include "misc.h"
 #include "src/config.h"
 #include "src/logging.h"
@@ -37,7 +43,9 @@ DEFINE_PROPERTYKEY(PKEY_DeviceInterface_FriendlyName, 0x026e516e, 0xb814, 0x414b
 namespace {
 
   constexpr auto SAMPLE_RATE = 48000;
-  constexpr auto STEAM_AUDIO_DRIVER_PATH = L"%CommonProgramFiles(x86)%\\Steam\\drivers\\Windows10\\" STEAM_DRIVER_SUBDIR L"\\SteamStreamingSpeakers.inf";
+  constexpr auto STEAM_AUDIO_DRIVER_FILE = L"\\Steam\\drivers\\Windows10\\" STEAM_DRIVER_SUBDIR L"\\SteamStreamingSpeakers.inf";
+  constexpr wchar_t STEAM_SPEAKER_HARDWARE_IDS[] = L"ROOT\\SteamStreamingSpeakers\0";
+  constexpr GUID MEDIA_DEVICE_CLASS {0x4d36e96c, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 
   constexpr auto waveformat_mask_stereo = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
 
@@ -222,6 +230,36 @@ namespace platf::audio {
   using handle_t = util::safe_ptr_v2<void, BOOL, CloseHandle>;
   using policy_t = util::safe_ptr<IPolicyConfig, Release<IPolicyConfig>>;
   using prop_t = util::safe_ptr<IPropertyStore, Release<IPropertyStore>>;
+
+  static std::wstring steam_audio_driver_path() {
+    PWSTR directory = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFilesCommonX86, 0, nullptr, &directory))) return {};
+    const auto cleanup = util::fail_guard([directory] { CoTaskMemFree(directory); });
+    return std::wstring {directory} + STEAM_AUDIO_DRIVER_FILE;
+  }
+
+  static bool ensure_steam_speaker_node(HDEVINFO devices, SP_DEVINFO_DATA &created) {
+    for (DWORD index = 0;; ++index) {
+      SP_DEVINFO_DATA device {sizeof(device)};
+      if (!SetupDiEnumDeviceInfo(devices, index, &device)) {
+        if (GetLastError() != ERROR_NO_MORE_ITEMS) return false;
+        break;
+      }
+      wchar_t hardware_ids[1024] {};
+      if (SetupDiGetDeviceRegistryPropertyW(devices, &device, SPDRP_HARDWAREID, nullptr,
+            reinterpret_cast<PBYTE>(hardware_ids), sizeof(hardware_ids), nullptr) &&
+          _wcsicmp(hardware_ids, STEAM_SPEAKER_HARDWARE_IDS) == 0) {
+        return true;
+      }
+    }
+
+    created.cbSize = sizeof(created);
+    return SetupDiCreateDeviceInfoW(devices, L"SteamStreamingSpeakers", &MEDIA_DEVICE_CLASS,
+             nullptr, nullptr, DICD_GENERATE_ID, &created) &&
+           SetupDiSetDeviceRegistryPropertyW(devices, &created, SPDRP_HARDWAREID,
+             reinterpret_cast<const BYTE *>(STEAM_SPEAKER_HARDWARE_IDS), sizeof(STEAM_SPEAKER_HARDWARE_IDS)) &&
+           SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devices, &created);
+  }
 
   class co_init_t: public deinit_t {
   public:
@@ -1044,8 +1082,9 @@ namespace platf::audio {
      * @brief Installs the Steam Streaming Speakers driver, if present.
      * @return `true` if installation was successful.
      */
-    bool install_steam_audio_drivers() {
+    bool install_steam_audio_drivers(const std::wstring &driver_path, BOOL *restart_required = nullptr) {
 #ifdef STEAM_DRIVER_SUBDIR
+      if (driver_path.empty()) return false;
       // MinGW's libnewdev.a is missing DiInstallDriverW() even though the headers have it,
       // so we have to load it at runtime. It's Vista or later, so it will always be available.
       auto newdev = LoadLibraryExW(L"newdev.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -1063,29 +1102,52 @@ namespace platf::audio {
         return false;
       }
 
-      // Get the current default audio device (if present)
-      auto old_default_dev = default_device(device_enum);
+      std::array<std::wstring, ERole_enum_count> default_outputs;
+      for (int x = 0; x < ERole_enum_count; ++x) {
+        device_t device;
+        wstring_t id;
+        if (SUCCEEDED(device_enum->GetDefaultAudioEndpoint(eRender, static_cast<ERole>(x), &device)) &&
+            SUCCEEDED(device->GetId(&id))) {
+          default_outputs[x] = id.get();
+        }
+      }
+      const auto restore_default_outputs = util::fail_guard([&] {
+        for (int x = 0; x < ERole_enum_count; ++x) {
+          const auto role = static_cast<ERole>(x);
+          if (default_outputs[x].empty()) continue;
+          device_t device;
+          wstring_t id;
+          if (SUCCEEDED(device_enum->GetDefaultAudioEndpoint(eRender, role, &device)) &&
+              SUCCEEDED(device->GetId(&id)) && default_outputs[x] == id.get()) continue;
+          if (FAILED(policy->SetDefaultEndpoint(default_outputs[x].c_str(), role))) {
+            BOOST_LOG(warning) << "Couldn't restore the Windows audio output for role "sv << x;
+          }
+        }
+      });
 
-      // Install the Steam Streaming Speakers driver
-      WCHAR driver_path[MAX_PATH] = {};
-      ExpandEnvironmentStringsW(STEAM_AUDIO_DRIVER_PATH, driver_path, ARRAYSIZE(driver_path));
-      if (fn_DiInstallDriverW(nullptr, driver_path, 0, nullptr)) {
+      HDEVINFO devices = INVALID_HANDLE_VALUE;
+      SP_DEVINFO_DATA created {};
+      bool installed = false;
+      auto cleanup = util::fail_guard([&] {
+        if (devices != INVALID_HANDLE_VALUE) {
+          if (created.cbSize && !installed) SetupDiCallClassInstaller(DIF_REMOVE, devices, &created);
+          SetupDiDestroyDeviceInfoList(devices);
+        }
+      });
+      if (restart_required) {
+        devices = SetupDiGetClassDevsW(&MEDIA_DEVICE_CLASS, nullptr, nullptr, 0);
+        if (devices == INVALID_HANDLE_VALUE || !ensure_steam_speaker_node(devices, created)) {
+          BOOST_LOG(warning) << "Couldn't prepare the Steam Streaming Speakers device node"sv;
+          return false;
+        }
+      }
+      if (fn_DiInstallDriverW(nullptr, driver_path.c_str(), 0, restart_required)) {
+        installed = true;
         BOOST_LOG(info) << "Successfully installed Steam Streaming Speakers"sv;
 
         // Wait for 5 seconds to allow the audio subsystem to reconfigure things before
         // modifying the default audio device or enumerating devices again.
         Sleep(5000);
-
-        // If there was a previous default device, restore that original device as the
-        // default output device just in case installing the new one changed it.
-        if (old_default_dev) {
-          audio::wstring_t old_default_id;
-          old_default_dev->GetId(&old_default_id);
-
-          for (int x = 0; x < (int) ERole_enum_count; ++x) {
-            policy->SetDefaultEndpoint(old_default_id.get(), (ERole) x);
-          }
-        }
 
         return true;
       } else {
@@ -1153,6 +1215,26 @@ namespace platf::audio {
 
 namespace platf {
 
+  int install_steam_streaming_speakers() {
+    audio::co_init_t com;
+    audio::audio_control_t control;
+    if (control.init()) return 1;
+    const auto speakers = control.match_steam_speakers();
+    if (control.find_device_id(speakers)) return 0;
+
+    const auto driver_path = audio::steam_audio_driver_path();
+    if (driver_path.empty()) return 1;
+    if (GetFileAttributesW(driver_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      const auto error = GetLastError();
+      return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ERROR_FILE_NOT_FOUND : 1;
+    }
+
+    BOOL restart_required = FALSE;
+    if (!control.install_steam_audio_drivers(driver_path, &restart_required)) return 1;
+    if (restart_required) return ERROR_SUCCESS_REBOOT_REQUIRED;
+    return control.find_device_id(speakers) ? 0 : 1;
+  }
+
   // It's not big enough to justify it's own source file :/
   namespace dxgi {
     int init();
@@ -1169,7 +1251,7 @@ namespace platf {
     // the sink information returned includes the new Steam Streaming Speakers device.
     if (config::audio.install_steam_drivers && !control->find_device_id(control->match_steam_speakers())) {
       // This is best effort. Don't fail if it doesn't work.
-      control->install_steam_audio_drivers();
+      control->install_steam_audio_drivers(audio::steam_audio_driver_path());
     }
 
     return control;

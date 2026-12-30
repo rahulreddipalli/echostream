@@ -491,6 +491,7 @@ namespace rtsp_stream {
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
       // If a launch event is still pending, don't overwrite it.
       if (launch_event.view(0s)) {
+        launch_session->prepared_audio = {};
         return;
       }
 
@@ -503,6 +504,7 @@ namespace rtsp_stream {
         if (!ec) {
           auto discarded = launch_event.pop(0s);
           if (discarded) {
+            discarded->prepared_audio = {};
             BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
           }
         }
@@ -522,6 +524,7 @@ namespace rtsp_stream {
           BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
         } else {
           raised_timer.cancel();
+          launch_session->prepared_audio = {};
           launch_event.pop();
         }
       }

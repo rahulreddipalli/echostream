@@ -9,6 +9,7 @@ class EmbeddedPlayer extends ChangeNotifier {
   static const _channel = MethodChannel('echostream/embedded_player');
 
   int? texture;
+  bool dualShock4 = false;
   bool firstFrame = false;
   double? aspectRatio;
   String? failure;
@@ -19,12 +20,15 @@ class EmbeddedPlayer extends ChangeNotifier {
   Timer? _focusTimer;
   bool _checkingFocus = false;
   VoidCallback? onOverlayShortcut;
+  VoidCallback? onControllerMouseExit;
   VoidCallback? onKeyboardShortcut;
   VoidCallback? onDisconnected;
   bool _listening = false;
   bool _disposed = false;
   int _revision = 0;
   int get revision => _revision;
+  int _controllerMouseExitRevision = 0;
+  int get controllerMouseExitRevision => _controllerMouseExitRevision;
 
   Future<bool> isAvailable() async {
     try {
@@ -65,6 +69,7 @@ class EmbeddedPlayer extends ChangeNotifier {
       return;
     }
     texture = id;
+    dualShock4 = emulateDualShock4;
     aspectRatio ??= width / height;
     notifyListeners();
   }
@@ -86,12 +91,16 @@ class EmbeddedPlayer extends ChangeNotifier {
       case 'toggleOverlay':
         onOverlayShortcut?.call();
         return;
+      case 'exitControllerMouse':
+        _controllerMouseExitRevision++;
+        onControllerMouseExit?.call();
       case 'keyboard':
         onKeyboardShortcut?.call();
         return;
       case 'ended':
         failure = event['value'] as String? ?? 'The stream disconnected.';
         texture = null;
+        dualShock4 = false;
         firstFrame = false;
         _clearFocus();
         onDisconnected?.call();
@@ -173,6 +182,7 @@ class EmbeddedPlayer extends ChangeNotifier {
     ++_revision;
     final wasRunning = texture != null;
     texture = null;
+    dualShock4 = false;
     _clearFocus();
     firstFrame = false;
     aspectRatio = null;

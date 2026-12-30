@@ -90,6 +90,7 @@ namespace audio {
    * @examples_end
    */
   audio_ctx_ref_t get_audio_ctx_ref();
+  audio_ctx_ref_t prepare_virtual_sink(int channels);
 
   /**
    * @brief Check if the audio sink held by audio context is available.

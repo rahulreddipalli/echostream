@@ -17,6 +17,10 @@
 #include "nvhttp.h"
 #include "process.h"
 
+#ifdef _WIN32
+  #include "platform/windows/audio_install.h"
+#endif
+
 extern "C" {
 #include "rswrapper.h"
 }
@@ -113,6 +117,12 @@ int main(int argc, char *argv[]) {
   std::locale::global(utf8_locale);
   boost::filesystem::path::imbue(utf8_locale);
 #pragma GCC diagnostic pop
+
+#ifdef _WIN32
+  if (argc == 2 && std::string_view(argv[1]) == "--install-steam-streaming-speakers"sv) {
+    return platf::install_steam_streaming_speakers();
+  }
+#endif
 
   mail::man = std::make_shared<safe::mail_raw_t>();
 

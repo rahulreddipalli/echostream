@@ -97,9 +97,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Physical controller'), findsOneWidget);
     expect(find.text('On-screen controller'), findsOneWidget);
-    expect(find.text('Adjust analog stick deadzone'), findsNothing);
-    await tester.tap(find.text('Controller profile'));
-    await tester.pumpAndSettle();
+    expect(find.text('Adjust analog stick deadzone'), findsOneWidget);
+    expect(find.text('Controller profile'), findsOneWidget);
 
     final profile = find.byType(SegmentedButton<ControllerLayout>);
     final toggle = find.descendant(
@@ -163,32 +162,36 @@ void main() {
       (_) {},
     );
     await tester.pumpAndSettle();
-    expect(find.text('No controller connected'), findsOneWidget);
+    expect(find.text('No controller connected. Using the on-screen controller.'),
+        findsOneWidget);
+    expect(tester.widget<SegmentedButton<ControllerLayout>>(profile).selected,
+        {ControllerLayout.auto});
+    expect(tester.widget<SegmentedButton<ControllerLayout>>(profile)
+        .onSelectionChanged, isNull);
     expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)),
         ControllerLayout.xbox);
 
-    await tester.tap(find.byTooltip('Back to Controller'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Physical controller'));
-    await tester.pumpAndSettle();
-    expect(find.text('Adjust analog stick deadzone'), findsOneWidget);
-    expect(find.text('Change opacity'), findsNothing);
-    final advanced = find.text('Advanced settings');
-    await tester.ensureVisible(advanced);
-    await tester.tap(advanced);
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('Back to settings'), findsOneWidget);
+    expect(find.text('Advanced settings'), findsNothing);
     expect(find.text('Emulate gamepad motion sensor support'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('Adjust analog stick deadzone'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('On-screen controller'));
-    await tester.pumpAndSettle();
     expect(find.text('Change opacity'), findsNothing);
     expect(find.text('Enable vibration'), findsOneWidget);
     expect(find.text('Show Guide Button'), findsNothing);
-    expect(find.text('Adjust analog stick deadzone'), findsNothing);
+
+    final rumble = find.byKey(const ValueKey('rumble-mode-selector'));
+    await tester.ensureVisible(rumble);
+    expect(find.text('Gamepad rumble enabled'), findsOneWidget);
+    for (final (mode, description) in [
+      ('Off', 'Rumble disabled'),
+      ('Device', 'Using device vibration for rumble'),
+      ('Controller', 'Gamepad rumble enabled'),
+    ]) {
+      await tester.tap(find.descendant(of: rumble, matching: find.text(mode)));
+      await tester.pumpAndSettle();
+      expect(find.text(description), findsOneWidget);
+      expect(tester.widget<SegmentedButton<String>>(rumble).selected,
+          {mode.toLowerCase()});
+    }
     const streamChannel = MethodChannel('echostream/stream');
     final fullscreen = <bool>[];
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -199,7 +202,9 @@ void main() {
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(streamChannel, null));
-    await tester.tap(find.text('Controller layout editor'));
+    final editor = find.text('Controller layout editor');
+    await tester.ensureVisible(editor);
+    await tester.tap(editor);
     await tester.pumpAndSettle();
     expect(find.text('Reset to default'), findsOneWidget);
     expect(find.text('Save layout'), findsOneWidget);
@@ -215,6 +220,48 @@ void main() {
     await _button(tester, 'b');
     expect(find.text('Enable vibration'), findsOneWidget);
     expect(fullscreen, [true, false]);
+  });
+
+  testWidgets('A saved PS profile is locked to Auto until a controller connects',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'echo.controllerLayout': 'playStation'});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(EchoApp(catalog: demoCatalogFixture()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    final controller = find.text('Controller');
+    await tester.ensureVisible(controller);
+    await tester.tap(controller);
+    await tester.pumpAndSettle();
+
+    final profile = find.byType(SegmentedButton<ControllerLayout>);
+    SegmentedButton<ControllerLayout> selector() => tester.widget(profile);
+    expect(selector().selected, {ControllerLayout.auto});
+    expect(selector().onSelectionChanged, isNull);
+    expect(ControllerNavigation.effectiveLayoutOf(tester.element(profile)),
+        ControllerLayout.xbox);
+
+    Future<void> setConnection(Object state) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'echostream/controller',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('physicalController', state),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await setConnection('playStation');
+    expect(selector().selected, {ControllerLayout.playStation});
+    expect(selector().onSelectionChanged, isNotNull);
+    await setConnection(false);
+    expect(selector().selected, {ControllerLayout.auto});
+    expect(selector().onSelectionChanged, isNull);
   });
 
   testWidgets('Library shortcuts fit beside Sort only in controller mode',
@@ -1130,6 +1177,42 @@ void main() {
     await tester.pump();
     expect(pill, findsNothing);
     expect(focus.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('Reopening the player overlay accepts the first activation after a lost key-up',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final navigator = GlobalKey<NavigatorState>();
+    var open = true;
+    var activations = 0;
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      builder: (_, child) => ControllerNavigation(navigator: navigator, child: child!),
+      home: Scaffold(body: StatefulBuilder(builder: (context, refresh) {
+        void toggle() => refresh(() => open = !open);
+        ControllerNavigation.fullscreenPlayer(context, active: true, controlsOpen: open, toggle: toggle);
+        return TextButton(
+          autofocus: true,
+          onPressed: () {
+            activations++;
+            toggle();
+          },
+          child: Text(open ? 'Open' : 'Closed'),
+        );
+      })),
+    ));
+    await tester.pumpAndSettle();
+    await _controllerEvent(tester, 'a', true);
+    expect(activations, 1);
+    // Native gameplay can consume this key-up once the button closes the overlay.
+    await _overlayShortcut(tester);
+    expect(find.text('Open'), findsOneWidget);
+    await _button(tester, 'a', settle: false);
+    expect(activations, 2);
+    expect(find.text('Closed'), findsOneWidget);
   });
 
   testWidgets('Selecting Demo Host stays expanded and X restores library focus',

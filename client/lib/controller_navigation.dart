@@ -263,22 +263,25 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   Future<void> _setLayout(ControllerLayout layout) async {
+    if (!_physicalController) return;
     setState(() => _layout = layout);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('echo.controllerLayout', layout.name);
   }
 
   Future<void> _setInvertSwitchButtons(bool invert) async {
+    if (!_physicalController || _effectiveLayout != ControllerLayout.nintendo) return;
     setState(() => _invertSwitchButtons = invert);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('echo.invertSwitchButtons', invert);
   }
 
-  ControllerLayout get _selectedLayout => _layout ?? ControllerLayout.auto;
+  ControllerLayout get _selectedLayout =>
+      _physicalController ? _layout ?? ControllerLayout.auto : ControllerLayout.auto;
 
   ControllerLayout get _effectiveLayout => _selectedLayout != ControllerLayout.auto
       ? _selectedLayout
-      : switch (_family) {
+      : switch (_physicalController ? _family : ControllerFamily.xbox) {
     ControllerFamily.playStation => ControllerLayout.playStation,
     ControllerFamily.nintendo => ControllerLayout.nintendo,
     _ => ControllerLayout.xbox,
@@ -371,11 +374,8 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   }
 
   void _setFullscreenPlayer(bool fullscreen, bool controlsOpen, VoidCallback toggle) {
-    if ((_toggleOverlay != null) != fullscreen) _releaseAll();
-    if (_controlsOpen != controlsOpen) {
-      _repeat?.cancel();
-      _repeat = null;
-    }
+    // A key-up can go to the stream if its key-down closed the overlay.
+    if ((_toggleOverlay != null) != fullscreen || _controlsOpen != controlsOpen) _releaseAll();
     _toggleOverlay = fullscreen ? toggle : null;
     _controlsOpen = controlsOpen;
   }
@@ -736,9 +736,9 @@ class _ControllerNavigationState extends State<ControllerNavigation>
   Widget build(BuildContext context) => _ControllerState(
         active: active,
         family: _effectiveLayout.family!,
-        faceShortcutFamily: _physicalController && _family != ControllerFamily.generic
-            ? _family
-            : _layout?.family ?? _family,
+        faceShortcutFamily: _physicalController
+            ? (_family == ControllerFamily.generic ? _layout?.family ?? _family : _family)
+            : ControllerFamily.xbox,
         connectedFamily: _physicalController ? _connectedFamily : null,
         layout: _selectedLayout,
         effectiveLayout: _effectiveLayout,

@@ -253,11 +253,9 @@
     "basic": [
       "seekbar_deadzone",
       "checkbox_multi_controller",
-      "checkbox_flip_face_buttons",
       "checkbox_enable_rumble",
       "seekbar_osc_opacity",
       "checkbox_mouse_emulation",
-      "checkbox_gamepad_touchpad_as_mouse",
       "checkbox_gamepad_motion_sensors",
       "checkbox_vibrate_osc",
       "checkbox_show_guide_button",
@@ -275,14 +273,16 @@
     "game": [
       "seekbar_deadzone",
       "checkbox_multi_controller",
-      "checkbox_flip_face_buttons",
       "checkbox_enable_rumble",
       "seekbar_osc_opacity",
-      "checkbox_gamepad_touchpad_as_mouse",
       "checkbox_gamepad_motion_sensors",
-      "checkbox_vibrate_osc"
+      "checkbox_vibrate_osc",
+      "checkbox_vibrate_fallback",
+      "checkbox_enable_device_rumble"
     ],
     "hidden": [
+      "checkbox_flip_face_buttons",
+      "checkbox_gamepad_touchpad_as_mouse",
       "checkbox_show_onscreen_controls",
       "checkbox_hide_osc_when_has_gamepad",
       "checkbox_onscreen_style_official",
@@ -312,16 +312,10 @@
         "value": true
       },
       {
-        "key": "checkbox_flip_face_buttons",
-        "title": "Flip face buttons",
-        "kind": "toggle",
-        "value": false
-      },
-      {
         "key": "checkbox_enable_rumble",
-        "title": "Enable Rumble",
-        "kind": "toggle",
-        "value": true
+        "title": "Enable rumble",
+        "kind": "rumbleMode",
+        "value": "controller"
       },
       {
         "key": "seekbar_osc_opacity",
@@ -339,12 +333,6 @@
         "title": "Mouse emulation via gamepad",
         "kind": "toggle",
         "value": true
-      },
-      {
-        "key": "checkbox_gamepad_touchpad_as_mouse",
-        "title": "Always control mouse with touchpad",
-        "kind": "toggle",
-        "value": false
       },
       {
         "key": "checkbox_gamepad_motion_sensors",

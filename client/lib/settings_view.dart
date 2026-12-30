@@ -29,32 +29,6 @@ const _icons = <String, IconData>{
 
 const _controllerCategory = 'controller';
 
-enum _ControllerSection {
-  profile('Controller profile', Icons.tune),
-  physical('Physical controller', Icons.sports_esports_outlined),
-  onScreen('On-screen controller', Icons.touch_app_outlined);
-
-  const _ControllerSection(this.title, this.icon);
-  final String title;
-  final IconData icon;
-
-  String get route => '$_controllerCategory/$name';
-
-  bool contains(Map<String, dynamic> row) {
-    const onScreenKeys = {
-      'seekbar_osc_opacity',
-      'checkbox_vibrate_osc',
-      'checkbox_show_guide_button',
-      'option_reset_osc_preference',
-    };
-    return switch (this) {
-      profile => false,
-      physical => !onScreenKeys.contains(row['key']),
-      onScreen => onScreenKeys.contains(row['key']),
-    };
-  }
-}
-
 /// Per-library-session controller position for the settings pages of one profile.
 class SettingsNavigationMemory {
   final _scroll = PageStorageBucket();
@@ -118,13 +92,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
     });
   }
 
-  void back() => open(
-    advanced ? category : _controllerSection == null ? null : _controllerCategory,
-    backwards: true,
-  );
-
-  _ControllerSection? get _controllerSection =>
-      _ControllerSection.values.where((section) => section.route == category).firstOrNull;
+  void back() => open(advanced ? category : null, backwards: true);
   Future<bool> mutate(Future<SettingsRows> Function() operation) async {
     if (saving) return false;
     setState(() { saving = true; error = null; });
@@ -147,28 +115,66 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
         trailing: const Icon(Icons.chevron_right), onTap: saving ? null : onTap,
         enabled: !saving);
 
+  List<Widget> _controllerSettings(SettingsRows basic, SettingsRows advanced) {
+    const onScreenKeys = {
+      'seekbar_osc_opacity', 'checkbox_vibrate_osc',
+      'checkbox_show_guide_button', 'option_reset_osc_preference',
+    };
+    const retiredRumbleKeys = {'checkbox_vibrate_fallback', 'checkbox_enable_device_rumble'};
+    final rumble = basic.where((row) => row['key'] == 'checkbox_enable_rumble').firstOrNull;
+    final strength = advanced.where((row) => row['key'] == 'seekbar_vibrate_fallback_strength').firstOrNull;
+    final onScreen = basic.where((row) => onScreenKeys.contains(row['key'])).toList();
+    final physical = basic.where((row) => !onScreenKeys.contains(row['key']) &&
+        row['key'] != 'checkbox_enable_rumble').toList();
+    final compatibility = advanced.where((row) => row['key'] != 'seekbar_vibrate_fallback_strength' &&
+        !retiredRumbleKeys.contains(row['key'])).toList();
+    Widget control(Map<String, dynamic> setting) => SettingControl(
+      key: ValueKey(setting['key']), setting: setting,
+      enabled: !saving && setting['enabled'] != false,
+      write: write, action: (key) => mutate(() => widget.action(key)),
+    );
+    Widget heading(String title) => Padding(
+      padding: const EdgeInsets.only(top: SettingsStyle.sectionGap, bottom: SettingsStyle.headingGap),
+      child: Semantics(header: true, child: Text(title, style: SettingsStyle.heading(context))),
+    );
+    return [
+      if (widget.gameName == null) ...[
+        heading('Controller profile'),
+        const _ControllerLayoutSettings(),
+      ],
+      if (rumble != null || physical.isNotEmpty) ...[
+        heading('Physical controller'),
+        ...settingsSeparated([
+          if (rumble != null) control(rumble),
+          if (rumble?['value'] == 'device' && strength != null) control(strength),
+          for (final row in physical) control(row),
+        ]),
+      ],
+      if (widget.onScreenControllerSettings != null || onScreen.isNotEmpty) ...[
+        heading('On-screen controller'),
+        widget.onScreenControllerSettings ?? Column(children: settingsSeparated(onScreen.map(control).toList()).toList()),
+      ],
+      if (compatibility.isNotEmpty) ...[
+        heading('Compatibility'),
+        ...settingsSeparated(compatibility.map(control).toList()),
+      ],
+    ];
+  }
+
   @override Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final section = _controllerSection;
-    final pageId = section == null ? category : _controllerCategory;
-    final selected = pages.where((page) => page['id'] == pageId).firstOrNull;
+    final selected = pages.where((page) => page['id'] == category).firstOrNull;
     final hub = selected == null;
     final controllerMenu = !hub && category == _controllerCategory;
-    final controllerRows = controllerMenu
-        ? [..._maps(selected['basic']), ..._maps(selected['advanced'])]
-        : const <Map<String, dynamic>>[];
-    final controllerSections = widget.gameName == null
-        ? _ControllerSection.values
-        : _ControllerSection.values.where(
-            (entry) => controllerRows.any(entry.contains)).toList();
     final rows = _maps(selected?[advanced ? 'advanced' : 'basic'])
-        .where((row) => row['key'] != 'list_languages' && (section?.contains(row) ?? true)).toList();
-    final hasAdvanced = _maps(selected?['advanced']).any((row) => section?.contains(row) ?? true);
+        .where((row) => row['key'] != 'list_languages' &&
+            row['key'] != 'checkbox_mouse_emulation').toList();
+    final advancedRows = _maps(selected?['advanced']);
+    final hasAdvanced = advancedRows.isNotEmpty;
     final resolutionRow = rows.where((row) => row['key'] == 'list_resolution').firstOrNull;
-    final pageTitle = section?.title ?? _str(selected?['title']);
+    final pageTitle = _str(selected?['title']);
     final title = hub ? (widget.gameName == null ? 'Settings' : 'Game Settings') : advanced ? 'Advanced settings' : pageTitle;
-    final backLabel = hub ? 'Back' : advanced ? 'Back to category' :
-        section != null ? 'Back to Controller' : 'Back to settings';
+    final backLabel = hub ? 'Back' : advanced ? 'Back to category' : 'Back to settings';
     final menu = (category, advanced);
     final content = _SettingsFocusPage(
       key: PageStorageKey(menu),
@@ -226,15 +232,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               ],
             const SizedBox(height: 16),
             if (widget.gameName == null) Text('EchoStream · 0.6.0', style: TextStyle(color: colors.onSurfaceVariant)),
-          ] else if (controllerMenu) ...settingsSeparated([
-            for (final entry in controllerSections)
-              routeTile(entry.icon, entry.title, '', () => open(entry.route)),
-          ]) else ...settingsSeparated([
-            if (section == _ControllerSection.profile)
-              const _ControllerLayoutSettings(),
-            if (section == _ControllerSection.onScreen && widget.onScreenControllerSettings != null)
-              widget.onScreenControllerSettings!
-            else
+          ] else if (controllerMenu) ..._controllerSettings(rows, advancedRows)
+          else ...settingsSeparated([
             for (final setting in rows)
               if (setting['key'] == 'list_resolution' && widget.resolutionPage != null)
                 widget.resolutionPage!(
@@ -284,7 +283,7 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
             _ => 0,
           };
           if (step == 0) return null;
-          final index = pages.indexWhere((page) => page['id'] == pageId);
+          final index = pages.indexWhere((page) => page['id'] == category);
           final next = index + step;
           if (next >= 0 && next < pages.length) {
             final nextPage = pages[next];
@@ -407,19 +406,22 @@ class _ControllerLayoutSettings extends StatelessWidget {
             ButtonSegment(value: profile, label: Text(profile.label)),
         ],
         selected: {layout},
-        onSelectionChanged: (selection) =>
-            ControllerNavigation.setLayout(context, selection.single),
+        onSelectionChanged: connected
+            ? (selection) => ControllerNavigation.setLayout(context, selection.single)
+            : null,
       )),
       const SizedBox(height: SettingsStyle.headingGap),
       Text(
-        connected ? '${family.label} Connected' : 'No controller connected',
+        connected
+            ? '${family.label} Connected'
+            : 'No controller connected. Using the on-screen controller.',
         style: SettingsStyle.supporting(context),
       ),
       SettingsSwitch(
         title: 'Swap face buttons',
         description: 'Match Switch button labels to Xbox-style prompts in streamed games.',
         value: ControllerNavigation.invertSwitchButtonsOf(context),
-        onChanged: effectiveLayout == ControllerLayout.nintendo
+        onChanged: connected && effectiveLayout == ControllerLayout.nintendo
             ? (invert) => ControllerNavigation.setInvertSwitchButtons(context, invert)
             : null,
       ),
@@ -583,6 +585,12 @@ class SettingControl extends StatelessWidget {
   String get id => _str(setting['key']);
   @override Widget build(BuildContext context) {
     final summary = _str(setting['summary']), title = _str(setting['title']);
+    if (setting['kind'] == 'rumbleMode') {
+      return _RumbleModeSetting(
+        selected: _str(setting['value']),
+        onChange: enabled ? (value) => write(id, value) : null,
+      );
+    }
     if (setting['kind'] == 'compactChoice') {
       return CompactSettingChoice(setting: setting, enabled: enabled,
         onChanged: (value) => write(id, value));
@@ -612,6 +620,43 @@ class SettingControl extends StatelessWidget {
         _ => const SizedBox.shrink(),
       }
     ]));
+  }
+}
+
+class _RumbleModeSetting extends StatelessWidget {
+  const _RumbleModeSetting({required this.selected, required this.onChange});
+  final String selected;
+  final ValueChanged<String>? onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final description = switch (selected) {
+      'off' => 'Rumble disabled',
+      'device' => 'Using device vibration for rumble',
+      _ => 'Gamepad rumble enabled',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: SettingsStyle.rowPadding),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Enable rumble', style: SettingsStyle.title),
+        const SizedBox(height: SettingsStyle.descriptionGap),
+        Text(description, style: SettingsStyle.supporting(context)),
+        const SizedBox(height: SettingsStyle.headingGap),
+        SegmentedButton<String>(
+          key: const ValueKey('rumble-mode-selector'),
+          style: SettingsStyle.segmented(context),
+          showSelectedIcon: false,
+          expandedInsets: EdgeInsets.zero,
+          segments: const [
+            ButtonSegment(value: 'off', label: Text('Off')),
+            ButtonSegment(value: 'controller', label: Text('Controller')),
+            ButtonSegment(value: 'device', label: Text('Device')),
+          ],
+          selected: {selected},
+          onSelectionChanged: onChange == null ? null : (selection) => onChange!(selection.single),
+        ),
+      ]),
+    );
   }
 }
 

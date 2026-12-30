@@ -348,6 +348,7 @@ namespace stream {
 
   struct session_t {
     config_t config;
+    audio::audio_ctx_ref_t prepared_audio;
 
     safe::mail_t mail;
 
@@ -1922,6 +1923,7 @@ namespace stream {
   }
 
   void audioThread(session_t *session) {
+    auto prepared_audio = std::exchange(session->prepared_audio, {});
     auto fg = util::fail_guard([&]() {
       session::stop(*session);
     });
@@ -2167,6 +2169,7 @@ namespace stream {
       session->undo_cmds = std::move(launch_session.client_undo_cmds);
 
       session->config = config;
+      session->prepared_audio = std::exchange(launch_session.prepared_audio, {});
 
       session->control.connect_data = launch_session.control_connect_data;
       session->control.feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);

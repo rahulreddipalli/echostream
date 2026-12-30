@@ -107,21 +107,51 @@ begin
   Result := DriverNeedsRestart;
 end;
 
+procedure InstallStreamingAudio;
+var
+  ExitCode: Integer;
+  MessageText: String;
+begin
+  ExitCode := 1;
+  if not Exec(ExpandConstant('{app}\engine\echostream_host_engine.exe'),
+    '--install-steam-streaming-speakers', ExpandConstant('{app}\engine'), SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) then
+    ExitCode := 1;
+  case ExitCode of
+    0: Exit;
+    3010:
+      begin
+        DriverNeedsRestart := True;
+        Exit;
+      end;
+    2: MessageText := 'Steam Streaming Speakers was not found. Install Steam and run EchoStream Host Setup again to enable phone-only audio.';
+  else
+    MessageText := 'Steam Streaming Speakers setup did not complete. Setup can finish, but PC speakers may stay audible while streaming.';
+  end;
+  Log(Format('Streaming audio setup returned %d. %s', [ExitCode, MessageText]));
+  if not WizardSilent then
+    MsgBox(MessageText, mbInformation, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ExitCode: Integer;
   Launched: Boolean;
   ErrorText: String;
 begin
-  if (CurStep <> ssPostInstall) or not WizardIsTaskSelected('gamepad') or
-    not GamepadDriverMissing then
+  if CurStep <> ssPostInstall then
+    Exit;
+  InstallStreamingAudio;
+  if not WizardIsTaskSelected('gamepad') or not GamepadDriverMissing then
     Exit;
 
   Launched := Exec(ExpandConstant('{app}\prerequisites\ViGEmBusSetup.exe'),
     '/exenoui /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
-  DriverNeedsRestart := Launched and ((ExitCode = 1641) or (ExitCode = 3010));
-  if DriverNeedsRestart then
+  if Launched and ((ExitCode = 1641) or (ExitCode = 3010)) then
+  begin
+    DriverNeedsRestart := True;
     Exit;
+  end;
   if Launched and (ExitCode = 0) and not GamepadDriverMissing then
     Exit;
 

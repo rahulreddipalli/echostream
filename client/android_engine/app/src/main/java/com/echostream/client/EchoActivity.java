@@ -39,6 +39,10 @@ public class EchoActivity extends FlutterFragmentActivity {
     private EchoControllerNavigation controllerNavigation;
     private EchoEmbeddedStream embeddedStream;
 
+    void resetControllerNavigation() {
+        if (controllerNavigation != null) controllerNavigation.reset();
+    }
+
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         return (embeddedStream != null && embeddedStream.key(event)) ||
             (controllerNavigation != null && controllerNavigation.key(event)) || super.dispatchKeyEvent(event);
@@ -48,6 +52,10 @@ public class EchoActivity extends FlutterFragmentActivity {
         return (embeddedStream != null && embeddedStream.motion(event)) ||
             (controllerNavigation != null && controllerNavigation.motion(event)) ||
             super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        return (embeddedStream != null && embeddedStream.touchpad(event)) || super.dispatchTouchEvent(event);
     }
 
     private EchoSettingsBridge settingsModel;
@@ -136,7 +144,7 @@ public class EchoActivity extends FlutterFragmentActivity {
     }
     @Override protected void onPause() {
         if (embeddedStream != null) embeddedStream.pause();
-        if (controllerNavigation != null) controllerNavigation.reset();
+        resetControllerNavigation();
         if (origins != null) origins.pause();
         super.onPause();
     }

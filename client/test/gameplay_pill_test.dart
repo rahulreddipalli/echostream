@@ -5,12 +5,142 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:echostream/controller_navigation.dart';
 import 'package:echostream/preview_controls.dart';
 import 'package:echostream/stream_resolution.dart';
 import 'package:echostream/touch_controller_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('The PS profile fits a centered DS4 touchpad and distinguishes swipes from clicks',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 500);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final events = <Map<String, Object>>[];
+    await tester.pumpWidget(MaterialApp(home: PreviewControls(
+      aspectRatio: 16 / 9,
+      onMinimise: () {},
+      dualShock4: true,
+      sendInput: (type, [values = const {}]) {
+        if (type == 'ds4Touch') events.add(values);
+      },
+    )));
+    await tester.tapAt(const Offset(450, 250));
+    await tester.pumpAndSettle();
+    for (final label in ['Touchpad', 'Touchscreen', 'Touch mouse disabled']) {
+      await tester.tap(find.byTooltip(label));
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('Swipe inside the outline'), findsOneWidget);
+    final pad = find.byKey(const ValueKey('player-ds4-touchpad'));
+    final rect = tester.getRect(pad);
+    expect((rect.center - const Offset(450, 250)).distance, lessThan(.001));
+    expect(rect.width, 900);
+    expect(rect.width / rect.height, closeTo(1920 / 943, .0001));
+    await tester.tapAt(const Offset(450, 5));
+    expect(events, isEmpty);
+    await tester.tapAt(rect.center);
+    expect(events.map((event) => event['phase']), ['down', 'up']);
+    expect(events.first, containsPair('x', .5));
+    expect(events.first['y'] as double, closeTo(.5, .0001));
+    expect(events.last, containsPair('click', true));
+    events.clear();
+    await tester.dragFrom(rect.center, const Offset(120, 24));
+    expect(events.map((event) => event['phase']), containsAllInOrder(['down', 'move', 'up']));
+    expect(events.last.containsKey('click'), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('With a physical pad, the overlay slot toggles controller mouse and shows its bindings',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 450);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final toggles = <bool>[];
+    var closes = 0;
+    var overlay = true;
+    var mouseExitRevision = 0;
+    late VoidCallback exitToOverlay;
+    await tester.pumpWidget(MaterialApp(home: StatefulBuilder(builder: (context, update) {
+      exitToOverlay = () => update(() {
+        mouseExitRevision++;
+        overlay = true;
+      });
+      return PreviewControls(
+        aspectRatio: 16 / 9,
+        physicalController: true,
+        controllerOpen: overlay,
+        controllerMouseExitRevision: mouseExitRevision,
+        onMinimise: () {},
+        onCloseControllerOverlay: () => update(() { overlay = false; closes++; }),
+        sendInput: (type, [values = const {}]) {
+          if (type == 'controllerMouse') toggles.add(values['enabled'] as bool);
+        },
+      );
+    })));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Virtual gamepad'), findsNothing);
+    await tester.tap(find.byTooltip('Controller mouse'));
+    await tester.pumpAndSettle();
+    expect(toggles, [true]);
+    expect(closes, 1);
+    expect(find.text('Move pointer'), findsOneWidget);
+    expect(find.text('Forward'), findsOneWidget);
+    expect(find.text('Return to overlay'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Return to overlay')).dy,
+        greaterThan(tester.getTopLeft(find.text('Forward')).dy));
+    final hintLayout = find.byKey(const ValueKey('player-hint-layout'));
+    await tester.pump(const Duration(seconds: 11));
+    expect(hintLayout, isNot(paintsNothing));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(hintLayout, paintsNothing);
+    exitToOverlay();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Controller mouse'), findsOneWidget);
+    expect(find.byTooltip('Turn off controller mouse'), findsNothing);
+    expect(toggles, [true]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Controller mouse uses PS profile glyphs and keeps hints in free letterboxing',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(960, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: PreviewControls(
+      aspectRatio: 2,
+      dualShock4: true,
+      physicalController: true,
+      onMinimise: () {},
+      sendInput: (_, [values = const {}]) {},
+    )));
+    await tester.tapAt(const Offset(480, 450));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Controller mouse'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(find.text('Left-click'), findsOneWidget);
+    expect(find.byKey(const ValueKey('player-hint-layout')), isNot(paintsNothing));
+    final glyphs = tester.widgetList<ControllerPromptGlyph>(find.byType(ControllerPromptGlyph));
+    expect(glyphs, isNotEmpty);
+    expect(glyphs.every((glyph) => glyph.family == ControllerFamily.playStation), isTrue);
+    expect(glyphs.where((glyph) => glyph.assetName.endsWith('ps_cross.svg')), hasLength(2));
+    expect(glyphs.where((glyph) => glyph.button == 'lt' || glyph.button == 'rt'), isEmpty);
+    expect(find.text('hold'), findsOneWidget);
+    final hint = tester.getRect(find.text('Move pointer'));
+    expect(hint.top >= 690 || hint.bottom <= 210, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Touch layout editor saves and resets each fold posture independently', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
@@ -153,7 +283,6 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final reports = <Map<String, Object>>[];
-    final vibration = <bool>[];
     var hapticCount = 0;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -171,7 +300,6 @@ void main() {
       touchController: settings,
       sendInput: (type, [values = const {}]) {
         if (type == 'gamepad') reports.add(values);
-        if (type == 'touchVibration') vibration.add(values['enabled'] as bool);
       },
     )));
     await tester.tapAt(const Offset(390, 210));
@@ -180,7 +308,6 @@ void main() {
     await tester.pumpAndSettle();
 
     Finder control(String name) => find.byKey(ValueKey('virtual-pad-$name'));
-    expect(vibration.last, isFalse);
     final bumperSurface = tester.widget<Container>(
       find.descendant(of: control('lb'), matching: find.byType(Container)).first,
     );
@@ -254,14 +381,12 @@ void main() {
     expect(hapticCount, 0);
     await settings.setVibration(true);
     await tester.pump();
-    expect(vibration.last, isTrue);
 
     await tester.tap(control('home'));
     await tester.pumpAndSettle();
     expect(control('left-stick'), findsNothing);
     expect(find.byTooltip('Virtual gamepad').hitTestable(), findsOneWidget);
     expect(reports.last, isEmpty);
-    expect(vibration.last, isFalse);
     expect(hapticCount, 1);
     await tester.pumpWidget(const SizedBox());
   });
@@ -308,14 +433,14 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 220));
         final pill = find.byKey(const ValueKey('gameplay-pill'));
-        final length = physical ? 216.0 : 288.0;
+        const length = 288.0;
         expect(tester.getSize(pill),
             vertical ? Size(72, length) : Size(length, 72));
         final buttons =
             find.descendant(of: pill, matching: find.byType(IconButton));
-        expect(buttons, findsNWidgets(physical ? 3 : 4));
-        expect(find.widgetWithIcon(IconButton, Icons.sports_esports_outlined),
-            physical ? findsNothing : findsOneWidget);
+        expect(buttons, findsNWidgets(4));
+        expect(find.byTooltip(physical ? 'Controller mouse' : 'Virtual gamepad'),
+            findsOneWidget);
         expect(find.text(' for player controls'),
             physical ? findsOneWidget : findsNothing);
         for (final button in buttons.evaluate()) {
@@ -347,7 +472,7 @@ void main() {
             final png =
                 (await image.toByteData(format: ui.ImageByteFormat.png))!;
             await File(
-                    '$output/pill-${physical ? 3 : 4}-${vertical ? 'vertical' : 'horizontal'}.png')
+                    '$output/pill-${physical ? 'controller' : 'touch'}-${vertical ? 'vertical' : 'horizontal'}.png')
                 .writeAsBytes(png.buffer.asUint8List());
             image.dispose();
           });

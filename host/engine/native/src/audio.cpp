@@ -19,6 +19,13 @@
 #include "utility.h"
 
 namespace audio {
+  static const std::string &virtual_sink_for_channels(const platf::sink_t::null_t &sink, int channels) {
+    switch (channels) {
+      case 6: return sink.surround51;
+      case 8: return sink.surround71;
+      default: return sink.stereo;
+    }
+  }
   using namespace std::literals;
   using opus_t = util::safe_ptr<OpusMSEncoder, opus_multistream_encoder_destroy>;
   using sample_queue_t = std::shared_ptr<safe::queue_t<std::vector<float>>>;
@@ -162,27 +169,21 @@ namespace audio {
     // 1. Virtual sink
     // 2. Audio sink
     // 3. Host
-    std::string *sink = &ref->sink.host;
+    const std::string *sink = &ref->sink.host;
     if (!config::audio.sink.empty()) {
       sink = &config::audio.sink;
     }
 
     // Prefer the virtual sink if host playback is disabled or there's no other sink
-    if (echostream_host::managed && sink->empty()) {
-      return;
+    if (ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
+      sink = &virtual_sink_for_channels(*ref->sink.null, stream.channelCount);
     }
-    if (!echostream_host::managed && ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
-      auto &null = *ref->sink.null;
-      switch (stream.channelCount) {
-        case 2:
-          sink = &null.stereo;
-          break;
-        case 6:
-          sink = &null.surround51;
-          break;
-        case 8:
-          sink = &null.surround71;
-          break;
+    if (echostream_host::managed) {
+      if (sink->empty()) {
+        return;
+      }
+      if (!config.flags[config_t::HOST_AUDIO] && !ref->sink.null) {
+        BOOST_LOG(warning) << "No virtual audio output is available. Capturing the PC output while it remains audible."sv;
       }
     }
 
@@ -257,6 +258,25 @@ namespace audio {
   audio_ctx_ref_t get_audio_ctx_ref() {
     static auto control_shared {safe::make_shared<audio_ctx_t>(start_audio_control, stop_audio_control)};
     return control_shared.ref();
+  }
+
+  audio_ctx_ref_t prepare_virtual_sink(int channels) {
+    auto ref = get_audio_ctx_ref();
+    if (!ref || !ref->control || !ref->sink.null || ref->sink.host.empty()) {
+      return {};
+    }
+    if (ref->sink_flag->exchange(true, std::memory_order_acquire)) {
+      return {};
+    }
+    const auto &sink = virtual_sink_for_channels(*ref->sink.null, channels);
+    ref->restore_sink = true;
+    if (ref->control->set_sink(sink)) {
+      ref->control->set_sink(ref->sink.host);
+      ref->sink_flag->store(false, std::memory_order_release);
+      return {};
+    }
+    BOOST_LOG(info) << "Prepared virtual audio output before game launch: "sv << sink;
+    return ref;
   }
 
   bool is_audio_ctx_sink_available(const audio_ctx_t &ctx) {

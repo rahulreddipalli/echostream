@@ -39,6 +39,14 @@ void main() {
     expect(() => row(globalPages, 'checkbox_show_onscreen_controls'),
         throwsStateError);
     expect(() => row(gamePages, 'checkbox_usb_driver'), throwsStateError);
+    expect(() => row(globalPages, 'checkbox_flip_face_buttons'),
+        throwsStateError);
+    expect(() => row(gamePages, 'checkbox_flip_face_buttons'),
+        throwsStateError);
+    expect(() => row(globalPages, 'checkbox_gamepad_touchpad_as_mouse'),
+        throwsStateError);
+    expect(() => row(gamePages, 'checkbox_gamepad_touchpad_as_mouse'),
+        throwsStateError);
     expect(() => row(globalPages, 'echo_button_0'), throwsStateError);
     expect(() => row(gamePages, 'echo_button_0'), throwsStateError);
     expect(() => row(gamePages, 'checkbox_host_audio'), throwsStateError);
@@ -58,8 +66,17 @@ void main() {
     expect(row(await b.snapshot(), 'list_audio_config')['value'], '71');
     expect(row(await a.snapshot(), 'list_fps')['value'], '59.94');
     expect(row(await b.snapshot(), 'list_fps')['value'], '72');
+    const rumble = 'checkbox_enable_rumble';
+    expect(row(globalPages, rumble)['value'], 'controller');
+    await global.change('checkbox_vibrate_fallback', true);
+    expect(row(await a.snapshot(), rumble)['value'], 'device');
+    await a.change(rumble, 'off');
+    expect(row(await a.snapshot(), rumble)['value'], 'off');
+    expect(row(await b.snapshot(), rumble)['value'], 'device');
     await global.change('list_audio_config', '2');
     final reset = await a.reset();
+    expect(row(reset, rumble)['value'], 'device');
+    expect(row(reset, rumble)['overridden'], isFalse);
     expect(row(reset, 'list_audio_config')['value'], '2');
     expect(row(reset, 'list_fps')['value'], '72');
     expect(row(reset, 'checkbox_mouse_local_cursor')['overridden'], isFalse);

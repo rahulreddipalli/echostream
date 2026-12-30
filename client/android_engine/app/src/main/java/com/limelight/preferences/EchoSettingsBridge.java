@@ -114,6 +114,12 @@ public final class EchoSettingsBridge {
                 out.add(performanceOverlay(f.getPrefs()));
                 continue;
             }
+            if (EchoRumbleMode.KEY.equals(key)) {
+                out.add(Map.of("key", key, "title", "Enable rumble",
+                    "kind", "rumbleMode", "value", EchoRumbleMode.read(f.getPrefs()).settingValue()));
+                continue;
+            }
+            if (EchoRumbleMode.FALLBACK.equals(key) || EchoRumbleMode.FORCE_DEVICE.equals(key)) continue;
             Preference p = f.findPreference(key);
             if (p == null || !p.isVisible()) continue;
             Map<String,Object> row = new HashMap<>();
@@ -123,7 +129,7 @@ public final class EchoSettingsBridge {
             if ("checkbox_use_virtual_display".equals(key)) title = "Virtual display compatibility";
             row.put("title", title);
             row.put("summary", str(p.getSummary()));
-            row.put("enabled", p.isEnabled());
+            row.put("enabled", p.isEnabled() || deviceRumbleIntensity(key, f.getPrefs()));
             if (p instanceof SeekBarPreference) {
                 SeekBarPreference slider = (SeekBarPreference) p;
                 row.put("kind", "slider");
@@ -208,6 +214,20 @@ public final class EchoSettingsBridge {
                                : EchoGameProfile.stored(activity, profile);
     }
 
+    private static boolean deviceRumbleIntensity(String key, SharedPreferences prefs) {
+        return "seekbar_vibrate_fallback_strength".equals(key) && EchoRumbleMode.read(prefs) == EchoRumbleMode.DEVICE;
+    }
+
+    private void setRumbleMode(Object value) {
+        for (EchoRumbleMode mode : EchoRumbleMode.values()) {
+            if (!mode.settingValue().equals(value)) continue;
+            if (!mode.save(mappingStore())) throw new IllegalStateException("Could not save the rumble mode");
+            dirty = true;
+            return;
+        }
+        throw new IllegalArgumentException("Select Off, Controller or Device.");
+    }
+
     private Map<String, Object> performanceOverlay(SharedPreferences prefs) {
         boolean enabled = prefs.getBoolean("checkbox_enable_perf_overlay", false);
         boolean lite = prefs.getBoolean("checkbox_enable_perf_overlay_lite", false);
@@ -261,7 +281,7 @@ public final class EchoSettingsBridge {
             for (String k : page.advanced) if (key.equals(k)) known = true;
         }
         Preference p = known ? f.findPreference(key) : null;
-        if (p == null || !p.isVisible() || !p.isEnabled())
+        if (p == null || !p.isVisible() || (!p.isEnabled() && !deviceRumbleIntensity(key, f.getPrefs())))
             throw new IllegalArgumentException("This setting is unavailable on this device.");
         return p;
     }
@@ -474,6 +494,7 @@ public final class EchoSettingsBridge {
                     String key = call.argument("key");
                     if ("custom_refresh_rate".equals(key)) setRefreshRate(call.argument("value"));
                     else if ("echo_perf_overlay".equals(key) && profile == null) setPerformanceOverlay(call.argument("value"));
+                    else if (EchoRumbleMode.KEY.equals(key)) setRumbleMode(call.argument("value"));
                     else if (profile != null) changeProfile(key, call.argument("value"));
                     else change(key, call.argument("value"));
                     result.success(snapshot()); return true;
