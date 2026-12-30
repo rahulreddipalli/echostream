@@ -108,6 +108,100 @@ static void reportFinalFrameFecStatus(PRTP_VIDEO_QUEUE queue) {
 }
 
 // newEntry is contained within the packet buffer so we free the whole entry by freeing entry->packet
+#include <stdatomic.h>
+#include <time.h>
+
+static atomic_bool echoTraceEnabled;
+
+// This state belongs to the optional benchmark. Set it before starting video
+// threads and read/free it only after they have stopped.
+#define ECHO_BENCH_PACKET_LIMIT (1u << 20)
+#define ECHO_BENCH_FRAME_LIMIT (1u << 15)
+static struct {
+    uint32_t highestOriginal;
+    bool uncertainSequence;
+    uint8_t originals[ECHO_BENCH_PACKET_LIMIT / 8];
+    uint8_t originalData[ECHO_BENCH_PACKET_LIMIT / 8];
+    uint8_t recoveredData[ECHO_BENCH_PACKET_LIMIT / 8];
+    uint8_t completeFrames[ECHO_BENCH_FRAME_LIMIT / 8];
+} *echoBenchmarkNetwork;
+
+void EchoSetBenchmarkNetworkEnabled(bool enabled) {
+    free(echoBenchmarkNetwork);
+    echoBenchmarkNetwork = enabled ? calloc(1, sizeof(*echoBenchmarkNetwork)) : NULL;
+}
+
+static void markBenchmarkBit(uint8_t *bits, uint32_t index) {
+    bits[index / 8] |= (uint8_t)(1u << (index % 8));
+}
+
+static bool getBenchmarkBit(const uint8_t *bits, uint32_t index) {
+    return (bits[index / 8] & (1u << (index % 8))) != 0;
+}
+
+static int64_t benchmarkPacketIndex(uint16_t sequence) {
+    uint32_t highest = echoBenchmarkNetwork->highestOriginal;
+    uint32_t delta = U16(sequence - U16(highest));
+    return (int64_t)highest + delta - (delta >= 0x8000 ? 0x10000 : 0);
+}
+
+static void observeBenchmarkPacket(PRTP_PACKET packet, int length) {
+    if (!(packet->header & FLAG_EXTENSION)) return;
+    const int offset = sizeof(*packet) + 4;
+    if (length < offset + (int)sizeof(NV_VIDEO_PACKET)) return;
+    const NV_VIDEO_PACKET *video = (const NV_VIDEO_PACKET *)((const char *)packet + offset);
+    uint32_t fec = LE32(video->fecInfo);
+    bool data = ((fec >> 12) & 0x3ff) < (fec >> 22);
+    int64_t index = benchmarkPacketIndex(packet->sequenceNumber);
+    if (data && index != (LE32(video->streamPacketIndex) >> 8)) {
+        // The EchoStream data header carries the extended sequence. A
+        // mismatch means RTP wrap tracking or the sender format is unknown.
+        echoBenchmarkNetwork->uncertainSequence = true;
+        return;
+    }
+    if (index < 0) return;
+    if (index > echoBenchmarkNetwork->highestOriginal) {
+        echoBenchmarkNetwork->highestOriginal = (uint32_t)index;
+    }
+    if (index >= ECHO_BENCH_PACKET_LIMIT) return;
+    markBenchmarkBit(echoBenchmarkNetwork->originals, (uint32_t)index);
+    if (data) markBenchmarkBit(echoBenchmarkNetwork->originalData, (uint32_t)index);
+}
+
+bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
+                              uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]) {
+    if (!echoBenchmarkNetwork || echoBenchmarkNetwork->uncertainSequence ||
+        firstPacket >= endPacket || endPacket > ECHO_BENCH_PACKET_LIMIT ||
+        firstFrame >= endFrame || endFrame > ECHO_BENCH_FRAME_LIMIT) return false;
+
+    memset(counts, 0, 4 * sizeof(*counts));
+    for (uint32_t index = firstPacket; index < endPacket; index++) {
+        const bool original = getBenchmarkBit(echoBenchmarkNetwork->originals, index);
+        counts[0] += original;
+        counts[1] += getBenchmarkBit(echoBenchmarkNetwork->originalData, index);
+        counts[2] += !original && getBenchmarkBit(echoBenchmarkNetwork->recoveredData, index);
+    }
+    for (uint32_t frame = firstFrame; frame < endFrame; frame++) {
+        counts[3] += getBenchmarkBit(echoBenchmarkNetwork->completeFrames, frame);
+    }
+    return true;
+}
+
+void EchoSetVideoTraceEnabled(bool enabled) {
+    atomic_store_explicit(&echoTraceEnabled, enabled, memory_order_relaxed);
+}
+
+uint64_t EchoVideoTraceNowNs(void) {
+    if (!atomic_load_explicit(&echoTraceEnabled, memory_order_relaxed)) {
+        return 0;
+    }
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        return 0;
+    }
+    return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
 static bool queuePacket(PRTP_VIDEO_QUEUE queue, PRTPV_QUEUE_ENTRY newEntry, PRTP_PACKET packet, int length, bool isParity, bool isFecRecovery) {
     PRTPV_QUEUE_ENTRY entry;
     bool outOfSequence;
@@ -442,7 +536,13 @@ cleanup_packets:
                 // it may be a legitimate part of the H.264 bytestream.
 
                 LC_ASSERT(isBefore16(rtpPacket->sequenceNumber, queue->bufferFirstParitySequenceNumber));
-                queuePacket(queue, queueEntry, rtpPacket, StreamConfig.packetSize + dataOffset, false, true);
+                bool queued = queuePacket(queue, queueEntry, rtpPacket, StreamConfig.packetSize + dataOffset, false, true);
+                if (queued && echoBenchmarkNetwork) {
+                    int64_t index = benchmarkPacketIndex(rtpPacket->sequenceNumber);
+                    if (index >= 0 && index < ECHO_BENCH_PACKET_LIMIT) {
+                        markBenchmarkBit(echoBenchmarkNetwork->recoveredData, (uint32_t)index);
+                    }
+                }
             } else if (packets[i] != NULL) {
                 free(packets[i]);
             }
@@ -499,6 +599,7 @@ static void stageCompleteFecBlock(PRTP_VIDEO_QUEUE queue) {
                 // since it properly handles out of order packets.
                 LC_ASSERT(queue->bufferFirstRecvTimeMs != 0);
                 entry->receiveTimeMs = queue->bufferFirstRecvTimeMs;
+                entry->traceFirstPacketNs = queue->traceBlockFirstPacketNs;
 
                 // Move this packet to the completed FEC block list
                 insertEntryIntoList(&queue->completedFecBlockList, entry);
@@ -540,6 +641,7 @@ uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue) {
 }
 
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry) {
+    if (echoBenchmarkNetwork) observeBenchmarkPacket(packet, length);
     if (isBefore16(packet->sequenceNumber, queue->nextContiguousSequenceNumber)) {
         // Reject packets behind our current buffer window
         return RTPF_RET_REJECTED;
@@ -691,6 +793,7 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
         connectionSawFrame(queue->currentFrameNumber);
         
         queue->bufferFirstRecvTimeMs = PltGetMillis();
+        queue->traceBlockFirstPacketNs = EchoVideoTraceNowNs();
         queue->bufferLowestSequenceNumber = U16(packet->sequenceNumber - fecIndex);
         queue->nextContiguousSequenceNumber = queue->bufferLowestSequenceNumber;
         queue->receivedDataPackets = 0;
@@ -781,6 +884,9 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
                 queue->multiFecCurrentBlockNumber++;
             }
             else {
+                if (echoBenchmarkNetwork && queue->currentFrameNumber < ECHO_BENCH_FRAME_LIMIT) {
+                    markBenchmarkBit(echoBenchmarkNetwork->completeFrames, queue->currentFrameNumber);
+                }
                 // Submit all FEC blocks to the depacketizer
                 submitCompletedFrame(queue);
 

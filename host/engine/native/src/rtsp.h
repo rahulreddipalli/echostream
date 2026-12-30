@@ -42,6 +42,7 @@ namespace rtsp_stream {
     crypto::PERM perm;
 
     bool input_only;
+    bool echo_benchmark = false;
     echostream_host::window_target capture_window;
     bool host_audio;
     audio::audio_ctx_ref_t prepared_audio;

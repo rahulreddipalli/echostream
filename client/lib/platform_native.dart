@@ -290,7 +290,7 @@ Future<List<Map<String,dynamic>>> resetStreamProfile(String profile) async =>
 Future<List<Map<String,dynamic>>> invokeStreamSetting(String key) async =>
     _settingsResult(await _originChannel.invokeMethod<List>('settingsAction', {'key': key}));
 
-Future<Map<String, Object?>> streamLaunchQuality(String profile) async =>
+Future<Map<String, Object?>> streamLaunchQuality(String? profile) async =>
     await _originChannel.invokeMapMethod<String, Object?>(
       'settingsLaunchQuality', {'profile': profile},
     ) ?? (throw StateError('Stream quality is unavailable'));

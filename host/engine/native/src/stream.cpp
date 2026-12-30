@@ -5,6 +5,8 @@
 
 // standard includes
 #include <fstream>
+#include <cstdlib>
+#include <filesystem>
 #include <future>
 #include <queue>
 
@@ -27,6 +29,7 @@ extern "C" {
 #include "input.h"
 #include "logging.h"
 #include "network.h"
+#include "performance_trace.h"
 #include "platform/common.h"
 #include "process.h"
 #include "stream.h"
@@ -348,6 +351,14 @@ namespace stream {
 
   struct session_t {
     config_t config;
+    std::shared_ptr<performance::trace_buffer<32768>> trace;
+    std::filesystem::path trace_path;
+    bool echo_benchmark = false;
+    std::atomic_uint64_t encoded_bytes {};
+    session::benchmark_send_status_t video_sent;
+    session::benchmark_send_status_t published_video_sent;
+    mutable std::mutex video_sent_mutex;
+    std::atomic_bool benchmark_video_send_failed {};
     audio::audio_ctx_ref_t prepared_audio;
 
     safe::mail_t mail;
@@ -1326,6 +1337,58 @@ namespace stream {
     }
   }
 
+  void performance::record(void *channel_data, std::uint32_t frame, stage type, std::uint32_t value) noexcept {
+    const auto session = static_cast<session_t *>(channel_data);
+    if (session && session->echo_benchmark && type == stage::bitstream_ready) {
+      session->encoded_bytes.fetch_add(value, std::memory_order_relaxed);
+    }
+    if (session && session->trace) {
+      session->trace->push({nanoseconds(clock::now()), frame, type, value});
+    }
+  }
+
+  static void export_performance_trace(session_t &session) {
+    if (!session.trace) return;
+    static std::atomic_bool writing_trace {false};
+    if (writing_trace.exchange(true, std::memory_order_acq_rel)) {
+      BOOST_LOG(warning) << "Skipped a host performance trace because the previous export is still running";
+      return;
+    }
+    try {
+      const auto events = session.trace->seal();
+      const auto &video = session.config.monitor;
+      std::thread writer {[trace = session.trace, path = session.trace_path, events,
+                           id = session.launch_session_id, width = video.width, height = video.height,
+                           fps = video.framerate, bitrate = video.bitrate, format = video.videoFormat] {
+        const auto ready = util::fail_guard([] { writing_trace.store(false, std::memory_order_release); });
+        try {
+          auto temporary = path;
+          temporary += ".tmp";
+          std::ofstream output {temporary};
+          output << "# echostream_host_trace_v1,clock=host_steady_ns,session=" << id
+                 << ",loss=" << trace->lost() << ",width=" << width << ",height=" << height
+                 << ",framerate=" << fps << ",bitrate_kbps=" << bitrate << ",video_format=" << format << '\n'
+                 << "time_ns,frame,stage,value\n";
+          for (const auto &event : events) {
+            output << event.time_ns << ',' << event.frame << ',' << static_cast<unsigned>(event.type) << ',' << event.value << '\n';
+          }
+          output.close();
+          if (!output) {
+            BOOST_LOG(warning) << "Could not write the host performance trace";
+            return;
+          }
+          std::filesystem::rename(temporary, path);
+        } catch (const std::exception &) {
+          BOOST_LOG(warning) << "Could not export the host performance trace";
+        }
+      }};
+      writer.detach();
+    } catch (const std::exception &) {
+      writing_trace.store(false, std::memory_order_release);
+      BOOST_LOG(warning) << "Could not export the host performance trace";
+    }
+  }
+
   void videoBroadcastThread(udp::socket &sock) {
     auto shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
     auto packets = mail::man->queue<video::packet_t>(mail::video_packets);
@@ -1358,6 +1421,7 @@ namespace stream {
       frame_network_latency_logger.first_point_now();
 
       auto session = (session_t *) packet->channel_data;
+      performance::record(session, packet->frame_index(), performance::stage::packetization_start);
       auto lowseq = session->video.lowseq;
 
       std::string_view payload {(char *) packet->data(), packet->data_size()};
@@ -1482,6 +1546,8 @@ namespace stream {
         size_t ratecontrol_group_packets_sent = 0;
 
         auto blockIndex = 0;
+        std::uint64_t frame_data_packets = 0;
+        bool frame_send_failed = false;
         std::for_each(fec_blocks_begin, fec_blocks_end, [&](std::string_view &current_payload) {
           auto packets = (current_payload.size() + (blocksize - 1)) / blocksize;
 
@@ -1507,6 +1573,7 @@ namespace stream {
           frame_fec_latency_logger.first_point_now();
           // If video encryption is enabled, we allocate space for the encryption header before each shard
           auto shards = fec::encode(current_payload, blocksize, fecPercentage, session->config.minRequiredFecPackets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
+          frame_data_packets += shards.data_shards;
           frame_fec_latency_logger.second_point_now_and_log();
 
           auto peer_address = session->video.peer.address();
@@ -1595,6 +1662,9 @@ namespace stream {
               batch_info.block_offset = next_shard_to_send;
               batch_info.block_count = current_batch_size;
 
+              if (ratecontrol_frame_packets_sent == 0) {
+                performance::record(session, packet->frame_index(), performance::stage::first_send_submission);
+              }
               frame_send_batch_latency_logger.first_point_now();
               // Use a batched send if it's supported on this platform
               if (!platf::send_batch(batch_info)) {
@@ -1612,7 +1682,7 @@ namespace stream {
                     session->localAddress,
                   };
 
-                  platf::send(send_info);
+                  if (!platf::send(send_info)) frame_send_failed = true;
                 }
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
@@ -1641,7 +1711,22 @@ namespace stream {
         });
 
         session->video.lowseq = lowseq;
+        if (session->echo_benchmark) {
+          auto &sent = session->video_sent;
+          if (frame_send_failed) session->benchmark_video_send_failed = true;
+          if (sent.frames && packet->frame_index() != std::uint32_t(sent.last_frame + 1)) {
+            ++sent.discontinuities;
+          }
+          sent.last_frame = packet->frame_index();
+          sent.packets = lowseq;
+          sent.data_packets += frame_data_packets;
+          ++sent.frames;
+          std::unique_lock lock {session->video_sent_mutex, std::try_to_lock};
+          if (lock) session->published_video_sent = sent;
+        }
+        performance::record(session, packet->frame_index(), performance::stage::send_loop_done);
       } catch (const std::exception &e) {
+        if (session->echo_benchmark) session->benchmark_video_send_failed = true;
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
         std::this_thread::sleep_for(100ms);
       }
@@ -1947,6 +2032,22 @@ namespace stream {
   namespace session {
     std::atomic_uint running_sessions;
 
+    std::optional<trace_status_t> trace_status(const session_t &session) {
+      if ((!session.trace && !session.echo_benchmark) ||
+          session.state.load(std::memory_order_relaxed) != state_e::RUNNING) {
+        return std::nullopt;
+      }
+      trace_status_t status {session.launch_session_id,
+        session.encoded_bytes.load(std::memory_order_relaxed), session.config.monitor.bitrate, std::nullopt};
+      if (session.echo_benchmark) {
+        std::lock_guard lock {session.video_sent_mutex};
+        if (!session.benchmark_video_send_failed && session.published_video_sent.frames) {
+          status.video_send = session.published_video_sent;
+        }
+      }
+      return status;
+    }
+
     state_e state(session_t &session) {
       return session.state.load(std::memory_order_relaxed);
     }
@@ -2050,6 +2151,7 @@ namespace stream {
       session.audioThread.join();
       BOOST_LOG(debug) << "Waiting for control to end..."sv;
       session.controlEnd.view();
+      export_performance_trace(session);
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input);
@@ -2160,6 +2262,23 @@ namespace stream {
 
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
+      session->echo_benchmark = launch_session.echo_benchmark;
+      try {
+        if (const auto directory = std::getenv("ECHOSTREAM_TRACE_DIR"); directory && *directory) {
+          session->trace_path = std::filesystem::path {directory} /
+            ("host-" + std::to_string(performance::nanoseconds(performance::clock::now())) +
+             "-" + std::to_string(launch_session.id) + ".csv");
+        } else if (const auto data = std::getenv("ECHOSTREAM_HOST_DATA"); session->echo_benchmark && data && *data) {
+          const auto directory = std::filesystem::path {data} / "benchmark-traces";
+          std::filesystem::create_directories(directory);
+          session->trace_path = directory / ("host-benchmark-" + std::to_string(launch_session.id % 8) + ".csv");
+        }
+        if (!session->trace_path.empty()) {
+          session->trace = std::make_shared<performance::trace_buffer<32768>>();
+        }
+      } catch (const std::exception &) {
+        BOOST_LOG(warning) << "Could not initialise the host performance trace";
+      }
       session->device_name = launch_session.device_name;
       session->device_uuid = launch_session.unique_id;
       session->controller_profiles = std::move(launch_session.controller_profiles);

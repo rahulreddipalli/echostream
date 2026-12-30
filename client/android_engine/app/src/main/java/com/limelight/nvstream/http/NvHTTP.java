@@ -88,6 +88,7 @@ public class NvHTTP {
     private OkHttpClient httpClientLongConnectTimeout;
     private OkHttpClient httpClientLongConnectNoReadTimeout;
     private OkHttpClient httpClientShortConnectTimeout;
+    private volatile OkHttpClient echoTraceClockClient;
 
     private X509TrustManager defaultTrustManager;
     private X509TrustManager trustManager;
@@ -110,6 +111,8 @@ public class NvHTTP {
         httpClientLongConnectTimeout.dispatcher().cancelAll();
         httpClientLongConnectNoReadTimeout.dispatcher().cancelAll();
         httpClientShortConnectTimeout.dispatcher().cancelAll();
+        OkHttpClient clockClient = echoTraceClockClient;
+        if (clockClient != null) clockClient.connectionPool().evictAll();
     }
 
     void setServerCert(X509Certificate serverCert) {
@@ -378,20 +381,64 @@ public class NvHTTP {
         return ready == null ? null : "1".equals(ready);
     }
 
+    public com.limelight.binding.video.EchoPerformanceTrace.ClockSample getEchoTraceClock()
+            throws IOException, XmlPullParserException {
+        requireEchoPinnedCertificate();
+        HttpUrl url = getCompleteUrl(getHttpsUrl(false), "echostream/trace-clock", null);
+        long[] times = new long[2];
+        // The trace sampler is single-threaded. Preserve its pooled connection across
+        // exchanges so TCP/TLS setup and slow start do not dominate its observations.
+        if (echoTraceClockClient == null) {
+            echoTraceClockClient = performAndroidTlsHack(httpClientShortConnectTimeout).newBuilder()
+                    .connectionPool(new ConnectionPool(1, 5, TimeUnit.SECONDS))
+                    .followRedirects(false).build();
+        }
+        OkHttpClient client = echoTraceClockClient.newBuilder()
+                .eventListener(new okhttp3.EventListener() {
+                    @Override public void requestHeadersStart(okhttp3.Call call) {
+                        times[0] = System.nanoTime();
+                    }
+
+                    @Override public void responseHeadersEnd(okhttp3.Call call, Response response) {
+                        times[1] = System.nanoTime();
+                    }
+                }).build();
+        String response;
+        try (Response reply = client.newCall(new Request.Builder().url(url).build()).execute()) {
+            ResponseBody body = reply.body();
+            if (!reply.isSuccessful() || body == null || times[0] == 0 || times[1] < times[0]) {
+                throw new IOException("Trace clock unavailable");
+            }
+            response = body.string();
+        }
+        if (!"1".equals(getXmlString(response, "version", true))) {
+            throw new IOException("Unsupported trace clock version");
+        }
+        long sentLastFrame = optionalClockField(response, "sentLastFrame");
+        com.limelight.binding.video.EchoPerformanceTrace.VideoSendSample videoSend = sentLastFrame < 0
+                ? null : new com.limelight.binding.video.EchoPerformanceTrace.VideoSendSample(
+                        sentLastFrame, optionalClockField(response, "sentFrames"),
+                        optionalClockField(response, "sentPackets"),
+                        optionalClockField(response, "sentDataPackets"),
+                        optionalClockField(response, "sentFrameDiscontinuities"));
+        return new com.limelight.binding.video.EchoPerformanceTrace.ClockSample(
+                Long.parseLong(getXmlString(response, "session", true)), times[0],
+                Long.parseLong(getXmlString(response, "receiveNs", true)),
+                Long.parseLong(getXmlString(response, "sendNs", true)), times[1],
+                optionalClockField(response, "encodedBytes"), optionalClockField(response, "encoderKbps"), videoSend);
+    }
+
+    private long optionalClockField(String response, String field) throws IOException, XmlPullParserException {
+        String value = getXmlString(response, field, false);
+        return value == null ? -1 : Long.parseLong(value);
+    }
+
     public String getEchoGameFocus(String serverInfo) throws IOException, XmlPullParserException {
         return getXmlString(serverInfo, "EchostreamGameFocus", false);
     }
 
     public String getEchoForegroundApp(String serverInfo) throws IOException, XmlPullParserException {
         return getXmlString(serverInfo, "EchostreamForegroundApp", false);
-    }
-
-    public boolean refocusEchoGame(String appUuid) throws IOException, XmlPullParserException {
-        requireEchoPinnedCertificate();
-        String response = openHttpConnectionToString(httpClientShortConnectTimeout,
-                getHttpsUrl(false), "echostream/refocus", "appuuid=" + appUuid,
-                RequestBody.create(new byte[0], null));
-        return "1".equals(getXmlString(response, "refocused", true));
     }
 
     public boolean isEchoGameRunning(String serverInfo) throws IOException, XmlPullParserException {

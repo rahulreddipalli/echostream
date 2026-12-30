@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -17,6 +16,8 @@ import 'demo_settings.dart';
 import 'demo_settings_inventory.dart';
 import 'demo_session.dart';
 import 'embedded_player.dart';
+import 'android_video_surface.dart';
+import 'stream_benchmark.dart';
 import 'core.dart';
 import 'demo.dart';
 import 'artwork.dart';
@@ -264,6 +265,8 @@ class _EchoScreenState extends State<EchoScreen>
   bool demoFullscreen = false;
   bool _demoControlsOpen = false;
   final _embeddedPlayer = EmbeddedPlayer();
+  AndroidVideoSurface? _liveSurface;
+  Completer<int?>? _liveSurfaceReady;
   Game? _liveGame;
   ({int revision, int epoch, String uuid, Game game})? _endedStream;
   StreamFormat? _liveFormat;
@@ -272,14 +275,12 @@ class _EchoScreenState extends State<EchoScreen>
   bool _showStartupPromptHint = false;
   bool _inlinePlayer = false;
   bool _playerKeyboardFocused = false;
-  bool _refocusingGame = false, _refocusDenied = false;
-  final _refocusGameFocus = FocusNode(debugLabel: 'Refocus game');
+  (int, String)? _activeWindowHint;
+  int _activeWindowHintRevision = 0;
   final _playerKeyboard = ValueNotifier<int>(0);
 
-  bool get _playerFocusBlocked => !demo && demoFullscreen && _embeddedPlayer.focusLost;
-
   void _toggleDemoControls() {
-    if (demoFullscreen && !_playerFocusBlocked) {
+    if (demoFullscreen) {
       setState(() => _demoControlsOpen = !_demoControlsOpen);
       if (!demo) {
         _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
@@ -287,25 +288,6 @@ class _EchoScreenState extends State<EchoScreen>
     }
   }
 
-  Future<void> _refocusGame() async {
-    if (_refocusingGame || !_playerFocusBlocked) return;
-    final revision = _embeddedPlayer.revision;
-    setState(() {
-      _refocusingGame = true;
-      _refocusDenied = false;
-    });
-    var accepted = false;
-    try {
-      accepted = await _embeddedPlayer.refocusGame();
-    } on PlatformException {
-      // The host may have stopped or Windows may have denied activation.
-    }
-    if (!mounted || revision != _embeddedPlayer.revision) return;
-    setState(() {
-      _refocusingGame = false;
-      _refocusDenied = !accepted && _playerFocusBlocked;
-    });
-  }
   bool materialsActive = true;
   final displayedArtwork = ValueNotifier<DisplayedArtwork?>(null);
   Rect? cinematicSource;
@@ -510,7 +492,6 @@ class _EchoScreenState extends State<EchoScreen>
     WidgetsBinding.instance.removeObserver(this);
     _embeddedPlayer.dispose();
     _playerKeyboard.dispose();
-    _refocusGameFocus.dispose();
     catalog.removeListener(_catalogChanged);
     unawaited(resolutionDisplaySubscription?.cancel());
     resolutionDisplayDebounce?.cancel();
@@ -1727,13 +1708,18 @@ class _EchoScreenState extends State<EchoScreen>
     }
     if (!embeddedStreaming) return demoStreamFormat(game);
     final id = gameProfileId(demo ? 'demo' : (selectedOrigin ?? ''), game.id);
+    return _effectiveEmbeddedFormat(id);
+  }
+
+  Future<StreamFormat> _effectiveEmbeddedFormat(String? id) async {
+    await resolutionSettings.ready;
     final quality = await streamLaunchQuality(id);
     final oldSize = ((quality['width'] as num).toInt(), (quality['height'] as num).toInt());
     final legacy = quality['resolutionOverridden'] == true || quality['resolutionConfigured'] == true
         ? ResolutionChoice.legacy(oldSize) : null;
     final choice = resolutionSettings.choice(id, _resolutionPosture, legacy: legacy,
       inherit: quality['resolutionOverridden'] != true);
-    _displayedResolutionRatio = choice.ratio;
+    if (id != null) _displayedResolutionRatio = choice.ratio;
     var size = androidLayout
         ? resolutionSettings.effectiveChoice(choice, _resolutionPosture) ?? oldSize : oldSize;
     if (androidLayout && choice.native) {
@@ -2444,7 +2430,7 @@ class _EchoScreenState extends State<EchoScreen>
         _gameSwitch?.awaitingConfirmation != true);
     ControllerNavigation.fullscreenPlayer(context,
         active: androidLayout && demoFullscreen,
-        controlsOpen: androidLayout && demoFullscreen && (_demoControlsOpen || _playerFocusBlocked),
+        controlsOpen: androidLayout && demoFullscreen && _demoControlsOpen,
         toggle: _toggleDemoControls);
     ControllerNavigation.hideIndicator(context, _hideLibraryIndicator);
     return Actions(
@@ -2696,6 +2682,10 @@ class _EchoScreenState extends State<EchoScreen>
                   : const Center(child: CircularProgressIndicator()),
             ))))),
           ),
+          if (_liveSurface != null && _liveGame != null && selected?.id != _liveGame?.id)
+            Positioned(left: 0, top: 0, width: 1, height: 1,
+              child: IgnorePointer(child: _liveSurface!),
+            ),
           if (selected != null)
             Positioned.fill(key: const ValueKey('android-game-detail'), child: AnimatedBuilder(
               animation: gamePageAnimation,
@@ -3668,6 +3658,16 @@ class _EchoScreenState extends State<EchoScreen>
         demoEnabled: supportsLiveHost && !busy,
         onDemo: onDemo ?? setDemo,
         onDemoControls: _openDemoControls,
+        onStreamBenchmark: !demo && selectedOrigin != null ? () {
+          final host = selectedOrigin;
+          if (host == null || busy || _embeddedPlayer.texture != null) return;
+          unawaited(Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(
+            builder: (_) => StreamBenchmarkPage(
+              hostUuid: host, player: _embeddedPlayer,
+              loadFormat: () => _effectiveEmbeddedFormat(null),
+            ),
+          )));
+        } : null,
         load: streamSettingsSnapshot,
         change: changeStreamSetting,
         action: invokeStreamSetting,
@@ -3744,10 +3744,7 @@ class _EchoScreenState extends State<EchoScreen>
                 geometry.info.right <= geometry.player.left + .01;
             final paintLeft = beside ? geometry.info.left : 0.0;
             final showVideo = decodedVideo && (!starting || fullscreen);
-            final focusBlocked = showVideo && fullscreen && _embeddedPlayer.focusLost;
-            final showFocusPrompt = focusBlocked && _embeddedPlayer.showFocusPrompt;
-            final focusDuration = MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero : const Duration(milliseconds: 220);
+            final liveSurface = embedded ? _liveSurface : null;
             PreviewControls liveControls() => PreviewControls(
               aspectRatio: aspect,
               physicalController: ControllerNavigation.physicalControllerOf(context),
@@ -3758,6 +3755,7 @@ class _EchoScreenState extends State<EchoScreen>
               onMinimise: minimizeDemoSession,
               showMinimise: fullscreen,
               showShortcutHint: fullscreen,
+              activeWindowHint: fullscreen ? _activeWindowHint : null,
               sendInput: _embeddedPlayer.input,
               dualShock4: _embeddedPlayer.dualShock4,
               controllerMouseExitRevision: _embeddedPlayer.controllerMouseExitRevision,
@@ -3768,8 +3766,7 @@ class _EchoScreenState extends State<EchoScreen>
               onKeyboardFocus: (focused) {
                 _playerKeyboardFocused = focused;
                 if (fullscreen) {
-                  _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' :
-                      focused || _demoControlsOpen ? 'overlay' : 'gameplay');
+                  _embeddedPlayer.inputMode(focused || _demoControlsOpen ? 'overlay' : 'gameplay');
                 }
               },
             );
@@ -3792,45 +3789,15 @@ class _EchoScreenState extends State<EchoScreen>
                   displayedArtwork.value = (gameId: game.id, bytes: bytes);
                 } : null,
               ), landscape: true),
-              video: showVideo ? TweenAnimationBuilder<double>(
-                    tween: Tween(end: showFocusPrompt ? 1 : 0),
-                    duration: focusDuration,
-                    child: Texture(textureId: _embeddedPlayer.texture!, freeze: showFocusPrompt),
-                    builder: (context, amount, child) => Stack(fit: StackFit.expand, children: [
-                      ImageFiltered(
-                        enabled: amount > 0,
-                        imageFilter: ImageFilter.blur(sigmaX: amount * 12, sigmaY: amount * 12),
-                        child: child!,
-                      ),
-                      if (amount > 0)
-                        IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: amount * .34))),
-                    ]),
-                  )
-                  : live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null,
+              video: liveSurface ?? (showVideo ? Texture(textureId: _embeddedPlayer.texture!)
+                  : live && !demoDisconnected ? DemoScene(game: game, motion: demoMotion) : null),
+              coverVideoWithArtwork: liveSurface != null && !showVideo,
+              retainVideoOnExit: liveSurface == null,
+              metrics: showVideo && !closingPreview
+                  ? _embeddedPlayer.metrics
+                  : null,
               videoCurtain: closingPreview ? _closeVideoCurtain : null,
-              controls: showVideo && fullscreen
-                  ? AnimatedSwitcher(
-                      duration: focusDuration,
-                      layoutBuilder: (current, previous) => Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          for (final child in previous)
-                            ExcludeFocus(child: IgnorePointer(child: child)),
-                          if (current != null) current,
-                        ],
-                      ),
-                      child: showFocusPrompt
-                          ? RefocusGameCard(
-                              key: const ValueKey('refocus-game-card'),
-                              foregroundApp: _embeddedPlayer.foregroundApp!,
-                              game: game,
-                              requesting: _refocusingGame,
-                              denied: _refocusDenied,
-                              focusNode: _refocusGameFocus,
-                              onRefocus: () => unawaited(_refocusGame()),
-                            )
-                          : focusBlocked ? null : liveControls(),
-                    )
+              controls: showVideo && fullscreen ? liveControls()
                   : waitingForGame && _showStartupPromptHint
                   ? const Align(
                       alignment: Alignment.bottomCenter,
@@ -4575,6 +4542,7 @@ class _EchoScreenState extends State<EchoScreen>
         _setKnownGame(null);
         nativeOriginSession = null;
         _liveGame = null;
+        _clearLiveSurface();
         _liveFormat = null;
       });
       if (previewId != null && animate && detailGameId == previewId) {
@@ -4609,6 +4577,7 @@ class _EchoScreenState extends State<EchoScreen>
         _closingHostGame = false;
         if (_embeddedPlayer.texture == null && _embeddedPlayer.failure != null) {
           _liveGame = null;
+          _clearLiveSurface();
           _liveFormat = null;
           _closePreviewGameId = null;
         }
@@ -4639,23 +4608,15 @@ class _EchoScreenState extends State<EchoScreen>
     _embeddedPlayer.addListener(() {
       if (!mounted) return;
       if (!demo && demoFullscreen && _embeddedPlayer.texture != null) {
-        if (_playerFocusBlocked) {
-          _embeddedPlayer.inputMode('blocked');
-          _demoControlsOpen = false;
-          _playerKeyboardFocused = false;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _playerFocusBlocked && _embeddedPlayer.showFocusPrompt &&
-                _refocusGameFocus.context != null) {
-              _refocusGameFocus.requestFocus();
-            }
-          });
-        } else {
-          _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
-        }
+        _embeddedPlayer.inputMode(_demoControlsOpen || _playerKeyboardFocused ? 'overlay' : 'gameplay');
       }
-      if (!_playerFocusBlocked) _refocusDenied = false;
       setState(() {});
     });
+    _embeddedPlayer.onActiveWindowChanged = (app) {
+      if (!mounted || demo || !demoFullscreen) return;
+      setState(() => _activeWindowHint = (++_activeWindowHintRevision,
+          app == null ? 'The game is active on the PC again' : 'Active window on PC changed to $app'));
+    };
     _embeddedPlayer.onOverlayShortcut = _toggleDemoControls;
     _embeddedPlayer.onControllerMouseExit = () {
       if (mounted && !_demoControlsOpen) _toggleDemoControls();
@@ -4669,6 +4630,7 @@ class _EchoScreenState extends State<EchoScreen>
       if (demoFullscreen) minimizeDemoSession(animatePreview: false);
       setState(() {
         _liveGame = null;
+        _clearLiveSurface();
         _liveFormat = null;
         _closePreviewGameId = null;
         _closeVideoCurtain.value = 0;
@@ -4705,10 +4667,24 @@ class _EchoScreenState extends State<EchoScreen>
 
   Future<void> _startEmbeddedGame(Game game, String hostUuid, StreamFormat format,
       {bool resumeOnly = false}) async {
+    final useNativeSurface = androidLayout && await _embeddedPlayer.supportsLiveSurface();
+    if (!mounted || cancelled || selectedOrigin != hostUuid) return;
+    if (_liveSurface != null) await _embeddedPlayer.stop();
+    if (!mounted || cancelled || selectedOrigin != hostUuid) return;
+    final nativeReady = useNativeSurface ? Completer<int?>() : null;
     setState(() {
+      _clearLiveSurface();
+      _liveSurfaceReady = nativeReady;
+      if (nativeReady != null) {
+        _liveSurface = AndroidVideoSurface(
+          key: GlobalKey(),
+          onCreated: (id) {
+            if (!nativeReady.isCompleted) nativeReady.complete(id);
+          },
+        );
+      }
       _endedStream = null;
-      _refocusingGame = false;
-      _refocusDenied = false;
+      _activeWindowHint = null;
       _liveGame = game;
       _liveFormat = format;
       _closePreviewGameId = null;
@@ -4720,8 +4696,12 @@ class _EchoScreenState extends State<EchoScreen>
     });
     var keepStream = false;
     try {
+      final surfaceViewId = await nativeReady?.future.timeout(const Duration(seconds: 12));
+      if (!mounted || cancelled || selectedOrigin != hostUuid) return;
+      if (nativeReady != null && surfaceViewId == null) return;
       await _embeddedPlayer.start(game, hostUuid, gameProfileId(hostUuid, game.id),
           format.width, format.height, resumeOnly: resumeOnly,
+          surfaceViewId: surfaceViewId,
           emulateDualShock4: ControllerNavigation.layoutOf(context) == ControllerLayout.playStation,
           invertFaceButtons: ControllerNavigation.effectiveLayoutOf(context) == ControllerLayout.nintendo &&
               ControllerNavigation.invertSwitchButtonsOf(context));
@@ -4765,7 +4745,7 @@ class _EchoScreenState extends State<EchoScreen>
         }
         recordPlay(game);
       });
-      _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' : 'gameplay');
+      _embeddedPlayer.inputMode('gameplay');
       if (painted != null) {
         await painted.future.timeout(const Duration(seconds: 2), onTimeout: () {});
         fullscreenVideoPaint = null;
@@ -4780,12 +4760,20 @@ class _EchoScreenState extends State<EchoScreen>
           if (demoFullscreen) await setPlayerFullscreen(false);
           if (mounted) setState(() {
             _liveGame = null;
+            _clearLiveSurface();
             _liveFormat = null;
             demoFullscreen = false;
           });
         }
       }
     }
+  }
+
+  void _clearLiveSurface() {
+    final ready = _liveSurfaceReady;
+    _liveSurfaceReady = null;
+    _liveSurface = null;
+    if (ready != null && !ready.isCompleted) ready.complete(null);
   }
 
   Future<bool> coverInitialLaunch(Game game, {bool coverWithoutMotion = false}) async {
@@ -4894,7 +4882,7 @@ class _EchoScreenState extends State<EchoScreen>
         _closeVideoCurtain.value = 0;
       }
     });
-    if (!demo) _embeddedPlayer.inputMode(_playerFocusBlocked ? 'blocked' : 'gameplay');
+    if (!demo) _embeddedPlayer.inputMode('gameplay');
     unawaited(setPlayerFullscreen(true));
   }
 
@@ -5035,6 +5023,7 @@ class _EchoScreenState extends State<EchoScreen>
     }
     setState(() {
       _minimizingGame = animate;
+      _activeWindowHint = null;
       cinematicSource = null;
       cinematicFromPreview = false;
       demoFullscreen = false;

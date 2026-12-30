@@ -168,7 +168,8 @@ public class EchoActivity extends FlutterFragmentActivity {
         controllerNavigation = new EchoControllerNavigation(this, engine.getDartExecutor().getBinaryMessenger());
         origins = new EchoHostBridge(this);
         embeddedStream = new EchoEmbeddedStream(this, origins, engine.getRenderer(),
-            engine.getDartExecutor().getBinaryMessenger());
+            engine.getDartExecutor().getBinaryMessenger(),
+            engine.getPlatformViewsController().getRegistry());
         settingsModel = new EchoSettingsBridge(this);
         new EventChannel(engine.getDartExecutor().getBinaryMessenger(), "echostream/playback")
             .setStreamHandler(new EventChannel.StreamHandler() {

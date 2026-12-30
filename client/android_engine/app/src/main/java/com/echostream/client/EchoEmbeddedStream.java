@@ -1,11 +1,21 @@
 package com.echostream.client;
 
 import android.content.SharedPreferences;
+import android.content.Context;
+import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
+import android.os.Build;
 import android.os.Handler;
+import android.util.AtomicFile;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.preference.PreferenceManager;
 import com.limelight.binding.PlatformBinding;
@@ -28,14 +38,30 @@ import com.limelight.preferences.PreferenceConfiguration;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
+import io.flutter.plugin.common.StandardMessageCodec;
+import io.flutter.plugin.platform.PlatformView;
+import io.flutter.plugin.platform.PlatformViewFactory;
+import io.flutter.plugin.platform.PlatformViewRegistry;
 import io.flutter.view.TextureRegistry;
 
+import com.limelight.binding.video.EchoPerformanceTrace;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Owns a GameStream session and one decoder surface for EchoStream's Flutter player. */
 final class EchoEmbeddedStream {
@@ -46,18 +72,28 @@ final class EchoEmbeddedStream {
     private final Handler main;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final ExecutorService cleanup = Executors.newSingleThreadExecutor();
+    private final Map<Integer, BenchmarkSurface> benchmarkSurfaces = new HashMap<>();
     private Session session;
     private boolean stopping;
     private boolean closed;
+    private String completedBenchmarkRunId;
 
     EchoEmbeddedStream(EchoActivity activity, EchoHostBridge hosts, TextureRegistry textures,
-                       BinaryMessenger messenger) {
+                       BinaryMessenger messenger, PlatformViewRegistry platformViews) {
         this.activity = activity;
         this.hosts = hosts;
         this.textures = textures;
         main = new Handler(activity.getMainLooper());
         channel = new MethodChannel(messenger, "echostream/embedded_player");
         channel.setMethodCallHandler(this::handle);
+        platformViews.registerViewFactory("echostream/benchmark_surface",
+                new PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                    @Override public PlatformView create(Context context, int id, Object args) {
+                        BenchmarkSurface view = new BenchmarkSurface(context, id);
+                        benchmarkSurfaces.put(id, view);
+                        return view;
+                    }
+                });
     }
 
     private void handle(MethodCall call, MethodChannel.Result result) {
@@ -66,25 +102,30 @@ final class EchoEmbeddedStream {
                 case "available":
                     result.success(true);
                     return;
+                case "supportsLiveSurface":
+                    result.success(android.os.Build.VERSION.SDK_INT >= 34);
+                    return;
                 case "start":
                     start(call, result);
                     return;
                 case "stop":
                     stop(result);
                     return;
+                case "benchmarkPresentation":
+                    benchmarkPresentation(call.argument("runId"), result);
+                    return;
                 default:
                     break;
             }
             Session current = session;
             Number id = call.argument("texture");
-            if (current == null || id == null || current.texture.id() != id.longValue()) {
+            if (current == null || id == null || current.id != id.longValue()) {
                 result.success(null);
                 return;
             }
             switch (call.method) {
                 case "gameReady": checkGame(current, result); return;
-                case "gameFocus": checkFocus(current, result, false); return;
-                case "refocusGame": checkFocus(current, result, true); return;
+                case "gameFocus": checkFocus(current, result); return;
                 case "inputMode":
                     current.setMode(call.argument("mode"));
                     break;
@@ -101,26 +142,64 @@ final class EchoEmbeddedStream {
         }
     }
 
-    private void checkFocus(Session current, MethodChannel.Result result, boolean refocus) {
+    private void benchmarkPresentation(String runId, MethodChannel.Result result) {
+        if (runId == null || !runId.equals(completedBenchmarkRunId) || !runId.matches("[0-9]{1,19}")) {
+            result.success(null);
+            return;
+        }
+        network.execute(() -> {
+            Map<String, Object> report = null;
+            File directory = activity.getExternalFilesDir("performance");
+            if (directory != null) {
+                File path = new File(directory, "android-" + runId + "-presentation.json");
+                try (RandomAccessFile file = new RandomAccessFile(path, "r")) {
+                    long length = file.length();
+                    if (length > 0 && length <= 4_194_304) {
+                        byte[] bytes = new byte[(int) length];
+                        file.readFully(bytes);
+                        JSONObject capture = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                        if (capture.optInt("schema") == 1 && runId.equals(capture.optString("runId"))) {
+                            report = new HashMap<>();
+                            JSONObject timeline = capture.optJSONObject("timeline");
+                            if (timeline != null) report.put("timelineJson", timeline.toString());
+                            double p95 = capture.optDouble("firstPacketToPresentP95");
+                            if (capture.optInt("samples") >= 20 && Double.isFinite(p95) && p95 >= 0) {
+                                report.put("firstPacketToPresentP95", p95);
+                            }
+                            JSONArray range = capture.optJSONArray("receivedNeverShownPct");
+                            if (range != null && range.length() == 2) {
+                                double lower = range.optDouble(0), upper = range.optDouble(1);
+                                if (lower >= 0 && upper >= lower && upper <= 100) {
+                                    report.put("receivedNeverShownLowerPct", lower);
+                                    report.put("receivedNeverShownUpperPct", upper);
+                                }
+                            }
+                        }
+                    }
+                } catch (IOException | JSONException ignored) {
+                    // The capture may still be in progress.
+                }
+            }
+            Map<String, Object> imported = report;
+            main.post(() -> result.success(runId.equals(completedBenchmarkRunId) ? imported : null));
+        });
+    }
+
+    private void checkFocus(Session current, MethodChannel.Result result) {
         if (!current.connected || current.target == null || current.appUuid.isEmpty()) {
-            result.success(refocus ? false : null);
+            result.success(null);
             return;
         }
         final EchoHostBridge.EmbeddedTarget target = current.target;
         network.execute(() -> {
-            Object response = refocus ? false : null;
+            Map<String, String> response = null;
             try {
-                if (refocus) {
-                    response = target.status.refocusEchoGame(current.appUuid);
-                } else {
-                    String info = target.status.getEchoServerInfo();
-                    String state = target.status.getEchoGameFocus(info);
-                    if (state != null && current.appUuid.equals(target.status.getCurrentGameUUID(info))) {
-                        Map<String, String> focus = new HashMap<>();
-                        focus.put("state", state);
-                        focus.put("foregroundApp", target.status.getEchoForegroundApp(info));
-                        response = focus;
-                    }
+                String info = target.status.getEchoServerInfo();
+                String state = target.status.getEchoGameFocus(info);
+                if (state != null && current.appUuid.equals(target.status.getCurrentGameUUID(info))) {
+                    response = new HashMap<>();
+                    response.put("state", state);
+                    response.put("foregroundApp", target.status.getEchoForegroundApp(info));
                 }
             } catch (Exception ignored) {
                 // Older hosts and interrupted requests keep the previous focus state.
@@ -146,16 +225,47 @@ final class EchoEmbeddedStream {
             result.error("embedded_target", "This game or stream size is unavailable.", null);
             return;
         }
-        Session current = new Session(call, appId, width, height);
+        boolean benchmark = Boolean.TRUE.equals(call.argument("benchmark"));
+        Integer viewId = call.argument("surfaceViewId");
+        BenchmarkSurface nativeView = viewId == null ? null : benchmarkSurfaces.get(viewId);
+        if (viewId != null && (nativeView == null || (!benchmark && android.os.Build.VERSION.SDK_INT < 34))) {
+            result.error("video_surface", "The native video view is unavailable.", null);
+            return;
+        }
+        boolean traceEnabled = benchmark || activity.getIntent().getBooleanExtra("echo.performanceTrace", false);
+        boolean trace1080p60 = !benchmark && traceEnabled &&
+                activity.getIntent().getBooleanExtra("echo.trace1080p60", false);
+        Session current = new Session(call, appId, trace1080p60 ? 1920 : width,
+                trace1080p60 ? 1080 : height, traceEnabled, trace1080p60, benchmark, nativeView);
+        int keepScreenOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (benchmark && (activity.getWindow().getAttributes().flags & keepScreenOn) == 0) {
+            activity.getWindow().addFlags(keepScreenOn);
+            current.addedKeepScreenOn = true;
+        }
         session = current;
-        result.success(current.texture.id());
-        hosts.resolveEmbeddedTarget(uuid, (target, failure) -> {
+        completedBenchmarkRunId = null;
+        if (benchmark) cleanup.execute(() -> publishBenchmarkMarker(current));
+        result.success(current.id);
+        if (nativeView != null) {
+            nativeView.view.getHolder().setFixedSize(current.width, current.height);
+            nativeView.whenReady(() -> begin(current, uuid, name));
+        } else {
+            begin(current, uuid, name);
+        }
+    }
+
+    private void begin(Session current, String uuid, String name) {
+        if (session != current || closed) return;
+        if (current.nativeView != null) current.surface = current.nativeView.view.getHolder().getSurface();
+        boolean benchmark = current.benchmark;
+        hosts.resolveEmbeddedTarget(uuid, benchmark, (target, failure) -> {
             if (session != current || closed) {
                 if (target != null) target.status.cancelEchoRequests();
                 return;
             }
             if (failure != null) {
-                current.fail("Could not connect to the paired PC.");
+                current.fail(failure instanceof EchoHostBridge.BenchmarkUnavailable ? failure.getMessage() :
+                        "Could not connect to the paired PC.");
                 return;
             }
             try {
@@ -164,6 +274,77 @@ final class EchoEmbeddedStream {
                 current.fail("Could not initialise video playback.");
             }
         });
+    }
+
+    private AtomicFile benchmarkMarker() {
+        File directory = activity.getExternalFilesDir("performance");
+        return directory == null ? null : new AtomicFile(new File(directory, "benchmark-active"));
+    }
+
+    private void publishBenchmarkMarker(Session current) {
+        AtomicFile marker = benchmarkMarker();
+        if (marker == null) return;
+        FileOutputStream output = null;
+        try {
+            output = marker.startWrite();
+            String renderer = current.nativeView != null ? "surface_view" : "flutter_texture";
+            output.write((current.trace.runId() + "," + renderer).getBytes(StandardCharsets.UTF_8));
+            marker.finishWrite(output);
+        } catch (IOException error) {
+            if (output != null) marker.failWrite(output);
+            android.util.Log.w("EchoPerformance", "Could not publish benchmark marker", error);
+        }
+    }
+
+    private final class BenchmarkSurface implements PlatformView, SurfaceHolder.Callback {
+        final int viewId;
+        final SurfaceView view;
+        private Runnable ready;
+        private boolean available;
+
+        BenchmarkSurface(Context context, int viewId) {
+            this.viewId = viewId;
+            view = new SurfaceView(context);
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                view.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+            }
+            view.getHolder().addCallback(this);
+        }
+
+        void whenReady(Runnable action) {
+            if (available) action.run();
+            else ready = action;
+        }
+
+        @Override public View getView() { return view; }
+
+        @Override public void dispose() {
+            ready = null;
+            benchmarkSurfaces.remove(viewId);
+            view.getHolder().removeCallback(this);
+            endIfActive();
+        }
+
+        @Override public void surfaceCreated(SurfaceHolder holder) {
+            available = true;
+            Runnable action = ready;
+            ready = null;
+            if (action != null) action.run();
+        }
+
+        @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+
+        @Override public void surfaceDestroyed(SurfaceHolder holder) {
+            available = false;
+            endIfActive();
+        }
+
+        private void endIfActive() {
+            Session current = session;
+            if (current != null && current.nativeView == this) {
+                current.fail("The video surface closed.");
+            }
+        }
     }
 
     private void checkGame(Session current, MethodChannel.Result result) {
@@ -224,6 +405,12 @@ final class EchoEmbeddedStream {
             return;
         }
         stopping = true;
+        if (previous.nativeView != null) previous.nativeView.ready = null;
+        previous.clearRefreshRateRequest();
+        if (previous.trace != null && previous.benchmarkStartNs > 0) {
+            previous.trace.benchmarkWindow(previous.benchmarkStartNs, System.nanoTime(), previous.nativeView != null);
+        }
+        if (previous.traceClock != null) previous.traceClock.shutdownNow();
         previous.releaseInput();
         if (previous.controller != null) previous.controller.destroy();
         cleanup.execute(() -> {
@@ -231,22 +418,69 @@ final class EchoEmbeddedStream {
                 if (previous.target != null) previous.target.status.cancelEchoRequests();
                 if (previous.connection != null) previous.connection.stop();
             } finally {
+                if (previous.trace != null) {
+                    MoonBridge.setPerformanceTrace(null);
+                    File directory = activity.getExternalFilesDir("performance");
+                    if (directory != null) {
+                        try {
+                            previous.trace.write(directory);
+                        } catch (IOException error) {
+                            android.util.Log.w("EchoPerformance", "Could not write stream trace", error);
+                        }
+                    }
+                }
+                Map<String, Object> report;
+                try {
+                    report = previous.benchmark && previous.benchmarkStartNs > 0
+                            ? previous.trace.benchmarkReport(previous.benchmarkStartNs) : null;
+                } finally {
+                    if (previous.benchmark) {
+                        MoonBridge.setBenchmarkNetworkEnabled(false);
+                        AtomicFile marker = benchmarkMarker();
+                        if (marker != null) marker.delete();
+                    }
+                }
                 main.post(() -> {
-                    previous.surface.release();
-                    previous.texture.release();
+                    if (previous.texture != null) {
+                        previous.surface.release();
+                        previous.texture.release();
+                    }
+                    if (previous.addedKeepScreenOn) {
+                        activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
                     stopping = false;
-                    if (result != null) result.success(null);
+                    completedBenchmarkRunId = report == null ? null : (String) report.get("presentationRunId");
+                    if (result != null) result.success(report);
                 });
             }
         });
     }
 
     private final class Session implements NvConnectionListener {
-        final TextureRegistry.SurfaceTextureEntry texture = textures.createSurfaceTexture();
-        final Surface surface;
+        final TextureRegistry.SurfaceTextureEntry texture;
+        final BenchmarkSurface nativeView;
+        final long id;
+        Surface surface;
         final int appId, width, height;
         final String appUuid, profile;
         final boolean resumeOnly;
+        final EchoPerformanceTrace trace;
+        final boolean trace1080p60;
+        final boolean benchmark;
+        final String benchmarkPacing;
+        final boolean benchmarkUltraLowLatency;
+        boolean addedKeepScreenOn;
+        private DisplayManager displayManager;
+        private float previousWindowRefreshRate;
+        private float requestedRefreshRate = -1;
+        private float streamFps;
+        private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) { updateRefreshRateRequest(); }
+            @Override public void onDisplayRemoved(int displayId) { updateRefreshRateRequest(); }
+            @Override public void onDisplayChanged(int displayId) { updateRefreshRateRequest(); }
+        };
+        volatile long benchmarkStartNs;
+        ScheduledExecutorService traceClock;
         final Map<String, KeyEvent> held = new HashMap<>();
         final Set<String> swallowed = new HashSet<>();
         final EchoControllerShortcut controllerShortcut = new EchoControllerShortcut(
@@ -265,7 +499,21 @@ final class EchoEmbeddedStream {
         final boolean emulateDualShock4;
         volatile String failure;
 
-        Session(MethodCall call, int appId, int width, int height) {
+        Session(MethodCall call, int appId, int width, int height,
+                boolean traceEnabled, boolean trace1080p60, boolean benchmark, BenchmarkSurface nativeView) {
+            trace = traceEnabled ? new EchoPerformanceTrace() : null;
+            this.trace1080p60 = trace1080p60;
+            this.benchmark = benchmark;
+            benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
+            String requestedPacing = call.argument("benchmarkPacing");
+            if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing))) {
+                benchmarkPacing = requestedPacing;
+            } else if (benchmark && Boolean.TRUE.equals(call.argument("balancedPacing"))) {
+                benchmarkPacing = "balanced";
+            } else {
+                benchmarkPacing = "latest";
+            }
+            this.nativeView = nativeView;
             this.appId = appId;
             this.width = width;
             this.height = height;
@@ -275,8 +523,18 @@ final class EchoEmbeddedStream {
             resumeOnly = Boolean.TRUE.equals(call.argument("resumeOnly"));
             invertFaceButtons = Boolean.TRUE.equals(call.argument("invertFaceButtons"));
             emulateDualShock4 = Boolean.TRUE.equals(call.argument("emulateDualShock4"));
-            texture.surfaceTexture().setDefaultBufferSize(width, height);
-            surface = new Surface(texture.surfaceTexture());
+            texture = nativeView == null ? textures.createSurfaceTexture() : null;
+            if (texture == null) {
+                id = -1L - nativeView.viewId;
+            } else {
+                id = texture.id();
+                texture.surfaceTexture().setDefaultBufferSize(width, height);
+                if (benchmark) {
+                    texture.setOnFrameConsumedListener(() ->
+                            trace.textureConsumed(texture.surfaceTexture().getTimestamp()));
+                }
+                surface = new Surface(texture.surfaceTexture());
+            }
         }
 
         void start(EchoHostBridge.EmbeddedTarget target, String name) {
@@ -285,6 +543,28 @@ final class EchoEmbeddedStream {
                     ? PreferenceManager.getDefaultSharedPreferences(activity)
                     : EchoGameProfile.editor(activity, profile);
             PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity, values);
+            if (trace1080p60) prefs.fps = 60;
+            if (benchmark) {
+                prefs.enablePerfOverlay = false;
+                switch (benchmarkPacing) {
+                    case "adaptive":
+                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
+                        break;
+                    case "balanced":
+                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+                        break;
+                    default:
+                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
+                }
+                prefs.enableUltraLowLatency = benchmarkUltraLowLatency;
+                trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency);
+            }
+            if (trace != null) trace.configure(width, height, prefs.fps);
+            streamFps = prefs.fps;
+            previousWindowRefreshRate = activity.getWindow().getAttributes().preferredRefreshRate;
+            displayManager = activity.getSystemService(DisplayManager.class);
+            if (displayManager != null) displayManager.registerDisplayListener(displayListener, main);
+            updateRefreshRateRequest();
             prefs.flipFaceButtons = false;
             // The embedded overlay owns controller mode changes.
             prefs.mouseEmulation = false;
@@ -299,11 +579,18 @@ final class EchoEmbeddedStream {
             boolean metered = activity.getSystemService(ConnectivityManager.class).isActiveNetworkMetered();
             decoder = new MediaCodecDecoderRenderer(activity, prefs,
                     error -> fail("The video decoder stopped."), 0, metered,
-                    false, false, gl, text -> {});
+                    false, false, gl, text -> event("metrics", text));
+            decoder.setPerformanceTrace(trace);
+            if (benchmark && "balanced".equals(benchmarkPacing)) {
+                decoder.enableBenchmarkBalancedPacing();
+            }
             decoder.setRenderTarget(surface);
             decoder.setEchoFirstFrameListener(() -> main.post(() -> {
                 if (session != this) return;
                 firstFrame = true;
+                if (trace != null) {
+                    benchmarkStartNs = System.nanoTime() + (benchmark ? TimeUnit.SECONDS.toNanos(2) : 0);
+                }
                 event("frame", null);
             }));
             decoder.setEchoVideoFormatListener((w, h) -> {
@@ -320,7 +607,7 @@ final class EchoEmbeddedStream {
                     prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_AV1))
                 codecs |= MoonBridge.VIDEO_FORMAT_AV1_MAIN8;
             StreamConfiguration config = new StreamConfiguration.Builder()
-                    .setApp(new NvApp(name, appUuid, appId, false))
+                    .setApp(benchmark ? target.benchmarkApp : new NvApp(name, appUuid, appId, false))
                     .setResolution(width, height)
                     .setVirtualDisplay(target.virtualDisplay && !resumeOnly)
                     .setLaunchRefreshRate(prefs.fps)
@@ -348,14 +635,72 @@ final class EchoEmbeddedStream {
                     prefs, physicalGamepads, emulateDualShock4, this::exitControllerMouse);
             controller.setEchoRumbleMode(EchoRumbleMode.read(values));
             keyboard = new KeyboardTranslator(prefs);
+            if (trace != null) MoonBridge.setPerformanceTrace(trace);
+            if (benchmark) MoonBridge.setBenchmarkNetworkEnabled(true);
             connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx), decoder, this);
+        }
+
+        private void updateRefreshRateRequest() {
+            if (session != this || streamFps <= 0) return;
+            Window window = activity.getWindow();
+            Display display = window.getDecorView().getDisplay();
+            if (display == null) return;
+            Display.Mode activeMode = display.getMode();
+            float supportedRate = 0;
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (mode.getPhysicalWidth() != activeMode.getPhysicalWidth() ||
+                        mode.getPhysicalHeight() != activeMode.getPhysicalHeight()) continue;
+                float rate = mode.getRefreshRate();
+                // API 34+ accepts intermediate rates even when they have no physical mode.
+                if (Build.VERSION.SDK_INT >= 34 || rate <= streamFps) {
+                    supportedRate = Math.max(supportedRate, rate);
+                }
+            }
+            float rate = Math.min(streamFps, supportedRate);
+            if (requestedRefreshRate == rate) return;
+            requestedRefreshRate = rate;
+            setWindowRefreshRate(rate == 0 ? previousWindowRefreshRate : rate);
+            setVideoSurfaceFrameRate(rate);
+        }
+
+        private void clearRefreshRateRequest() {
+            if (displayManager != null) displayManager.unregisterDisplayListener(displayListener);
+            if (requestedRefreshRate > 0) {
+                setVideoSurfaceFrameRate(0);
+                setWindowRefreshRate(previousWindowRefreshRate);
+            }
+        }
+
+        private void setWindowRefreshRate(float rate) {
+            Window window = activity.getWindow();
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            if (attributes.preferredRefreshRate != rate) {
+                attributes.preferredRefreshRate = rate;
+                window.setAttributes(attributes);
+            }
+        }
+
+        private void setVideoSurfaceFrameRate(float rate) {
+            // Only the direct video surface participates in display composition.
+            if (Build.VERSION.SDK_INT < 30 || nativeView == null || !surface.isValid()) return;
+            try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ALWAYS);
+                } else {
+                    surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+                }
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                // The surface can close between isValid() and the request.
+                android.util.Log.w("EchoEmbeddedStream", "Could not request video refresh rate", error);
+            }
         }
 
         void event(String type, Object value) {
             main.post(() -> {
                 if (!closed && session == this) {
                     Map<String, Object> event = new HashMap<>();
-                    event.put("texture", texture.id());
+                    event.put("texture", id);
                     event.put("type", type);
                     event.put("value", value);
                     channel.invokeMethod("playerEvent", event);
@@ -367,7 +712,7 @@ final class EchoEmbeddedStream {
             main.post(() -> {
                 if (session != this || closed) return;
                 Map<String, Object> event = new HashMap<>();
-                event.put("texture", texture.id());
+                event.put("texture", id);
                 event.put("type", "ended");
                 event.put("value", message);
                 channel.invokeMethod("playerEvent", event);
@@ -594,6 +939,27 @@ final class EchoEmbeddedStream {
                 if (ControllerHandler.getAttachedControllerMask(activity, false) == 0) {
                     controller.announceEchoVirtualController();
                     resetVirtualPad();
+                }
+                if (trace != null) {
+                    traceClock = Executors.newScheduledThreadPool(benchmark ? 2 : 1,
+                            runnable -> new Thread(runnable, "EchoStreamDiagnostics"));
+                    traceClock.scheduleWithFixedDelay(() -> {
+                        try {
+                            trace.clockSample(target.status.getEchoTraceClock());
+                        } catch (IOException | org.xmlpull.v1.XmlPullParserException |
+                                 NumberFormatException error) {
+                            trace.clockFailure();
+                        }
+                    }, 0, 1, TimeUnit.SECONDS);
+                    if (benchmark) {
+                        traceClock.scheduleWithFixedDelay(() -> {
+                            long start = benchmarkStartNs;
+                            long now = System.nanoTime();
+                            if (start == 0 || now - start < TimeUnit.SECONDS.toNanos(1)) return;
+                            Map<String, Object> metrics = trace.benchmarkLiveReport(start, now);
+                            if (metrics != null) event("benchmarkMetrics", metrics);
+                        }, 0, 1, TimeUnit.SECONDS);
+                    }
                 }
                 event("connected", null);
             });

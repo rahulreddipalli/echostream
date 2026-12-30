@@ -130,6 +130,39 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendUtf8Text(JNIEnv *env, jclass claz
     (*env)->ReleaseStringUTFChars(env, text, utf8Text);
 }
 
+extern void EchoSetVideoTraceEnabled(bool enabled);
+extern void EchoSetBenchmarkNetworkEnabled(bool enabled);
+extern bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
+                                     uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]);
+
+JNIEXPORT void JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_setVideoTraceEnabled(JNIEnv *env, jclass clazz, jboolean enabled) {
+    EchoSetVideoTraceEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_setBenchmarkNetworkEnabled(JNIEnv *env, jclass clazz, jboolean enabled) {
+    EchoSetBenchmarkNetworkEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_readBenchmarkNetwork(JNIEnv *env, jclass clazz,
+                                                               jlong firstPacket, jlong endPacket,
+                                                               jlong firstFrame, jlong endFrame) {
+    if (firstPacket < 0 || endPacket < 0 || firstFrame < 0 || endFrame < 0 ||
+        firstPacket > UINT32_MAX || endPacket > UINT32_MAX ||
+        firstFrame > UINT32_MAX || endFrame > UINT32_MAX) return NULL;
+
+    uint32_t counts[4];
+    if (!EchoReadBenchmarkNetwork((uint32_t)firstPacket, (uint32_t)endPacket,
+                                  (uint32_t)firstFrame, (uint32_t)endFrame, counts)) return NULL;
+
+    jint values[] = {(jint)counts[0], (jint)counts[1], (jint)counts[2], (jint)counts[3]};
+    jintArray result = (*env)->NewIntArray(env, 4);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
+    return result;
+}
+
 JNIEXPORT void JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_stopConnection(JNIEnv *env, jclass clazz) {
     LiStopConnection();

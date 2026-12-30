@@ -43,6 +43,7 @@ class EchoSettingsView extends StatefulWidget {
   final Widget? artworkSettings;
   final Widget? onScreenControllerSettings;
   final VoidCallback? onDemoControls;
+  final VoidCallback? onStreamBenchmark;
   final Widget Function(ResolutionChoice? legacy, bool inherit)? resolutionPage;
   final Future<SettingsRows> Function()? reset;
   final ValueChanged<bool> onDemo;
@@ -52,7 +53,7 @@ class EchoSettingsView extends StatefulWidget {
   const EchoSettingsView({super.key, required this.demo, required this.demoEnabled,
     required this.onDemo, required this.load, required this.change, required this.action,
     this.gameName, this.navigationMemory, this.reset, this.artworkSettings, this.onScreenControllerSettings,
-    this.onDemoControls, this.resolutionPage, this.useToolbar = false});
+    this.onDemoControls, this.onStreamBenchmark, this.resolutionPage, this.useToolbar = false});
   @override State<EchoSettingsView> createState() => _EchoSettingsViewState();
 }
 
@@ -259,6 +260,8 @@ class _EchoSettingsViewState extends State<EchoSettingsView> with WidgetsBinding
               const EchoLightModeSetting(),
               if (widget.artworkSettings != null) widget.artworkSettings!,
             ],
+            if (!advanced && category == 'diagnostics' && widget.onStreamBenchmark != null)
+              routeTile(Icons.speed_rounded, 'Stream Benchmark', '', widget.onStreamBenchmark!),
             if (!advanced && hasAdvanced)
               routeTile(Icons.tune, 'Advanced settings', '', () => open(category, advancedPage: true)),
           ]),

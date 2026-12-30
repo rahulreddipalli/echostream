@@ -719,7 +719,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
 // --- latency profile selection ---
         try {
-            if (prefConfig != null && prefConfig.preferLowerDelays) {
+            if (prefConfig != null && prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE) {
+                LimeLog.info("Adaptive frame pacing selected");
+            } else if (prefConfig != null && prefConfig.preferLowerDelays) {
                 // Intermediate: more responsive than Balanced but not 0 µs
                 decoderRenderer.setPreferLowerDelays(true);
                 decoderRenderer.setPreferLowerDelaysTimeoutUs(500);  // 0.5 ms

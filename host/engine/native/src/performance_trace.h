@@ -1,0 +1,70 @@
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <mutex>
+#include <span>
+
+namespace stream::performance {
+  enum class stage : std::uint8_t {
+    capture_dequeued = 1,
+    conversion_returned,
+    encoder_call,
+    bitstream_ready,
+    packetization_start,
+    send_loop_done,
+    first_send_submission,
+  };
+
+  using clock = std::chrono::steady_clock;
+  static_assert(clock::is_steady);
+
+  inline std::int64_t nanoseconds(clock::time_point time) noexcept {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+  }
+
+  struct event {
+    std::int64_t time_ns;
+    std::uint32_t frame;
+    stage type;
+    std::uint32_t value;
+  };
+
+  template<std::size_t Capacity>
+  class trace_buffer {
+  public:
+    void push(event sample) noexcept {
+      if (!accepting.load(std::memory_order_relaxed)) return;
+      std::unique_lock lock {mutex, std::try_to_lock};
+      if (!accepting.load(std::memory_order_relaxed)) return;
+      if (!lock || length == Capacity) {
+        dropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      events[length++] = sample;
+    }
+
+    // A session seals its trace once streaming ends. The returned view stays valid
+    // as long as the buffer owns it. Subsequent producers cannot change the data.
+    std::span<const event> seal() {
+      std::lock_guard lock {mutex};
+      accepting.store(false, std::memory_order_relaxed);
+      return {events.data(), length};
+    }
+
+    std::uint64_t lost() const noexcept {
+      return dropped.load(std::memory_order_relaxed);
+    }
+
+  private:
+    std::mutex mutex;
+    std::array<event, Capacity> events;
+    std::atomic<std::uint64_t> dropped {};
+    std::atomic<bool> accepting {true};
+    std::size_t length {};
+  };
+
+  void record(void *session, std::uint32_t frame, stage type, std::uint32_t value = 0) noexcept;
+}

@@ -224,15 +224,38 @@ final class EchoHostBridge {
         return conn;
     }
 
-    void resolveEmbeddedTarget(String uuid, java.util.function.BiConsumer<EmbeddedTarget, Exception> callback) {
+    static final String BENCHMARK_UUID = "72cf5bda-18cf-4876-b1f1-6aa18c7ae672";
+
+    void resolveEmbeddedTarget(String uuid, boolean benchmark,
+                               java.util.function.BiConsumer<EmbeddedTarget, Exception> callback) {
         discover();
         work.execute(() -> {
             try {
                 ComputerManagerService.ComputerManagerBinder local = waitBinder();
                 ComputerDetails pc = awaitComputer(local, uuid, true);
                 NvHTTP status = authenticated(local, pc);
-                boolean virtualDisplay = status.supportsEchoVirtualDisplay(status.getEchoServerInfo());
-                EmbeddedTarget target = new EmbeddedTarget(pc, local.getUniqueId(), status, virtualDisplay);
+                String info = status.getEchoServerInfo();
+                boolean virtualDisplay = status.supportsEchoVirtualDisplay(info);
+                NvApp benchmarkApp = null;
+                if (benchmark) {
+                    if (status.isEchoGameRunning(info)) {
+                        main.post(() -> callback.accept(null,
+                                new BenchmarkUnavailable("Close the current game before starting the test.")));
+                        return;
+                    }
+                    for (NvApp app : status.getAppList()) {
+                        if (BENCHMARK_UUID.equals(app.getAppUUID())) {
+                            benchmarkApp = app;
+                            break;
+                        }
+                    }
+                    if (!virtualDisplay || benchmarkApp == null) {
+                        main.post(() -> callback.accept(null,
+                                new BenchmarkUnavailable("This PC needs a host build with Stream Benchmark support.")));
+                        return;
+                    }
+                }
+                EmbeddedTarget target = new EmbeddedTarget(pc, local.getUniqueId(), status, virtualDisplay, benchmarkApp);
                 main.post(() -> callback.accept(target, null));
             } catch (Exception error) {
                 main.post(() -> callback.accept(null, error));
@@ -240,17 +263,24 @@ final class EchoHostBridge {
         });
     }
 
+    static final class BenchmarkUnavailable extends Exception {
+        BenchmarkUnavailable(String message) { super(message); }
+    }
+
     static final class EmbeddedTarget {
         final ComputerDetails pc;
         final String uniqueId;
         final NvHTTP status;
         final boolean virtualDisplay;
+        final NvApp benchmarkApp;
 
-        EmbeddedTarget(ComputerDetails pc, String uniqueId, NvHTTP status, boolean virtualDisplay) {
+        EmbeddedTarget(ComputerDetails pc, String uniqueId, NvHTTP status, boolean virtualDisplay,
+                       NvApp benchmarkApp) {
             this.pc = pc;
             this.uniqueId = uniqueId;
             this.status = status;
             this.virtualDisplay = virtualDisplay;
+            this.benchmarkApp = benchmarkApp;
         }
     }
 
@@ -311,6 +341,7 @@ final class EchoHostBridge {
         for (NvApp app : rescan ? conn.getEchoScannedAppList() : conn.getAppList()) {
             if (app.getAppName() == null || app.getAppName().isEmpty() || app.getAppId() <= 0) continue;
             String appUuid = app.getAppUUID();
+            if (BENCHMARK_UUID.equals(appUuid)) continue;
             Map<String,Object> game = new HashMap<>();
             game.put("id", pc.uuid + ":" + (appUuid == null || appUuid.isEmpty() ? app.getAppId() : appUuid));
             game.put("name", app.getAppName());

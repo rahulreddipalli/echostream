@@ -220,6 +220,7 @@ public class PreferenceConfiguration {
     public static final int FRAME_PACING_BALANCED = 1;
     public static final int FRAME_PACING_CAP_FPS = 2;
     public static final int FRAME_PACING_MAX_SMOOTHNESS = 3;
+    public static final int FRAME_PACING_ADAPTIVE = 4;
 
     public static final String RES_360P = "640x360";
     public static final String RES_480P = "854x480";
@@ -629,7 +630,7 @@ public class PreferenceConfiguration {
         // default true: favor lower delay unless user opts out
         return prefs.getBoolean(LOW_LATENCY_FRAME_BALANCE_PREF_STRING, false);
     }
-private static int getFramePacingValue(SharedPreferences prefs) {
+    static int getFramePacingValue(SharedPreferences prefs) {
 
         // Migrate legacy never drop frames option to the new location
         if (prefs.contains(LEGACY_DISABLE_FRAME_DROP_PREF_STRING)) {
@@ -646,6 +647,9 @@ private static int getFramePacingValue(SharedPreferences prefs) {
         }
         else if (str.equals("balanced")) {
             return FRAME_PACING_BALANCED;
+        }
+        else if (str.equals("adaptive")) {
+            return FRAME_PACING_ADAPTIVE;
         }
         else if (str.equals("cap-fps")) {
             return FRAME_PACING_CAP_FPS;

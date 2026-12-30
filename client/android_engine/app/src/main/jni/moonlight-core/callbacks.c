@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <Limelight.h>
+extern uint64_t EchoVideoTraceNowNs(void);
 
 #include <opus_multistream.h>
 #include <android/log.h>
@@ -22,6 +23,7 @@ static jmethodID BridgeDrStartMethod;
 static jmethodID BridgeDrStopMethod;
 static jmethodID BridgeDrCleanupMethod;
 static jmethodID BridgeDrSubmitDecodeUnitMethod;
+static jmethodID BridgeTraceDecodeUnitMethod;
 static jmethodID BridgeArInitMethod;
 static jmethodID BridgeArStartMethod;
 static jmethodID BridgeArStopMethod;
@@ -85,6 +87,7 @@ Java_com_limelight_nvstream_jni_MoonBridge_init(JNIEnv *env, jclass clazz) {
     BridgeDrStartMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeDrStart", "()V");
     BridgeDrStopMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeDrStop", "()V");
     BridgeDrCleanupMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeDrCleanup", "()V");
+    BridgeTraceDecodeUnitMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeTraceDecodeUnit", "(IJJJ)V");
     BridgeDrSubmitDecodeUnitMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeDrSubmitDecodeUnit", "([BIIIICJJ)I");
     BridgeArInitMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeArInit", "(III)I");
     BridgeArStartMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeArStart", "()V");
@@ -146,6 +149,14 @@ void BridgeDrCleanup(void) {
 int BridgeDrSubmitDecodeUnit(PDECODE_UNIT decodeUnit) {
     JNIEnv* env = GetThreadEnv();
     int ret;
+
+    if (decodeUnit->traceReadyNs != 0) {
+        (*env)->CallStaticVoidMethod(env, GlobalBridgeClass, BridgeTraceDecodeUnitMethod,
+                                    decodeUnit->frameNumber,
+                                    (jlong)decodeUnit->traceFirstPacketNs,
+                                    (jlong)decodeUnit->traceReadyNs,
+                                    (jlong)EchoVideoTraceNowNs());
+    }
 
     // Increase the size of our frame data buffer if our frame won't fit
     if ((*env)->GetArrayLength(env, DecodedFrameBuffer) < decodeUnit->fullLength) {

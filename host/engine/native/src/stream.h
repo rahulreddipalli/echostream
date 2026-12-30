@@ -56,6 +56,20 @@ namespace stream {
     void graceful_stop(session_t& session);
     void join(session_t &session);
     state_e state(session_t &session);
+    struct benchmark_send_status_t {
+      std::uint32_t last_frame {};
+      std::uint64_t packets {};
+      std::uint64_t data_packets {};
+      std::uint64_t frames {};
+      std::uint64_t discontinuities {};
+    };
+    struct trace_status_t {
+      std::uint32_t id;
+      std::uint64_t encoded_bytes;
+      int encoder_kbps;
+      std::optional<benchmark_send_status_t> video_send;
+    };
+    std::optional<trace_status_t> trace_status(const session_t &session);
     inline bool send(session_t& session, const std::string_view &payload);
   }  // namespace session
 }  // namespace stream

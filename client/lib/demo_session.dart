@@ -1,6 +1,7 @@
 import 'controller_navigation.dart';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -121,8 +122,11 @@ class InlineGamePlayer extends StatelessWidget {
     this.artworkBoundsKey,
     this.instantFullscreen = false,
     this.coverArtwork = false,
+    this.coverVideoWithArtwork = false,
+    this.retainVideoOnExit = true,
     this.onVideoPainted,
     this.fullscreenVideoBounds,
+    this.metrics,
     this.videoCurtain,
     this.onTransitionEnd,
   });
@@ -143,8 +147,10 @@ class InlineGamePlayer extends StatelessWidget {
   final GlobalKey? artworkBoundsKey;
   final bool instantFullscreen;
   final bool coverArtwork;
+  final bool coverVideoWithArtwork, retainVideoOnExit;
   final VoidCallback? onVideoPainted;
   final Rect Function(Size)? fullscreenVideoBounds;
+  final ValueListenable<String?>? metrics;
   final Animation<double>? videoCurtain;
   final VoidCallback? onTransitionEnd;
 
@@ -187,6 +193,8 @@ class InlineGamePlayer extends StatelessWidget {
                       artwork: artwork,
                       skipArtworkFade: instantFullscreen || videoCurtain != null,
                       coverArtwork: coverArtwork,
+                      coverVideoWithArtwork: coverVideoWithArtwork,
+                      retainVideoOnExit: retainVideoOnExit,
                       video: video == null
                           ? null
                           : _VideoPaintSignal(
@@ -195,6 +203,7 @@ class InlineGamePlayer extends StatelessWidget {
                             ),
                       aspectRatio: aspectRatio,
                       videoBounds: expansion == 1 ? fullscreenVideoBounds : null,
+                      metrics: metrics,
                     ),
                   ),
                   if (videoCurtain case final curtain?)
@@ -253,6 +262,9 @@ class _PlayerLayers extends StatefulWidget {
       required this.aspectRatio,
       required this.skipArtworkFade,
       required this.coverArtwork,
+      required this.coverVideoWithArtwork,
+      required this.retainVideoOnExit,
+      this.metrics,
       this.videoBounds});
 
   final Widget? artwork;
@@ -260,7 +272,9 @@ class _PlayerLayers extends StatefulWidget {
   final double aspectRatio;
   final bool skipArtworkFade;
   final bool coverArtwork;
+  final bool coverVideoWithArtwork, retainVideoOnExit;
   final Rect Function(Size)? videoBounds;
+  final ValueListenable<String?>? metrics;
 
   @override
   State<_PlayerLayers> createState() => _PlayerLayersState();
@@ -273,7 +287,7 @@ class _PlayerLayersState extends State<_PlayerLayers> {
   @override
   void didUpdateWidget(covariant _PlayerLayers oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.video == null && widget.artwork != null) {
+    if (widget.video == null && widget.artwork != null && oldWidget.retainVideoOnExit) {
       if (oldWidget.video != null) _lastVideoAspect = oldWidget.aspectRatio;
       _lastVideo = oldWidget.video ?? _lastVideo;
     } else {
@@ -294,12 +308,46 @@ class _PlayerLayersState extends State<_PlayerLayers> {
               fitCenteredVideo(viewport, _lastVideoAspect ?? widget.aspectRatio);
           return Stack(fit: StackFit.expand, children: [
             Positioned.fromRect(rect: bounds, child: video),
+            if (widget.metrics case final metrics?)
+              Positioned.fromRect(
+                rect: bounds,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: metrics,
+                    builder: (context, text, _) => text == null || text.isEmpty
+                        ? const SizedBox.shrink()
+                        : Align(
+                            alignment: AlignmentDirectional.topStart,
+                            child: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 5),
+                                  child: Text(
+                                    text.replaceAll('\t', '  '),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+              ),
           ]);
         }),
       if (widget.artwork != null)
         IgnorePointer(
           child: AnimatedOpacity(
-            opacity: widget.video == null && !widget.coverArtwork ? 1 : 0,
+            opacity: (widget.video == null || widget.coverVideoWithArtwork) && !widget.coverArtwork ? 1 : 0,
             duration: reducedMotion || widget.skipArtworkFade
                 ? Duration.zero
                 : const Duration(milliseconds: 500),

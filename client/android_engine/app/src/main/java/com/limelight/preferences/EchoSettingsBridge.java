@@ -463,13 +463,16 @@ public final class EchoSettingsBridge {
                         call.argument("height"), call.argument("x"), call.argument("y")));
                     return true;
                 case "settingsLaunchQuality":
-                    SharedPreferences launchPrefs = EchoGameProfile.editor(activity, call.argument("profile"));
+                    String launchProfile = call.argument("profile");
+                    SharedPreferences globalPrefs = PreferenceManager.getDefaultSharedPreferences(activity);
+                    SharedPreferences launchPrefs = launchProfile == null
+                            ? globalPrefs : EchoGameProfile.editor(activity, launchProfile);
                     PreferenceConfiguration quality = PreferenceConfiguration.readPreferences(activity, launchPrefs);
                     Map<String, Object> launchQuality = new HashMap<>();
                     launchQuality.put("resolutionOverridden",
-                        EchoGameProfile.stored(activity, call.argument("profile")).contains("list_resolution"));
+                        launchProfile != null && EchoGameProfile.stored(activity, launchProfile).contains("list_resolution"));
                     launchQuality.put("resolutionConfigured",
-                        PreferenceManager.getDefaultSharedPreferences(activity).contains("list_resolution"));
+                        globalPrefs.contains("list_resolution"));
                     launchQuality.put("width", quality.width);
                     launchQuality.put("height", quality.height);
                     launchQuality.put("fps", (double) quality.fps);

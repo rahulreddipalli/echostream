@@ -232,7 +232,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  for (final outcome in ['Echo close', 'in-game exit', 'dropped stream', 'refocus']) {
+  for (final outcome in ['Echo close', 'in-game exit', 'dropped stream', 'active window hints']) {
     testWidgets('Live startup waits for the game and handles $outcome',
         (tester) async {
       final storage = setup(tester);
@@ -246,7 +246,6 @@ void main() {
       var gameExited = false;
       var gameFocused = true;
       var endProbes = 0;
-      var refocusAttempts = 0;
       final inputModes = <String>[];
       messenger.setMockMethodCallHandler(player, (call) async {
         switch (call.method) {
@@ -261,11 +260,6 @@ void main() {
             return gameFocused
                 ? {'state': 'ready'}
                 : {'state': 'lost', 'foregroundApp': 'Steam'};
-          case 'refocusGame':
-            refocusAttempts++;
-            if (refocusAttempts == 1) return false;
-            gameFocused = true;
-            return true;
           case 'inputMode':
             inputModes.add(call.arguments['mode'] as String);
             return null;
@@ -322,34 +316,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
       expect(tester.widget<InlineGamePlayer>(find.byType(InlineGamePlayer)).fullscreen, isTrue);
-      if (outcome == 'refocus') {
+      if (outcome == 'active window hints') {
         gameFocused = false;
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
-        expect(find.text('Active window changed on PC'), findsNothing);
-        expect(inputModes.last, 'blocked');
-        for (var i = 0; i < 2; i++) {
-          await tester.pump(const Duration(milliseconds: 450));
-          await tester.pumpAndSettle();
-        }
-        expect(find.text('Active window changed on PC'), findsOneWidget);
-        expect(find.text('Active window'), findsOneWidget);
-        expect(find.text('Steam'), findsOneWidget);
-        expect(find.byIcon(Icons.arrow_forward_rounded), findsOneWidget);
-        expect(tester.widget<Texture>(find.byType(Texture)).freeze, isTrue);
-        expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Return to game'))
-            .focusNode!.hasPrimaryFocus, isTrue);
-        expect(inputModes.last, 'blocked');
-        await tester.tap(find.text('Return to game'));
-        await tester.pumpAndSettle();
-        expect(find.text('Select the game on your PC'), findsOneWidget);
-        await tester.tap(find.text('Return to game'));
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pumpAndSettle();
-        expect(find.text('Active window changed on PC'), findsNothing);
+        expect(find.text('Active window on PC changed to Steam'), findsOneWidget);
+        expect(find.text('Return to game'), findsNothing);
         expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
         expect(inputModes.last, 'gameplay');
-        expect(refocusAttempts, 2);
+
+        gameFocused = true;
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.text('The game is active on the PC again'), findsOneWidget);
+        expect(inputModes, isNot(contains('blocked')));
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+        expect(find.text('The game is active on the PC again'), findsNothing);
         await tester.pumpWidget(const SizedBox());
         return;
       }
@@ -358,8 +341,8 @@ void main() {
           gameFocused = false;
           await tester.pump(const Duration(milliseconds: 450));
           await tester.pump();
-          expect(inputModes.last, 'blocked');
-          expect(find.text('Active window changed on PC'), findsNothing);
+          expect(inputModes.last, 'gameplay');
+          expect(find.text('Active window on PC changed to Steam'), findsOneWidget);
           expect(tester.widget<Texture>(find.byType(Texture)).freeze, isFalse);
         }
         streamEnded = true;
@@ -373,7 +356,7 @@ void main() {
           (_) {},
         );
         await tester.pump();
-        expect(find.text('Active window changed on PC'), findsNothing);
+        expect(find.text('Active window on PC changed to Steam'), findsNothing);
         expect(find.text('The stream disconnected (-1).'), findsNothing);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump();

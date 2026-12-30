@@ -29,6 +29,11 @@ include(dependencies/common)
 include(compile_definitions/common)
 include(targets/common)
 
-install(TARGETS sunshine RUNTIME DESTINATION "." COMPONENT application)
+add_executable(echostream_benchmark WIN32 src/platform/windows/benchmark_scene.cpp)
+target_compile_features(echostream_benchmark PRIVATE cxx_std_17)
+target_link_libraries(echostream_benchmark PRIVATE d3d11 d3dcompiler)
+target_link_options(echostream_benchmark PRIVATE -static-libgcc -static-libstdc++)
+
+install(TARGETS sunshine echostream_benchmark RUNTIME DESTINATION "." COMPONENT application)
 install(FILES "${ZLIB}" DESTINATION "." COMPONENT application)
 install(DIRECTORY src_assets/windows/assets/shaders DESTINATION assets COMPONENT assets)

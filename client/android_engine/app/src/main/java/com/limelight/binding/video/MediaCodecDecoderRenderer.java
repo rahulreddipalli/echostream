@@ -46,6 +46,14 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     // Latency profile: favor minimal end-to-end delay over absolute smoothness.
     // Set true to enable a 'latest-only' fast path in the render loop.
     private boolean preferLowerDelays = false;
+    private boolean benchmarkBalancedPacing;
+    private final AdaptiveFramePacer adaptiveFramePacer;
+    private int adaptiveVsyncs;
+    private long adaptiveDisplayPeriodNs;
+
+    public void enableBenchmarkBalancedPacing() {
+        benchmarkBalancedPacing = true;
+    }
 
 
     // Force tight thresholds regardless of device refresh (use vsyncPeriodNs always)
@@ -68,14 +76,14 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             long now = System.nanoTime();
             boolean immediate = preferLowerDelays && (frameTimeNanos <= now + 300_000L);
             if (immediate) {
-                videoDecoder.releaseOutputBuffer(bufferIndex, true);
+                releaseTracedOutput(bufferIndex, true);
             } else {
-                videoDecoder.releaseOutputBuffer(bufferIndex, frameTimeNanos);
+                releaseTracedOutput(bufferIndex, frameTimeNanos);
             }
         } catch (Throwable t) {
             try {
                 // Fallback to immediate if timestamped release fails for any reason
-                videoDecoder.releaseOutputBuffer(bufferIndex, true);
+                releaseTracedOutput(bufferIndex, true);
             } catch (Throwable ignored) {}
         }
     }
@@ -381,6 +389,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.context = activity;
         this.activity = activity;
         this.prefs = prefs;
+        this.adaptiveFramePacer = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE
+                ? new AdaptiveFramePacer() : null;
         this.crashListener = crashListener;
         this.consecutiveCrashCount = consecutiveCrashCount;
         this.glRenderer = glRenderer;
@@ -669,6 +679,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         try {
             videoDecoder = MediaCodec.createByCodecName(selectedDecoderInfo.getName());
             configureAndStartDecoder(format);
+            if (performanceTrace != null) {
+                String lowLatencyKey = "vendor.qti-ext-dec-low-latency.enable";
+                performanceTrace.decoder(videoFormat, selectedDecoderInfo.getName(),
+                        format.containsKey(lowLatencyKey) && format.getInteger(lowLatencyKey) == 1);
+            }
             LimeLog.info("Using codec " + selectedDecoderInfo.getName() + " for hardware decoding " + format.getString(MediaFormat.KEY_MIME));
             configured = true;
         } catch (IllegalArgumentException e) {
@@ -787,14 +802,19 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             }
         }
 
-        if ((USE_FRAME_RENDER_TIME || echoFirstFrameListener != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if ((USE_FRAME_RENDER_TIME || echoFirstFrameListener != null || performanceTrace != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             videoDecoder.setOnFrameRenderedListener(new MediaCodec.OnFrameRenderedListener() {
                 @Override
                 public void onFrameRendered(MediaCodec mediaCodec, long presentationTimeUs, long renderTimeNanos) {
+                    if (performanceTrace != null && mediaCodec == videoDecoder) {
+                        performanceTrace.rendered(presentationTimeUs, renderTimeNanos);
+                    }
                     Runnable callback = echoFirstFrameListener;
                     if (callback != null && mediaCodec == videoDecoder) {
                         echoFirstFrameListener = null;
-                        if (!USE_FRAME_RENDER_TIME) mediaCodec.setOnFrameRenderedListener(null, null);
+                        if (!USE_FRAME_RENDER_TIME && performanceTrace == null) {
+                            mediaCodec.setOnFrameRenderedListener(null, null);
+                        }
                         callback.run();
                     }
                     long delta = (renderTimeNanos / 1000000L) - (presentationTimeUs / 1000);
@@ -846,6 +866,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 nextInputBuffer = null;
                 nextInputBufferIndex = -1;
                 outputBufferQueue.clear();
+                if (adaptiveFramePacer != null) {
+                    adaptiveFramePacer.reset();
+                }
 
                 // If we just need a flush, do so now with all threads quiesced.
                 if (codecRecoveryType.get() == CR_RECOVERY_TYPE_FLUSH) {
@@ -1093,6 +1116,15 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             frameTimeNanos -= activity.getWindowManager().getDefaultDisplay().getAppVsyncOffsetNanos();
         }
 
+        if (adaptiveFramePacer != null) {
+            long periodNs = adaptiveDisplayPeriod();
+            adaptiveFramePacer.updateDisplay(frameTimeNanos + 2 * periodNs,
+                    frameTimeNanos + periodNs / 2, periodNs);
+            doCodecRecoveryIfRequired(CR_FLAG_CHOREOGRAPHER);
+            Choreographer.getInstance().postFrameCallback(this);
+            return;
+        }
+
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
         long actualFrameTimeDeltaNs = frameTimeNanos - lastRenderedFrameTimeNanos;
@@ -1111,7 +1143,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                             // ULL: present at next VSYNC (no scheduling)
                             releaseWithPolicy(nextOutputBuffer, System.nanoTime());} else {
                             // Smooth/Balanced: keep timestamp scheduling
-                            videoDecoder.releaseOutputBuffer(nextOutputBuffer, frameTimeNanos);
+                            releaseTracedOutput(nextOutputBuffer, frameTimeNanos);
                         }
 
                     }
@@ -1128,10 +1160,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                     lastRenderedFrameTimeNanos = frameTimeNanos;
                     activeWindowVideoStats.totalFramesRendered++;
+                    if (benchmarkBalancedPacing && performanceTrace != null) {
+                        performanceTrace.recordBalancedSubmission();
+                    }
                 } catch (IllegalStateException ignored) {
                     try {
                         // Try to avoid leaking the output buffer by releasing it without rendering
-                        videoDecoder.releaseOutputBuffer(nextOutputBuffer, false);
+                        releaseTracedOutput(nextOutputBuffer, false);
                     } catch (IllegalStateException e) {
                         // This will leak nextOutputBuffer, but there's really nothing else we can do
                         e.printStackTrace();
@@ -1149,8 +1184,31 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         Choreographer.getInstance().postFrameCallback(this);
     }
 
+    private long adaptiveDisplayPeriod() {
+        if ((adaptiveVsyncs++ & 31) == 0) {
+            float displayHz = activity.getWindowManager().getDefaultDisplay().getRefreshRate();
+            adaptiveDisplayPeriodNs = Math.round(1_000_000_000.0 /
+                    (displayHz > 0 ? displayHz : Math.max(1, refreshRate)));
+        }
+        return adaptiveDisplayPeriodNs;
+    }
+
+    @android.annotation.TargetApi(33)
+    private final class AdaptiveVsyncCallback implements Choreographer.VsyncCallback {
+        @Override
+        public void onVsync(Choreographer.FrameData data) {
+            if (stopping) return;
+
+            Choreographer.FrameTimeline timeline = data.getPreferredFrameTimeline();
+            adaptiveFramePacer.updateDisplay(timeline.getExpectedPresentationTimeNanos(),
+                    timeline.getDeadlineNanos(), adaptiveDisplayPeriod());
+            doCodecRecoveryIfRequired(CR_FLAG_CHOREOGRAPHER);
+            Choreographer.getInstance().postVsyncCallback(this);
+        }
+    }
+
     private void startChoreographerThread() {
-        if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
+        if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED && adaptiveFramePacer == null) {
             // Not using Choreographer in this pacing mode
             return;
         }
@@ -1164,7 +1222,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         choreographerHandler.post(new Runnable() {
             @Override
             public void run() {
-                Choreographer.getInstance().postFrameCallback(MediaCodecDecoderRenderer.this);
+                if (adaptiveFramePacer != null && Build.VERSION.SDK_INT >= 33) {
+                    Choreographer.getInstance().postVsyncCallback(new AdaptiveVsyncCallback());
+                } else {
+                    Choreographer.getInstance().postFrameCallback(MediaCodecDecoderRenderer.this);
+                }
             }
         });
     }
@@ -1227,21 +1289,21 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 long lastOutputNs = System.nanoTime();
                 while (!stopping) {
                     /* LATEST_ONLY_LOW_LATENCY */
-                    if (!preferLowerDelays) {
+                    if (!preferLowerDelays && !benchmarkBalancedPacing && adaptiveFramePacer == null) {
                         try {
                             android.media.MediaCodec.BufferInfo __tmpInfo = new android.media.MediaCodec.BufferInfo();
-                            int __idx = videoDecoder.dequeueOutputBuffer(__tmpInfo, 0);
+                            int __idx = dequeueTracedOutput(__tmpInfo, 0);
                             int __last = -1;
                             long __lastPtsUs = -1L;
 
                             // Drain non-blocking; keep only the newest buffer
                             while (__idx >= 0) {
                                 if (__last >= 0) {
-                                    try { videoDecoder.releaseOutputBuffer(__last, false); } catch (Throwable ignored) {}
+                                    try { releaseTracedOutput(__last, false); } catch (Throwable ignored) {}
                                 }
                                 __last = __idx;
                                 __lastPtsUs = __tmpInfo.presentationTimeUs;
-                                __idx = videoDecoder.dequeueOutputBuffer(__tmpInfo, 0);
+                                __idx = dequeueTracedOutput(__tmpInfo, 0);
                             }
 
                             if (__last >= 0) {
@@ -1249,6 +1311,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                 if (android.os.Build.VERSION.SDK_INT >= 21) {
                                     releaseWithPolicy(__last, System.nanoTime());} else {
                                     releaseWithPolicy(__last, System.nanoTime());}
+                                activeWindowVideoStats.totalFramesRendered++;
 
                                 // Update decode->present EWMA and decode stats if we have a valid PTS
                                 if (__lastPtsUs >= 0) {
@@ -1266,13 +1329,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                     try {
                         // Try to output a frame
-                        int outIndex = videoDecoder.dequeueOutputBuffer(info, getOutputDequeueTimeoutUs());
+                        int outIndex = dequeueTracedOutput(info, getOutputDequeueTimeoutUs());
 
                         if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
                             // reduced backoff 0–500 µs
                             tryAgainStreak++;
                             int backoffUs = (tryAgainStreak <= 2) ? 250 : 500;
-                            outIndex = videoDecoder.dequeueOutputBuffer(info, backoffUs);
+                            outIndex = dequeueTracedOutput(info, backoffUs);
                         } else {
                             tryAgainStreak = 0;
                         }
@@ -1297,11 +1360,22 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                             }
                             lastDecoderPtsUs = presentationTimeUs;
 
-                            // Render the latest frame now if frame pacing isn't in balanced mode
-                            if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                            if (adaptiveFramePacer != null) {
+                                long targetNs = adaptiveFramePacer.targetFor(System.nanoTime());
+                                if (targetNs == AdaptiveFramePacer.DISCARD) {
+                                    releaseTracedOutput(lastIndex, false);
+                                    frameDropped = true;
+                                } else {
+                                    releaseTracedOutput(lastIndex, targetNs);
+                                    activeWindowVideoStats.totalFramesRendered++;
+                                    if (performanceTrace != null) {
+                                        performanceTrace.recordAdaptiveSubmission(adaptiveFramePacer.usedLaterSlot());
+                                    }
+                                }
+                            } else if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
                                 // Get the last output buffer in the queue
-                                while ((outIndex = videoDecoder.dequeueOutputBuffer(info, getOutputDequeueTimeoutUs())) >= 0) {
-                                    videoDecoder.releaseOutputBuffer(lastIndex, false);
+                                while ((outIndex = dequeueTracedOutput(info, getOutputDequeueTimeoutUs())) >= 0) {
+                                    releaseTracedOutput(lastIndex, false);
                                     frameDropped = true; // we're discarding the oldest one
 
                                     numFramesOut++;
@@ -1328,7 +1402,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                                 // ULL: present at next VSYNC (no scheduling)
                                                 releaseWithPolicy(lastIndex, System.nanoTime());} else {
                                                 // Smooth/Balanced: keep timestamp scheduling
-                                                videoDecoder.releaseOutputBuffer(lastIndex, /* render */ false);
+                                                releaseTracedOutput(lastIndex, /* render */ false);
                                             }
 
                                             frameDropped = true;
@@ -1341,7 +1415,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                             // ULL: present at next VSYNC (no scheduling)
                                             releaseWithPolicy(lastIndex, System.nanoTime());} else {
                                             // Smooth/Balanced: keep timestamp scheduling
-                                            videoDecoder.releaseOutputBuffer(lastIndex, nowNs);
+                                            releaseTracedOutput(lastIndex, nowNs);
                                         }
 
                                         lastPresentNs = nowNs;
@@ -1358,7 +1432,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                             if (android.os.Build.VERSION.SDK_INT >= 21) {
                                                 long __ts = System.nanoTime();
                                                 releaseWithPolicy(lastIndex, System.nanoTime());} else {
-                                                videoDecoder.releaseOutputBuffer(lastIndex, false);
+                                                releaseTracedOutput(lastIndex, false);
                                             }
                                         }
 
@@ -1401,7 +1475,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                                 // ULL: present at next VSYNC (no scheduling)
                                                 releaseWithPolicy(lastIndex, System.nanoTime());} else {
                                                 // Smooth/Balanced: keep timestamp scheduling
-                                                videoDecoder.releaseOutputBuffer(lastIndex, /* render */ false);
+                                                releaseTracedOutput(lastIndex, /* render */ false);
                                             }
 
                                             frameDropped = true;
@@ -1414,7 +1488,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                             // ULL: present at next VSYNC (no scheduling)
                                             releaseWithPolicy(lastIndex, System.nanoTime());} else {
                                             // Smooth/Balanced: keep timestamp scheduling
-                                            videoDecoder.releaseOutputBuffer(lastIndex, nowNs);
+                                            releaseTracedOutput(lastIndex, nowNs);
                                         }
 
                                         lastPresentNs = nowNs;
@@ -1432,7 +1506,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                             if (android.os.Build.VERSION.SDK_INT >= 21) {
                                                 long __ts = System.nanoTime();
                                                 releaseWithPolicy(lastIndex, System.nanoTime());} else {
-                                                videoDecoder.releaseOutputBuffer(lastIndex, false);
+                                                releaseTracedOutput(lastIndex, false);
                                             }
                                         }
 
@@ -1454,11 +1528,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                 // run for a while (if there is a huge mismatch between stream FPS and display
                                 // refresh rate).
                                 if (outputBufferQueue.size() == OUTPUT_BUFFER_QUEUE_LIMIT) {
-                                    try {
-                                        videoDecoder.releaseOutputBuffer(outputBufferQueue.take(), false);
+                                    Integer oldest = outputBufferQueue.poll();
+                                    if (oldest != null) {
+                                        releaseTracedOutput(oldest, false);
                                         frameDropped = true;
-                                    } catch (InterruptedException e) {
-                                        return;
                                     }
                                 }
 
@@ -1693,10 +1766,45 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         }
     }
 
+    private EchoPerformanceTrace performanceTrace;
+
+    public void setPerformanceTrace(EchoPerformanceTrace trace) {
+        performanceTrace = trace;
+    }
+
+    private int dequeueTracedOutput(MediaCodec.BufferInfo info, long timeoutUs) {
+        int index = videoDecoder.dequeueOutputBuffer(info, timeoutUs);
+        if (performanceTrace != null && index >= 0) {
+            performanceTrace.output(index, info.presentationTimeUs);
+        }
+        return index;
+    }
+
+    private void releaseTracedOutput(int index, boolean render) {
+        long pts = performanceTrace == null ? 0 : performanceTrace.takeOutputPts(index);
+        long submit = performanceTrace == null ? 0 : System.nanoTime();
+        videoDecoder.releaseOutputBuffer(index, render);
+        if (performanceTrace != null) performanceTrace.release(pts, render, submit, 0);
+    }
+
+    private void releaseTracedOutput(int index, long targetNs) {
+        long pts = performanceTrace == null ? 0 : performanceTrace.takeOutputPts(index);
+        long submit = performanceTrace == null ? 0 : System.nanoTime();
+        videoDecoder.releaseOutputBuffer(index, targetNs);
+        if (performanceTrace != null) performanceTrace.release(pts, true, submit, targetNs);
+    }
+
     private boolean queueNextInputBuffer(long timestampUs, int codecFlags) {
+        return queueNextInputBuffer(timestampUs, codecFlags, 0);
+    }
+
+    private boolean queueNextInputBuffer(long timestampUs, int codecFlags, int frameNumber) {
         boolean codecRecovered;
 
         try {
+            if (performanceTrace != null && (codecFlags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                performanceTrace.input(frameNumber, timestampUs);
+            }
             videoDecoder.queueInputBuffer(nextInputBufferIndex,
                     0, nextInputBuffer.position(),
                     timestampUs, codecFlags);
@@ -2158,7 +2266,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         // Copy data from our buffer list into the input buffer
         nextInputBuffer.put(decodeUnitData, 0, decodeUnitLength);
 
-        if (!queueNextInputBuffer(timestampUs, codecFlags)) {
+        if (!queueNextInputBuffer(timestampUs, codecFlags, frameNumber)) {
             return MoonBridge.DR_NEED_IDR;
         }
 

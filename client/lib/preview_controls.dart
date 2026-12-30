@@ -51,6 +51,7 @@ class PreviewControls extends StatefulWidget {
     this.dualShock4 = false,
     this.onCloseControllerOverlay,
     this.controllerMouseExitRevision = 0,
+    this.activeWindowHint,
   });
 
   static const cell = 72.0;
@@ -69,6 +70,7 @@ class PreviewControls extends StatefulWidget {
   final bool dualShock4;
   final VoidCallback? onCloseControllerOverlay;
   final int controllerMouseExitRevision;
+  final (int, String)? activeWindowHint;
 
   @override
   State<PreviewControls> createState() => _PreviewControlsState();
@@ -84,6 +86,7 @@ class _PreviewControlsState extends State<PreviewControls> {
   bool _visible = false, _gamepad = false, _controllerMouse = false, _hintVisible = false;
   bool _hintControllerMouse = false;
   _TouchMode? _hintTouchMode;
+  String? _windowHint;
   Offset? _dragCenter;
   _TouchMode _mode = _TouchMode.mouseTouchpad;
   Offset _preferred = const Offset(1, 1);
@@ -96,7 +99,11 @@ class _PreviewControlsState extends State<PreviewControls> {
     _keyboard.addListener(_reportKeyboard);
     widget.keyboardRequests?.addListener(_openKeyboard);
     _restore();
-    if (widget.physicalController) _showHint();
+    if (widget.activeWindowHint case (_, final text)) {
+      _showHint(windowHint: text);
+    } else if (widget.physicalController) {
+      _showHint();
+    }
   }
 
   Future<void> _restore() async {
@@ -151,9 +158,12 @@ class _PreviewControlsState extends State<PreviewControls> {
         _hintVisible = false;
       }
     }
+    if (widget.activeWindowHint != oldWidget.activeWindowHint) {
+      if (widget.activeWindowHint case (_, final text)) _showHint(windowHint: text);
+    }
     if (widget.controllerOpen == oldWidget.controllerOpen) return;
     if (widget.controllerOpen) {
-      _hintVisible = false;
+      if (_windowHint == null) _hintVisible = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.controllerOpen) _minimise.requestFocus();
       });
@@ -162,13 +172,14 @@ class _PreviewControlsState extends State<PreviewControls> {
     }
   }
 
-  void _showHint({_TouchMode? touchMode, bool controllerMouse = false}) {
-    if (touchMode == null && !controllerMouse && !widget.showShortcutHint) return;
+  void _showHint({_TouchMode? touchMode, bool controllerMouse = false, String? windowHint}) {
+    if (touchMode == null && !controllerMouse && windowHint == null && !widget.showShortcutHint) return;
     _hintTouchMode = touchMode;
     _hintControllerMouse = controllerMouse;
+    _windowHint = windowHint;
     _hintVisible = true;
     _hideHint?.cancel();
-    _hideHint = Timer(Duration(seconds: controllerMouse ? 12 : 8), () {
+    _hideHint = Timer(Duration(seconds: windowHint != null ? 5 : controllerMouse ? 12 : 8), () {
       if (mounted) setState(() => _hintVisible = false);
     });
   }
@@ -481,24 +492,34 @@ class _PreviewControlsState extends State<PreviewControls> {
                   ),
                 ),
               ),
-              if (_hintTouchMode != null || _hintControllerMouse ||
+              if (_windowHint != null || _hintTouchMode != null || _hintControllerMouse ||
                   (widget.physicalController && widget.showShortcutHint))
                 Positioned.fill(
                   child: IgnorePointer(
                     child: TweenAnimationBuilder<double>(
                       tween: Tween(end: _hintVisible ? 1.0 : 0.0),
                       duration: const Duration(milliseconds: 180),
+                      onEnd: () {
+                        if (!_hintVisible && _windowHint != null) {
+                          setState(() => _windowHint = null);
+                        }
+                      },
                       builder: (context, opacity, child) => _PlayerHintLayout(
                         key: const ValueKey('player-hint-layout'),
                         safeViewport: safeViewport,
                         bands: hintBands,
                         pill: (position & pillSize).inflate(4),
                         fallbackOpacity: opacity,
-                        keepInLetterbox: _hintTouchMode != null ||
-                            (_hintControllerMouse ? _controllerMouse : !widget.controllerOpen),
+                        keepInLetterbox: _windowHint == null && (_hintTouchMode != null ||
+                            (_hintControllerMouse ? _controllerMouse : !widget.controllerOpen)),
                         child: child!,
                       ),
                       child: switch (_hintTouchMode) {
+                        _ when _windowHint != null => _PlayerHintPill(
+                          child: Semantics(liveRegion: true, child: Text(
+                            _windowHint!, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          )),
+                        ),
                         final mode? => _TouchModeHint(mode: mode),
                         null when _hintControllerMouse => _ControllerMouseHint(family: hintFamily),
                         null => _PlayerShortcutHint(family: hintFamily),

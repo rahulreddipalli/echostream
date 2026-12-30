@@ -216,6 +216,23 @@ public class MoonBridge {
     }
 
     //todo 不显示画面
+    private static volatile com.limelight.binding.video.EchoPerformanceTrace performanceTrace;
+
+    public static void setPerformanceTrace(com.limelight.binding.video.EchoPerformanceTrace trace) {
+        performanceTrace = trace;
+        setVideoTraceEnabled(trace != null);
+    }
+
+    private static native void setVideoTraceEnabled(boolean enabled);
+    public static native void setBenchmarkNetworkEnabled(boolean enabled);
+    public static native int[] readBenchmarkNetwork(long firstPacket, long endPacket,
+                                                     long firstFrame, long endFrame);
+
+    public static void bridgeTraceDecodeUnit(int frame, long firstPacket, long ready, long handoff) {
+        var trace = performanceTrace;
+        if (trace != null) trace.decodeUnit(frame, firstPacket, ready, handoff);
+    }
+
     public static int bridgeDrSubmitDecodeUnit(byte[] decodeUnitData, int decodeUnitLength, int decodeUnitType,
                                                int frameNumber, int frameType, char frameHostProcessingLatency,
                                                long receiveTimeMs, long enqueueTimeMs) {

@@ -20,6 +20,7 @@ static bool strictIdrFrameWait;
 static uint64_t syntheticPtsBase;
 static uint16_t frameHostProcessingLatency;
 static uint64_t firstPacketReceiveTime;
+static uint64_t traceFirstPacketNs;
 static unsigned int firstPacketPresentationTime;
 static bool dropStatePending;
 static bool idrFrameProcessed;
@@ -486,6 +487,8 @@ static void reassembleFrame(int frameNumber) {
             qdu->decodeUnit.receiveTimeMs = firstPacketReceiveTime;
             qdu->decodeUnit.presentationTimeMs = firstPacketPresentationTime;
             qdu->decodeUnit.enqueueTimeMs = LiGetMillis();
+            qdu->decodeUnit.traceFirstPacketNs = traceFirstPacketNs;
+            qdu->decodeUnit.traceReadyNs = EchoVideoTraceNowNs();
 
             // These might be wrong for a few frames during a transition between SDR and HDR,
             // but the effects shouldn't very noticable since that's an infrequent operation.
@@ -741,7 +744,7 @@ static bool isFirstPacket(uint8_t flags, uint8_t fecBlockNumber) {
 // The caller will free *existingEntry unless we NULL it
 static void processRtpPayload(PNV_VIDEO_PACKET videoPacket, int length,
                        uint64_t receiveTimeMs, unsigned int presentationTimeMs,
-                       PLENTRY_INTERNAL* existingEntry) {
+                       uint64_t firstPacketNs, PLENTRY_INTERNAL* existingEntry) {
     BUFFER_DESC currentPos;
     uint32_t frameIndex;
     uint8_t flags;
@@ -824,6 +827,7 @@ static void processRtpPayload(PNV_VIDEO_PACKET videoPacket, int length,
         decodingFrame = true;
         frameType = FRAME_TYPE_PFRAME;
         firstPacketReceiveTime = receiveTimeMs;
+        traceFirstPacketNs = firstPacketNs;
         
         // Some versions of Sunshine don't send a valid PTS, so we will
         // synthesize one using the receive time as the time base.
@@ -1175,6 +1179,7 @@ void queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntryPtr) {
                       queueEntry.length - dataOffset,
                       queueEntry.receiveTimeMs,
                       queueEntry.presentationTimeMs,
+                      queueEntry.traceFirstPacketNs,
                       &existingEntry);
 
     if (existingEntry != NULL) {

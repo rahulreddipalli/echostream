@@ -40,6 +40,7 @@
 #define TERMINATE_APP_UUID "E16CBE1B-295D-4632-9A76-EC4180C857D3"
 
 namespace proc {
+  inline constexpr auto echo_benchmark_uuid = "72cf5bda-18cf-4876-b1f1-6aa18c7ae672";
   using file_t = util::safe_ptr_v2<FILE, int, fclose>;
 
 #ifdef _WIN32
@@ -90,6 +91,7 @@ namespace proc {
     std::string steam_app_id;
     std::string echo_install_dir;
     std::string echo_executable;
+    bool echo_benchmark = false;
     bool elevated;
     bool auto_detach;
     bool wait_all;

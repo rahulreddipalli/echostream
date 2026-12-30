@@ -1583,6 +1583,36 @@ namespace proc {
       }
     }
 
+#ifdef _WIN32
+    if (echostream_host::managed) {
+      std::wstring module(32768, L'\0');
+      const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+      if (length > 0 && length < module.size()) {
+        module.resize(length);
+        const auto executable = std::filesystem::path {module}.parent_path() / L"echostream_benchmark.exe";
+        std::error_code error;
+        if (std::filesystem::is_regular_file(executable, error)) {
+          ctx_t benchmark {};
+          benchmark.uuid = echo_benchmark_uuid;
+          benchmark.name = "Stream Benchmark";
+          const auto possible_ids = calculate_app_id(benchmark.name, "", static_cast<int>(apps.size()));
+          benchmark.id = std::get<0>(possible_ids);
+          if (std::any_of(apps.begin(), apps.end(), [&](const auto &app) { return app.id == benchmark.id; })) {
+            benchmark.id = std::get<1>(possible_ids);
+          }
+          benchmark.echo_executable = platf::to_utf8(executable.native());
+          benchmark.echo_install_dir = platf::to_utf8(executable.parent_path().native());
+          benchmark.cmd = '"' + benchmark.echo_executable + '"';
+          benchmark.echo_benchmark = true;
+          benchmark.terminate_on_pause = true;
+          benchmark.wait_all = true;
+          benchmark.scale_factor = 100;
+          benchmark.exit_timeout = std::chrono::seconds {3};
+          apps.emplace_back(std::move(benchmark));
+        }
+      }
+    }
+#endif
     return proc::proc_t {
       std::move(this_env),
       std::move(apps)

@@ -165,6 +165,10 @@ typedef struct _DECODE_UNIT {
     // can be calculated by LiGetMillis() - enqueueTimeMs.
     uint64_t enqueueTimeMs;
 
+    // Optional EchoStream diagnostics in the Android monotonic domain.
+    uint64_t traceFirstPacketNs;
+    uint64_t traceReadyNs;
+
     // Presentation time in milliseconds with the epoch at the first captured frame.
     // This can be used to aid frame pacing or to drop old frames that were queued too
     // long prior to display.

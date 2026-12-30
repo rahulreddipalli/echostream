@@ -7,6 +7,7 @@ typedef struct _RTPV_QUEUE_ENTRY {
     struct _RTPV_QUEUE_ENTRY* prev;
     PRTP_PACKET packet;
     uint64_t receiveTimeMs;
+    uint64_t traceFirstPacketNs;
     uint32_t presentationTimeMs;
     int length;
     bool isParity;
@@ -23,6 +24,7 @@ typedef struct _RTP_VIDEO_QUEUE {
     RTPV_QUEUE_LIST completedFecBlockList;
 
     uint64_t bufferFirstRecvTimeMs;
+    uint64_t traceBlockFirstPacketNs;
     uint32_t bufferLowestSequenceNumber;
     uint32_t bufferHighestSequenceNumber;
     uint32_t bufferFirstParitySequenceNumber;
@@ -52,6 +54,12 @@ typedef struct _RTP_VIDEO_QUEUE {
 
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
+void EchoSetVideoTraceEnabled(bool enabled);
+void EchoSetBenchmarkNetworkEnabled(bool enabled);
+bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
+                              uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]);
+uint64_t EchoVideoTraceNowNs(void);
+
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry);
 uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue);
 void RtpvSubmitQueuedPackets(PRTP_VIDEO_QUEUE queue);

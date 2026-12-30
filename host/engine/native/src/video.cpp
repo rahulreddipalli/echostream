@@ -28,6 +28,7 @@ extern "C" {
 #include "input.h"
 #include "logging.h"
 #include "nvenc/nvenc_base.h"
+#include "performance_trace.h"
 #include "platform/common.h"
 #include "sync.h"
 #include "video.h"
@@ -1470,6 +1471,8 @@ namespace video {
 
       packet->replacements = &session.replacements;
       packet->channel_data = channel_data;
+      stream::performance::record(channel_data, packet->frame_index(), stream::performance::stage::bitstream_ready,
+                                  static_cast<std::uint32_t>(packet->data_size()));
       packets->raise(std::move(packet));
     }
 
@@ -1491,12 +1494,15 @@ namespace video {
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
+    stream::performance::record(channel_data, packet->frame_index(), stream::performance::stage::bitstream_ready,
+                                static_cast<std::uint32_t>(packet->data_size()));
     packets->raise(std::move(packet));
 
     return 0;
   }
 
   int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+    stream::performance::record(channel_data, frame_nr, stream::performance::stage::encoder_call);
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
       return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp);
     } else if (auto nvenc_session = dynamic_cast<nvenc_encode_session_t *>(&session)) {
@@ -2018,10 +2024,12 @@ namespace video {
             continue;
           }
 
+          stream::performance::record(channel_data, frame_nr, stream::performance::stage::capture_dequeued);
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             break;
           }
+          stream::performance::record(channel_data, frame_nr, stream::performance::stage::conversion_returned);
 
           if (time_diff < frame_variation_threshold) {
             *frame_timestamp = encode_frame_timestamp;
@@ -2264,11 +2272,14 @@ namespace video {
             ctx->idr_events->pop();
           }
 
-          if (frame_captured && pos->session->convert(*img)) {
-            BOOST_LOG(error) << "Could not convert image"sv;
-            ctx->shutdown_event->raise(true);
-
-            continue;
+          if (frame_captured) {
+            stream::performance::record(ctx->channel_data, ctx->frame_nr, stream::performance::stage::capture_dequeued);
+            if (pos->session->convert(*img)) {
+              BOOST_LOG(error) << "Could not convert image"sv;
+              ctx->shutdown_event->raise(true);
+              continue;
+            }
+            stream::performance::record(ctx->channel_data, ctx->frame_nr, stream::performance::stage::conversion_returned);
           }
 
           std::optional<std::chrono::steady_clock::time_point> frame_timestamp;

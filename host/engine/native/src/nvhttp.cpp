@@ -50,6 +50,8 @@
 
 using namespace std::literals;
 
+#include "performance_trace.h"
+
 namespace nvhttp {
 
   namespace fs = std::filesystem;
@@ -965,6 +967,7 @@ namespace nvhttp {
   static bool bind_echo_window(rtsp_stream::launch_session_t &session, const std::string &owner) {
     if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid()) {
       session.capture_window = echo_game->capture_target();
+      session.echo_benchmark = echo_game->uuid == proc::echo_benchmark_uuid;
       if (session.capture_window.handle) {
         if (session.host_audio) {
           pending_echo_audio = {};
@@ -999,8 +1002,14 @@ namespace nvhttp {
   }
 
   static std::string echo_foreground_app() {
+    const auto window = GetForegroundWindow();
+    wchar_t title[256] {};
+    const auto title_length = GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+    if (title_length > 0) {
+      return platf::to_utf8(std::wstring_view {title, static_cast<std::size_t>(title_length)});
+    }
     DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    GetWindowThreadProcessId(window, &process);
     const auto handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
     if (!handle) return "Windows";
     std::wstring path(32768, L'\0');
@@ -1585,7 +1594,7 @@ namespace nvhttp {
           launch_session->client_undo_cmds.clear();
         }
 
-        if (echostream_host::managed && (app_iter->steam_app_id.empty() || app_iter->cmd.empty())) {
+        if (echostream_host::managed && ((!app_iter->echo_benchmark && app_iter->steam_app_id.empty()) || app_iter->cmd.empty())) {
           tree.put("root.<xmlattr>.status_code", 503);
           tree.put("root.<xmlattr>.status_message", "Steam could not be found for this installed game. Rescan the host library.");
           tree.put("root.gamesession", 0);
@@ -1759,136 +1768,37 @@ namespace nvhttp {
 #endif
   }
 
-#ifdef _WIN32
-  static bool echo_game_is_foreground(HWND window) {
-    return echo_game_window() == window && !IsIconic(window) && GetForegroundWindow() == window;
-  }
-
-  static bool wait_for_echo_game_focus(HWND window, std::chrono::milliseconds timeout) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    do {
-      if (echo_game_is_foreground(window)) return true;
-      if (echo_game_window() != window) return false;
-      std::this_thread::sleep_for(10ms);
-    } while (std::chrono::steady_clock::now() < deadline);
-    return echo_game_is_foreground(window);
-  }
-
-  static std::string_view click_echo_game_window(HWND window) {
-    if (echo_game_window() != window || !IsWindowVisible(window) ||
-        !IsWindowEnabled(window) || IsIconic(window)) return "game window unavailable"sv;
-
-    const bool has_title_bar = (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
-    POINT target {};
-    if (has_title_bar) {
-      TITLEBARINFO title_bar {};
-      title_bar.cbSize = sizeof(title_bar);
-      if (!GetTitleBarInfo(window, &title_bar)) return "could not inspect the game title bar"sv;
-      const auto &rect = title_bar.rcTitleBar;
-      if (rect.right <= rect.left || rect.bottom <= rect.top) return "game title bar is empty"sv;
-      target = {rect.left + (rect.right - rect.left) / 2, rect.top + (rect.bottom - rect.top) / 2};
-    } else {
-      RECT rect {};
-      if (!GetClientRect(window, &rect) || rect.right <= 0 || rect.bottom <= 0) return "game client area is empty"sv;
-      // A borderless game gets a click near its corner only on its streaming display.
-      target = {std::min<LONG>(16, rect.right / 2), std::min<LONG>(16, rect.bottom / 2)};
-      if (!ClientToScreen(window, &target)) return "could not locate the game client area"sv;
-      const auto monitor = MonitorFromPoint(target, MONITOR_DEFAULTTONULL);
-      MONITORINFOEXW monitor_info {};
-      monitor_info.cbSize = sizeof(monitor_info);
-      if (!proc::proc.virtual_display || !monitor ||
-          !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&monitor_info)) ||
-          platf::to_utf8(monitor_info.szDevice) != proc::proc.display_name) {
-        return "borderless game is outside the streaming display"sv;
-      }
-    }
-    if (!MonitorFromPoint(target, MONITOR_DEFAULTTONULL)) return "game click point is off screen"sv;
-    if (WindowFromPoint(target) != window) return "game click point is covered"sv;
-
-    DWORD_PTR area = HTNOWHERE;
-    if (!SendMessageTimeoutW(window, WM_NCHITTEST, 0, MAKELPARAM(target.x, target.y),
-          SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, &area)) return "game did not answer the hit test"sv;
-    if (area != (has_title_bar ? HTCAPTION : HTCLIENT)) return "game click point failed the hit test"sv;
-
-    POINT previous {};
-    if (!GetCursorPos(&previous) || !SetCursorPos(target.x, target.y)) return "could not position the pointer"sv;
-    const auto restore_cursor = util::fail_guard([&] {
-      POINT current {};
-      if (GetCursorPos(&current) && current.x == target.x && current.y == target.y) {
-        SetCursorPos(previous.x, previous.y);
-      }
-    });
-
-    POINT current {};
-    if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || !GetCursorPos(&current) ||
-        current.x != target.x || current.y != target.y ||
-        echo_game_window() != window || WindowFromPoint(current) != window ||
-        IsIconic(window) || !IsWindowEnabled(window) || echo_game_is_foreground(window)) {
-      return "window or pointer changed before the click"sv;
-    }
-
-    INPUT click[2] {};
-    click[0].type = click[1].type = INPUT_MOUSE;
-    click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    const auto sent = SendInput(2, click, sizeof(INPUT));
-    if (sent == 1) SendInput(1, &click[1], sizeof(INPUT));
-    if (sent != 2) return "Windows did not send a complete click"sv;
-    const bool focused = wait_for_echo_game_focus(window, 180ms);
-    if (has_title_bar) return focused ? "title-bar click focused the game"sv : "title-bar click did not focus the game"sv;
-    return focused ? "borderless window click focused the game"sv : "borderless window click did not focus the game"sv;
-  }
-
-  static void echo_refocus(resp_https_t response, req_https_t request) {
-    std::lock_guard lock {echostream_host::catalog_mutex};
+  static void echo_trace_clock(resp_https_t response, req_https_t request) {
+    using namespace stream::performance;
+    const auto receive_ns = nanoseconds(clock::now());
     const auto client = get_verified_cert(request);
-    const auto args = request->parse_query_string();
-    const auto window = echo_game_window();
-    const bool permitted = window && client && client->uuid == echo_focus_owner &&
-      !!(client->perm & PERM::launch) && rtsp_stream::session_count() > 0 &&
-      get_arg(args, "appuuid", "") == echo_game->uuid;
-    bool focused = permitted && echo_game_is_foreground(window);
-    if (permitted && !focused) {
-      BOOST_LOG(info) << "Refocus requested while foreground app is ["sv << echo_foreground_app() << ']';
-      if (IsIconic(window)) {
-        const bool restored = ShowWindowAsync(window, SW_RESTORE) != FALSE;
-        focused = wait_for_echo_game_focus(window, 180ms);
-        BOOST_LOG(info) << "Refocus restore requested: "sv << restored << ", game still minimized: "sv << !!IsIconic(window);
-      }
-      if (!focused && echo_game_window() == window && !IsIconic(window)) {
-        const bool activated = SetForegroundWindow(window) != FALSE;
-        focused = wait_for_echo_game_focus(window, 180ms);
-        BOOST_LOG(info) << "Refocus SetForegroundWindow accepted: "sv << activated << ", verified: "sv << focused;
-      }
-      if (!focused && echo_game_window() == window && IsWindowVisible(window) &&
-          IsWindowEnabled(window) && !IsIconic(window)) {
-        // Raise only the tracked game. Windows still decides whether it may take input focus.
-        const bool raised = SetWindowPos(window, HWND_TOP, 0, 0, 0, 0,
-          SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) != FALSE;
-        focused = wait_for_echo_game_focus(window, 180ms);
-        BOOST_LOG(info) << "Refocus SetWindowPos accepted: "sv << raised << ", verified: "sv << focused;
-      }
-      if (!focused && config::input.mouse && !!(client->perm & PERM::input_mouse)) {
-        BOOST_LOG(info) << "Refocus click fallback: "sv << click_echo_game_window(window);
-      } else if (!focused) {
-        BOOST_LOG(info) << "Refocus click fallback unavailable: mouse input is disabled or not permitted."sv;
-      }
+    if (!client || !(client->perm & PERM::launch)) {
+      response->write(SimpleWeb::StatusCode::client_error_forbidden);
+      return;
     }
-    const bool refocused = permitted && echo_game_is_foreground(window);
-    if (permitted && !refocused) {
-      BOOST_LOG(info) << "Refocus failed; foreground app is ["sv << echo_foreground_app() << ']';
-    } else if (!permitted && client) {
-      BOOST_LOG(info) << "Refocus rejected: game unavailable, session not owned, or launch permission missing."sv;
+    const auto session = rtsp_stream::find_session(client->uuid);
+    const auto sample = session ? stream::session::trace_status(*session) : std::nullopt;
+    if (!sample) {
+      response->write(SimpleWeb::StatusCode::client_error_not_found);
+      return;
     }
-    pt::ptree tree;
-    tree.put("root.<xmlattr>.status_code", permitted ? 200 : 403);
-    tree.put("root.refocused", refocused ? 1 : 0);
-    std::ostringstream data;
-    pt::write_xml(data, tree);
-    response->write(data.str());
-    response->close_connection_after_response = true;
+    const auto send_ns = nanoseconds(clock::now());
+    std::string video_send;
+    if (sample->video_send) {
+      const auto &sent = *sample->video_send;
+      video_send = "<sentLastFrame>" + std::to_string(sent.last_frame) +
+        "</sentLastFrame><sentFrames>" + std::to_string(sent.frames) +
+        "</sentFrames><sentPackets>" + std::to_string(sent.packets) +
+        "</sentPackets><sentDataPackets>" + std::to_string(sent.data_packets) +
+        "</sentDataPackets><sentFrameDiscontinuities>" + std::to_string(sent.discontinuities) +
+        "</sentFrameDiscontinuities>";
+    }
+    response->write("<root status_code=\"200\"><version>1</version><session>" +
+      std::to_string(sample->id) + "</session><receiveNs>" + std::to_string(receive_ns) +
+      "</receiveNs><sendNs>" + std::to_string(send_ns) + "</sendNs><encodedBytes>" +
+      std::to_string(sample->encoded_bytes) + "</encodedBytes><encoderKbps>" +
+      std::to_string(sample->encoder_kbps) + "</encoderKbps>" + video_send + "</root>");
   }
-#endif
 
   void cancel(resp_https_t response, req_https_t request) {
     std::unique_lock catalog_lock {echostream_host::catalog_mutex, std::defer_lock};
@@ -2211,11 +2121,9 @@ namespace nvhttp {
         resume(host_audio, resp, req);
       };
       https_server.resource["^/cancel$"]["GET"] = cancel;
-#ifdef _WIN32
       if (echostream_host::managed) {
-        https_server.resource["^/echostream/refocus$"]["POST"] = echo_refocus;
+        https_server.resource["^/echostream/trace-clock$"]["GET"] = echo_trace_clock;
       }
-#endif
     }
     if (!echostream_host::managed) {
       https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;

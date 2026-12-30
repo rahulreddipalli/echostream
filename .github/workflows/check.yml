@@ -14,6 +14,12 @@ jobs:
         working-directory: host
       - run: python -m unittest discover -s tests -v
         working-directory: host
+      - name: Test performance trace correlation
+        run: python -m unittest discover -s host/engine/tests -v
+      - name: Test the native performance trace buffer
+        run: |
+          c++ -std=c++20 -pthread -Wall -Wextra -Werror host/engine/tests/performance_trace_test.cpp -o "$RUNNER_TEMP/performance_trace_test"
+          "$RUNNER_TEMP/performance_trace_test"
   android:
     runs-on: ubuntu-latest
     permissions:
