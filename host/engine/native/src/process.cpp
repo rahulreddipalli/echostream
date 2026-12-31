@@ -175,6 +175,13 @@ namespace proc {
 #endif
   }
 
+  void proc_t::copy_benchmark_workload(rtsp_stream::launch_session_t &session) const {
+    if (!_app.echo_benchmark || !_launch_session) return;
+    session.benchmark_source_session = _launch_session->id;
+    session.benchmark_workload = _launch_session->benchmark_workload;
+    session.benchmark_duration = _launch_session->benchmark_duration;
+  }
+
   int proc_t::execute(const ctx_t& app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     if (_app_id == input_only_app_id) {
       terminate(false, false);
@@ -404,6 +411,18 @@ namespace proc {
     _env["ECHOSTREAM_CLIENT_RENDER_HEIGHT"] = std::to_string(launch_session->height);
     _env["ECHOSTREAM_CLIENT_SCALE_FACTOR"] = std::to_string(scale_factor);
     _env["ECHOSTREAM_CLIENT_FPS"] = fps_str;
+    if (_app.echo_benchmark) {
+      _env["ECHOSTREAM_BENCHMARK_WORKLOAD"] = launch_session->benchmark_workload;
+      _env["ECHOSTREAM_BENCHMARK_DURATION"] = std::to_string(launch_session->benchmark_duration);
+      if (const auto data = std::getenv("ECHOSTREAM_HOST_DATA"); data && *data) {
+        const auto directory = std::filesystem::path {data} / "benchmark-traces";
+        std::error_code ignored;
+        std::filesystem::create_directories(directory, ignored);
+        const auto filename = "host-benchmark-" + std::to_string(launch_session->id % 8) + "-source.csv";
+        _env["ECHOSTREAM_BENCHMARK_SOURCE"] = (directory / filename).string();
+        _env["ECHOSTREAM_BENCHMARK_SESSION"] = std::to_string(launch_session->id);
+      }
+    }
     _env["ECHOSTREAM_CLIENT_HDR"] = launch_session->enable_hdr ? "true" : "false";
     _env["ECHOSTREAM_CLIENT_GCMAP"] = std::to_string(launch_session->gcmap);
     _env["ECHOSTREAM_CLIENT_HOST_AUDIO"] = launch_session->host_audio ? "true" : "false";

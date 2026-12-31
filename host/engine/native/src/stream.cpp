@@ -4,6 +4,8 @@
  */
 
 // standard includes
+#include "performance_spool.h"
+#include "benchmark_workload.h"
 #include <fstream>
 #include <cstdlib>
 #include <filesystem>
@@ -351,9 +353,12 @@ namespace stream {
 
   struct session_t {
     config_t config;
-    std::shared_ptr<performance::trace_buffer<32768>> trace;
+    std::shared_ptr<performance_spool> trace;
     std::filesystem::path trace_path;
     bool echo_benchmark = false;
+    std::string benchmark_workload;
+    int benchmark_duration = 0;
+    std::uint32_t benchmark_source_session = 0;
     std::atomic_uint64_t encoded_bytes {};
     session::benchmark_send_status_t video_sent;
     session::benchmark_send_status_t published_video_sent;
@@ -1355,22 +1360,30 @@ namespace stream {
       return;
     }
     try {
-      const auto events = session.trace->seal();
       const auto &video = session.config.monitor;
-      std::thread writer {[trace = session.trace, path = session.trace_path, events,
+      std::thread writer {[trace = session.trace, path = session.trace_path,
                            id = session.launch_session_id, width = video.width, height = video.height,
-                           fps = video.framerate, bitrate = video.bitrate, format = video.videoFormat] {
+                           fps = video.framerate, bitrate = video.bitrate, format = video.videoFormat,
+                           workload = session.benchmark_workload, duration = session.benchmark_duration,
+                           source_id = session.benchmark_source_session] {
         const auto ready = util::fail_guard([] { writing_trace.store(false, std::memory_order_release); });
         try {
+          trace->finish();
           auto temporary = path;
           temporary += ".tmp";
           std::ofstream output {temporary};
           output << "# echostream_host_trace_v1,clock=host_steady_ns,session=" << id
                  << ",loss=" << trace->lost() << ",width=" << width << ",height=" << height
-                 << ",framerate=" << fps << ",bitrate_kbps=" << bitrate << ",video_format=" << format << '\n'
-                 << "time_ns,frame,stage,value\n";
-          for (const auto &event : events) {
-            output << event.time_ns << ',' << event.frame << ',' << static_cast<unsigned>(event.type) << ',' << event.value << '\n';
+                 << ",framerate=" << fps << ",bitrate_kbps=" << bitrate << ",video_format=" << format;
+          if (duration > 0) {
+            output << ",workload_version=" << benchmark_workload::version << ",workload_seed=" << benchmark_workload::seed
+                   << ",workload=" << workload << ",duration_seconds=" << duration
+                   << ",source_session=" << source_id;
+          }
+          output << '\n' << "time_ns,frame,stage,value\n";
+          if (!trace->copy_to(output)) {
+            BOOST_LOG(warning) << "Could not copy the host performance spool";
+            return;
           }
           output.close();
           if (!output) {
@@ -1666,8 +1679,13 @@ namespace stream {
                 performance::record(session, packet->frame_index(), performance::stage::first_send_submission);
               }
               frame_send_batch_latency_logger.first_point_now();
+              const auto batch_start = session->trace ? performance::clock::now() : performance::clock::time_point {};
+              if (session->trace) performance::record(session, packet->frame_index(), performance::stage::batch_requested,
+                                  static_cast<std::uint32_t>(current_batch_size));
               // Use a batched send if it's supported on this platform
               if (!platf::send_batch(batch_info)) {
+                if (session->trace) performance::record(session, packet->frame_index(), performance::stage::batch_fallback,
+                                    static_cast<std::uint32_t>(current_batch_size));
                 // Batched send is not available, so send each packet individually
                 BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
                 for (auto y = 0; y < current_batch_size; y++) {
@@ -1684,6 +1702,12 @@ namespace stream {
 
                   if (!platf::send(send_info)) frame_send_failed = true;
                 }
+              }
+              if (session->trace) {
+                auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    performance::clock::now() - batch_start).count());
+                performance::record(session, packet->frame_index(), performance::stage::batch_duration_ns,
+                                    static_cast<std::uint32_t>(std::min(elapsed, std::uint64_t {UINT32_MAX})));
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
 
@@ -1724,7 +1748,11 @@ namespace stream {
           std::unique_lock lock {session->video_sent_mutex, std::try_to_lock};
           if (lock) session->published_video_sent = sent;
         }
-        performance::record(session, packet->frame_index(), performance::stage::send_loop_done);
+        performance::record(session, packet->frame_index(), performance::stage::send_loop_done,
+                            static_cast<std::uint32_t>(ratecontrol_frame_packets_sent));
+        if (session->trace) performance::record(session, packet->frame_index(), performance::stage::fec_packets,
+                            static_cast<std::uint32_t>(ratecontrol_frame_packets_sent - frame_data_packets));
+        if (frame_send_failed) performance::record(session, packet->frame_index(), performance::stage::send_error, 1);
       } catch (const std::exception &e) {
         if (session->echo_benchmark) session->benchmark_video_send_failed = true;
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
@@ -2263,6 +2291,11 @@ namespace stream {
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
       session->echo_benchmark = launch_session.echo_benchmark;
+      if (session->echo_benchmark) {
+        session->benchmark_workload = launch_session.benchmark_workload;
+        session->benchmark_duration = launch_session.benchmark_duration;
+        session->benchmark_source_session = launch_session.benchmark_source_session;
+      }
       try {
         if (const auto directory = std::getenv("ECHOSTREAM_TRACE_DIR"); directory && *directory) {
           session->trace_path = std::filesystem::path {directory} /
@@ -2274,7 +2307,9 @@ namespace stream {
           session->trace_path = directory / ("host-benchmark-" + std::to_string(launch_session.id % 8) + ".csv");
         }
         if (!session->trace_path.empty()) {
-          session->trace = std::make_shared<performance::trace_buffer<32768>>();
+          auto spool_path = session->trace_path;
+          spool_path += ".events";
+          session->trace = std::make_shared<performance_spool>(std::move(spool_path));
         }
       } catch (const std::exception &) {
         BOOST_LOG(warning) << "Could not initialise the host performance trace";

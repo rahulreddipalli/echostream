@@ -83,6 +83,8 @@ The host unittest suite, native trace-buffer test, clock-correlation tests and s
 
 ## In-app synthetic workload
 
+The runs documented in this baseline used the original 24-second benchmark. The current duration presets, version 2 workload, and reporting format are covered in [Stream Benchmark](benchmark-overhaul.md).
+
 With an updated Windows host and Android client, select the paired PC and open **Settings → Info & diagnostics → Stream Benchmark**. The benchmark uses the current global stream settings, including the active foldable resolution profile and metered bitrate when applicable. It has an initial two-second warm-up and measures for about 24 seconds. The existing player shows the scene while it is measured. The normal managed window capture and encoder paths handle the stream.
 
 The Windows workload renders a fixed shader with scrolling textures and changing fine detail. The blocks in the upper-left encode the source frame number modulo 65,536. The application is silent and requires neither a Steam launch nor an external video. It is packaged next to the host engine. The client discovers it through the paired app list and omits it from the game library. The host closes the workload when the session pauses or ends.

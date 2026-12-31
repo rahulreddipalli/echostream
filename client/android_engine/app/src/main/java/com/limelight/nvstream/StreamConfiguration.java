@@ -33,6 +33,11 @@ public class StreamConfiguration {
     private int colorSpace;
     private boolean persistGamepadsAfterDisconnect;
     private boolean enableUltraLowLatency;
+    private String echoBenchmarkWorkload = "";
+    private int echoBenchmarkDuration;
+
+    public String getEchoBenchmarkWorkload() { return echoBenchmarkWorkload; }
+    public int getEchoBenchmarkDuration() { return echoBenchmarkDuration; }
 
     public static class Builder {
         private StreamConfiguration config = new StreamConfiguration();
@@ -155,6 +160,12 @@ public class StreamConfiguration {
 
         public StreamConfiguration.Builder setEnableUltraLowLatency(boolean enable) {
             config.enableUltraLowLatency = enable;
+            return this;
+        }
+
+        public Builder setEchoBenchmark(String workload, int duration) {
+            config.echoBenchmarkWorkload = workload;
+            config.echoBenchmarkDuration = duration;
             return this;
         }
 

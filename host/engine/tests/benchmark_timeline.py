@@ -1,7 +1,9 @@
 """Build the bounded, run-relative timeline published to the Android benchmark."""
 import math
+from bisect import bisect_left
 import statistics
 from collections import defaultdict
+from benchmark_incidents import detect_incidents
 
 from trace_report import MAX_SYNC_AGE, ClockMapping, ClockSample, frame_events, read_trace
 
@@ -10,37 +12,67 @@ NS_PER_SECOND = 1_000_000_000
 
 def summarize_values(values):
     values = sorted(values)
-    return {
-        "avg": statistics.mean(values),
-        "min": values[0],
-        "max": values[-1],
-        "p95": values[math.ceil(len(values) * .95) - 1] if len(values) >= 20 else None,
-        "p99": values[math.ceil(len(values) * .99) - 1] if len(values) >= 100 else None,
-    }
+    n = len(values)
+    result = {"count": n, "avg": statistics.mean(values), "min": values[0], "max": values[-1],
+              "stddev": statistics.pstdev(values)}
+    for p, label, minimum in ((.50, "p50", 2), (.95, "p95", 20), (.99, "p99", 100),
+                              (.999, "p999", 1000), (.9999, "p9999", 10000)):
+        result[label] = values[math.ceil(n * p) - 1] if n >= minimum else None
+    return result
+
+
+def find_source_trace(directory, meta, first, last):
+    # Managed launch can create a second session ID when the client attaches.
+    # Prefer the explicit source owner. Older reports may be matched only when
+    # exactly one source trace covers the clock window of the active stream.
+    owner = meta.get("source_session", "")
+    if owner.isdecimal() and int(owner):
+        candidates = [directory / f"host-benchmark-{int(owner) % 8}-source.csv"]
+    else:
+        candidates = list(directory.glob("host-benchmark-*-source.csv"))
+    matches = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        source_meta, rows = read_trace(path)
+        if owner.isdecimal() and int(owner) and source_meta.get("session") != owner:
+            continue
+        times = (int(row["time_ns"]) for row in rows)
+        lower = next(times, None)
+        if lower is None or not first - 30 * MAX_SYNC_AGE <= lower <= first + MAX_SYNC_AGE:
+            continue
+        upper = max(times, default=lower)
+        if last - MAX_SYNC_AGE <= upper <= last + MAX_SYNC_AGE:
+            matches.append(rows)
+    return matches[0] if len(matches) == 1 else []
 
 
 def load_host_trace(host_directory, clock_rows):
     sessions = {row["session"] for row in clock_rows}
     if not host_directory or len(sessions) != 1:
-        return []
+        return {}, [], []
     session = next(iter(sessions))
     if not session.isdecimal():
-        return []
+        return {}, [], []
     first = min(int(row["host_send_ns"]) for row in clock_rows)
     last = max(int(row["host_send_ns"]) for row in clock_rows)
     matches = []
-    paths = set(host_directory.glob(f"host-*-{session}.csv")) | set(host_directory.glob("host-benchmark-*.csv"))
+    paths = set(host_directory.glob(f"host-*-{session}.csv")) | set(host_directory.glob("host-benchmark-[0-7].csv"))
     for path in paths:
         meta, rows = read_trace(path)
         if not rows or meta.get("session") != session or meta.get("clock") != "host_steady_ns":
             continue
-        times = [int(row["time_ns"]) for row in rows]
+        low, high = None, None
+        for row in rows:
+            t = int(row["time_ns"])
+            low = t if low is None else min(low, t)
+            high = t if high is None else max(high, t)
         # The first clock exchange can happen before video starts and the
         # last can straddle teardown. Require substantial overlap nonetheless.
-        if (first - MAX_SYNC_AGE <= min(times) <= min(first + MAX_SYNC_AGE, last)
-                and max(last - MAX_SYNC_AGE, first) <= max(times) <= last + MAX_SYNC_AGE):
-            matches.append(rows)
-    return matches[0] if len(matches) == 1 else []
+        if (low is not None and first - MAX_SYNC_AGE <= low <= min(first + MAX_SYNC_AGE, last)
+                and max(last - MAX_SYNC_AGE, first) <= high <= last + MAX_SYNC_AGE):
+            matches.append((meta, rows, find_source_trace(host_directory, meta, first, last)))
+    return matches[0] if len(matches) == 1 else ({}, [], [])
 
 
 def build_timeline(android, clocks, network_rows, host_directory, display):
@@ -49,12 +81,16 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
     begin, end = (int(meta[k]) for k in ("benchmark_start_ns", "benchmark_end_ns"))
     duration = (end - begin) / NS_PER_SECOND
     client, _ = frame_events(android_rows)
-    host_rows = load_host_trace(host_directory, clock_rows)
+    host_meta, host_rows, source_rows = load_host_trace(host_directory, clock_rows)
     host, _ = frame_events(host_rows)
     sync = ClockMapping([ClockSample(*(int(row[k]) for k in (
         "client_start_ns", "host_receive_ns", "host_send_ns", "client_end_ns"
     ))) for row in clock_rows])
     groups = defaultdict(list)
+    schedule = []
+    phase_metrics = {"Presented frames", "Actual presentation intervals", "Frame arrival gaps",
+                     "Decoder input to output", "First packet to actual presentation",
+                     "Capture to presentation (estimated)", "Encoded video bitrate"}
 
     def add(group, label, unit, samples):
         points = sorted((t, v) for t, v in samples if begin <= t <= end and math.isfinite(v))
@@ -62,12 +98,20 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
             return
         # Bound the serialized trace while retaining the extremes of busy bins.
         values = summarize_values(v for _, v in points)
-        if len(points) > 4096:
-            span = math.ceil(len(points) / 2048)
+        phase_values = {}
+        if label in phase_metrics and schedule:
+            times = [t for t, _ in points]
+            for index, phase in enumerate(schedule):
+                first = bisect_left(times, begin + round(phase["start"] * NS_PER_SECOND))
+                last = bisect_left(times, begin + round(phase["end"] * NS_PER_SECOND))
+                if last > first:
+                    phase_values[str(index)] = summarize_values(v for _, v in points[first:last])
+        if len(points) > 1800:
+            span = math.ceil(len(points) / 900)
             points = sorted(point for i in range(0, len(points), span)
                             for point in (min(points[i:i + span], key=lambda p: p[1]),
                                           max(points[i:i + span], key=lambda p: p[1])))
-        groups[group].append({"label": label, "unit": unit, "stats": values,
+        groups[group].append({"label": label, "unit": unit, "stats": values, "phaseStats": phase_values,
                               "points": [[round((t - begin) / NS_PER_SECOND, 4), round(v, 4)]
                                          for t, v in points]})
 
@@ -97,6 +141,25 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
         bounds = sync.bounds_at(t)
         return t + (bounds[0] + bounds[1]) // 2 if bounds is not None else None
 
+    source = defaultdict(list)
+    for row in source_rows:
+        t = host_time(int(row["time_ns"]))
+        if t is not None:
+            source[int(row["stage"])].append((t, int(row["value"])))
+    source_frames = sorted(t for t, _ in source[13])
+    rates("Host", "Source present submissions", "fps", ((t, 1) for t in source_frames))
+    add("Host", "Source CPU draw submission", "ms", ((t, value / 1e6) for t, value in source[15]))
+    phase_names = ["Static fine detail", "Steady motion", "Independent object motion",
+                   "Rapid camera movement", "Variable contrast and detail", "Abrupt scene transitions",
+                   "Extreme complexity", "Idle and activity transitions", "Mixed gameplay simulation"]
+    boundaries = sorted(source[14])
+    for (start, phase), (finish, _) in zip(boundaries, boundaries[1:] + [(end, 0)]):
+        lower, upper = max(begin, start), min(end, finish)
+        if lower < upper:
+            name = phase_names[phase % 16] if host_meta.get("workload") == "dynamic" else host_meta.get("workload", "Unknown").title()
+            schedule.append({"start": (lower - begin) / 1e9, "end": (upper - begin) / 1e9,
+                             "cycle": phase // 16 + 1, "label": name, "index": len(schedule)})
+
     for label, stage in (("Capture handoffs", 1), ("Encoded frames", 4), ("Frames sent", 6)):
         rates("Host", label, "fps", ((host_time(t), 1) for t in times(host, stage)))
     rates("Host", "Encoded video bitrate", "Mbps",
@@ -113,6 +176,37 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
         ("First to last send", 7, 6),
     ):
         latency("Host", label, host, first, last, host_time)
+
+    for label, stage in (("Capture handoff intervals", 1), ("Encoder output intervals", 4),
+                         ("First packet submission intervals", 7), ("Final send-loop intervals", 6)):
+        intervals("Cadence", label, sorted(t for t in (host_time(ts) for ts in times(host, stage)) if t is not None))
+    intervals("Cadence", "Source submission intervals", source_frames)
+    for label, stage in (("First packet arrival intervals", 1), ("Complete frame intervals", 2),
+                         ("Decoder output intervals", 5), ("Surface submission intervals", 6)):
+        intervals("Cadence", label, times(client, stage))
+    transmission = defaultdict(list)
+    if "workload_version" in host_meta:
+        for row in host_rows:
+            stage = int(row["stage"])
+            if stage in (4, 6, 8, 9, 10, 11, 12):
+                t = host_time(int(row["time_ns"]))
+                if t is not None:
+                    transmission[stage].append((t, int(row["value"])))
+    for label, stage, unit, scale in (
+        ("Encoded frame size", 4, "bytes", 1), ("UDP packets per frame", 6, "packets", 1),
+        ("Packet batch size requested", 8, "packets", 1), ("Per-packet send fallback size", 9, "packets", 1),
+        ("OS send call duration", 10, "ms", 1e-6), ("FEC packets per frame", 11, "packets", 1),
+        ("Send errors", 12, "errors", 1),
+    ):
+        add("Transmission", label, unit, ((t, value * scale) for t, value in transmission[stage]))
+    if "configured_bitrate_kbps" in meta:
+        value = int(meta["configured_bitrate_kbps"]) / 1000
+        add("Transmission", "Configured bitrate", "Mbps", [(begin, value), (end, value)])
+    if "bitrate_kbps" in host_meta:
+        value = int(host_meta["bitrate_kbps"]) / 1000
+        add("Transmission", "Host encoder target", "Mbps", [(begin, value), (end, value)])
+    add("Connection", "Reported display refresh", "Hz",
+        ((int(row["time_ns"]), int(row["value"]) / 1000) for row in android_rows if row["stage"] == "20"))
 
     intervals("Network", "Frame arrival gaps", times(client, 2))
     latency("Network", "First packet to complete frame", client, 1, 2)
@@ -178,5 +272,32 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
             rates("Display", "Estimated repeated refreshes", "refreshes/s",
                   ((b, max(0, round((b - a) / period) - 1)) for a, b in zip(presentations, presentations[1:])))
 
-    return {"duration": duration, "groups": dict(groups),
-            "hostClockAligned": bool(groups.get("Host")), "presentationMatched": bool(matches)}
+    stages = {
+        "Source generation stall": source_frames,
+        "Capture stall": sorted(t for t in (host_time(ts) for ts in times(host, 1)) if t is not None),
+        "Encoder stall": sorted(t for t in (host_time(ts) for ts in times(host, 4)) if t is not None),
+        "Host transmission interruption": sorted(t for t in (host_time(ts) for ts in times(host, 7)) if t is not None),
+        "Network delivery interruption": times(client, 1),
+        "Frame assembly interruption": times(client, 2),
+        "Decoder stall": times(client, 5),
+        "Renderer or surface submission interruption": times(client, 6),
+    }
+    excluded = display.get("unobservedSpans", [])
+    fps = float(meta.get("requested_fps", 60))
+    incidents = detect_incidents(presentations, begin, fps, stages, schedule, excluded,
+                                 {t: frame for frame, t in matches.items()}) if matches else []
+    if matches and host:
+        estimates = ((t, (t - mapped) / 1e6) for frame, t in matches.items()
+                     if 1 in host.get(frame, {}) and (mapped := host_time(host[frame][1])) is not None
+                     and t >= mapped)
+        add("Display", "Capture to presentation (estimated)", "ms", estimates)
+    return {"schema": 2, "duration": duration, "targetFps": fps, "groups": dict(groups),
+            "incidents": incidents[:300], "incidentCount": len(incidents),
+            "freezeCount": sum(event["durationMs"] >= 100 for event in incidents),
+            "interruptionMs": sum(event["durationMs"] for event in incidents),
+            "worstFreezeMs": max((event["durationMs"] for event in incidents if event["durationMs"] >= 100), default=0),
+            "phases": schedule, "onsetUncertain": bool(excluded),
+            "hostClockAligned": bool(groups.get("Host")), "presentationMatched": bool(matches),
+            "workloadConfig": {key: int(host_meta[name]) for key, name in (
+                ("workloadVersion", "workload_version"), ("workloadSeed", "workload_seed"))
+                if name in host_meta}}

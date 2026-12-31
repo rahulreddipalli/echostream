@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -74,7 +75,9 @@ class EmbeddedPlayer extends ChangeNotifier {
   Future<void> startBenchmark(String hostUuid, int width, int height,
       {int? surfaceViewId,
       BenchmarkPacing pacing = BenchmarkPacing.latest,
-      bool ultraLowLatency = false}) => _start({
+      bool ultraLowLatency = false,
+      int durationSeconds = 300,
+      String workload = 'dynamic'}) => _start({
     'hostUuid': hostUuid,
     'name': 'Stream Benchmark',
     'appId': 1,
@@ -83,6 +86,8 @@ class EmbeddedPlayer extends ChangeNotifier {
     'benchmark': true,
     'benchmarkPacing': pacing.name,
     'benchmarkUltraLowLatency': ultraLowLatency,
+    'benchmarkDurationSeconds': durationSeconds,
+    'benchmarkWorkload': workload,
     if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,
   }, width, height, benchmark: true);
 
@@ -217,7 +222,13 @@ class EmbeddedPlayer extends ChangeNotifier {
     await _stop();
   }
 
-  Future<Map<String, Object?>?> finishBenchmark() => _stop();
+  Future<Map<String, Object?>?> finishBenchmark() => _stop(force: true);
+
+  Future<void> exportBenchmark(Map<String, Object?> report, {required bool raw}) =>
+      _channel.invokeMethod<void>('exportBenchmark', {
+        'runId': report['presentationRunId'],
+        'json': raw ? null : jsonEncode(report),
+      });
 
   Future<Map<String, Object?>?> loadBenchmarkPresentation(String runId) async {
     try {
@@ -230,7 +241,7 @@ class EmbeddedPlayer extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, Object?>?> _stop() async {
+  Future<Map<String, Object?>?> _stop({bool force = false}) async {
     ++_revision;
     final wasRunning = texture != null;
     texture = null;
@@ -244,7 +255,7 @@ class EmbeddedPlayer extends ChangeNotifier {
     aspectRatio = null;
     _benchmark = false;
     if (wasRunning && !_disposed) notifyListeners();
-    if (!wasRunning) return null;
+    if (!wasRunning && !force) return null;
     return _channel.invokeMapMethod<String, Object?>('stop');
   }
 

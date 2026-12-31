@@ -8,6 +8,8 @@ import '../lib/stream_benchmark.dart';
 
 class _BenchmarkPlayer extends EmbeddedPlayer {
   int finishes = 0;
+  int? duration;
+  String? workloadMode;
   BenchmarkPacing? requestedPacing;
   bool? requestedUltraLowLatency;
   Map<String, Object?>? presentationCapture;
@@ -32,7 +34,11 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
   Future<void> startBenchmark(String hostUuid, int width, int height,
       {int? surfaceViewId,
       BenchmarkPacing pacing = BenchmarkPacing.latest,
-      bool ultraLowLatency = false}) async {
+      bool ultraLowLatency = false,
+      int durationSeconds = 300,
+      String workload = 'dynamic'}) async {
+    duration = durationSeconds;
+    workloadMode = workload;
     expect(hostUuid, 'paired-pc');
     expect((width, height), (1280, 720));
     requestedPacing = pacing;
@@ -65,119 +71,142 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
 
 Future<StreamFormat> _format() async => const StreamFormat(1280, 720, 60, 12);
 
+Future<void> _open(WidgetTester tester, _BenchmarkPlayer player) async {
+  await tester.binding.setSurfaceSize(const Size(800, 1400));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(MaterialApp(
+      home: StreamBenchmarkPage(
+    hostUuid: 'paired-pc',
+    player: player,
+    loadFormat: _format,
+  )));
+  await tester.pump();
+  if (find.text('Flutter texture').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Flutter texture'));
+    await tester.pump();
+  }
+}
+
 void main() {
-  testWidgets(
-      'The visible benchmark replaces the video with its measured report',
+  testWidgets('Default five minute run shows matching compositor results',
       (tester) async {
     final player = _BenchmarkPlayer();
-    await tester.pumpWidget(MaterialApp(
-        home: StreamBenchmarkPage(
-      hostUuid: 'paired-pc',
-      player: player,
-      loadFormat: _format,
-    )));
+    await _open(tester, player);
+    expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '5 min'))
+            .selected,
+        isTrue);
     await tester.tap(find.text('Start test'));
     await tester.pump();
-    expect(player.requestedPacing, BenchmarkPacing.latest);
+    expect(player.duration, 300);
+    expect(player.workloadMode, 'dynamic');
     expect(player.requestedUltraLowLatency, isFalse);
     expect(find.byType(Texture), findsOneWidget);
-    expect(find.text('Warming up…'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 14));
+    expect(find.textContaining('Warming up'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 155));
     expect(
         tester
             .widget<LinearProgressIndicator>(
-              find.byType(LinearProgressIndicator),
-            )
+                find.byType(LinearProgressIndicator))
             .value,
         .5);
-    player.live.value = {
-      'receivedFps': 60.0,
-      'submittedFps': 58.0,
-      'videoMbps': 23.5,
-    };
+    player.live.value = {'surfaceFps': 59.9, 'decodeP95': 2.4};
     await tester.pump();
-    expect(find.text('60.00 fps'), findsOneWidget);
-    expect(find.text('58.00 fps'), findsOneWidget);
-    expect(find.text('23.50 Mbps'), findsOneWidget);
-    expect(find.byType(Texture), findsOneWidget);
-    await tester.pump(const Duration(seconds: 13));
-    await tester.pumpAndSettle();
+    expect(find.text('59.9'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 150));
+    await tester.pump();
     expect(player.finishes, 1);
-    expect(find.byType(Texture), findsNothing);
+    expect(find.text('Benchmark results'), findsOneWidget);
     expect(find.text('Off (control)'), findsOneWidget);
     expect(find.text('24.25 Mbps'), findsOneWidget);
-    expect(find.text('24.59 Mbps'), findsOneWidget);
-    expect(find.text('1.25%'), findsOneWidget);
-    expect(find.text('0.50%'), findsOneWidget);
-    expect(find.text('80.00%'), findsOneWidget);
-    expect(find.text('Waiting for the combined benchmark capture…'),
-        findsOneWidget);
+
     player.presentationCapture = {
       'firstPacketToPresentP95': 22.75,
-      'presentationSamples': 100,
-      'receivedNeverShownLowerPct': 2.0,
-      'receivedNeverShownUpperPct': 3.0,
-      'timelineJson': '{"duration":24,"groups":{"Display":['
-          '{"label":"Presentation intervals","unit":"ms",'
-          '"stats":{"avg":8.3,"min":8.2,"max":8.4,"p95":8.4,"p99":8.4},'
-          '"points":[[0.2,8.2],[0.3,8.4]]}]}}',
+      'presentedFps': 59.8,
+      'timelineJson': '{"duration":300,"groups":{"Display":['
+          '{"label":"Actual presentation intervals","unit":"ms",'
+          '"stats":{"p95":16.8},"points":[[0.2,16.7],[0.3,16.8]]}]}}',
     };
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     expect(find.text('22.75 ms'), findsOneWidget);
-    expect(find.text('2.00%–3.00%'), findsOneWidget);
+    expect(find.text('59.8'), findsOneWidget);
     expect(find.text('Benchmark timeline'), findsOneWidget);
-    expect(find.text('P95 8.40 ms'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     player.dispose();
   });
 
-  testWidgets('Ultra Low Latency can be enabled and appears in the report',
+  testWidgets('Ending an Adaptive run preserves an interrupted ULL report',
       (tester) async {
     final player = _BenchmarkPlayer();
-    await tester.pumpWidget(MaterialApp(
-        home: StreamBenchmarkPage(
-      hostUuid: 'paired-pc',
-      player: player,
-      loadFormat: _format,
-    )));
+    await _open(tester, player);
+    await tester.tap(find.text('1 min'));
+    await tester.tap(find.text('Adaptive'));
     await tester.tap(find.text('Ultra Low Latency'));
     await tester.pump();
     await tester.tap(find.text('Start test'));
     await tester.pump();
+    expect(player.duration, 60);
+    expect(player.requestedPacing, BenchmarkPacing.adaptive);
     expect(player.requestedUltraLowLatency, isTrue);
-    await tester.pump(const Duration(seconds: 27));
-    await tester.pumpAndSettle();
+    await tester.tap(find.text('End test'));
+    await tester.pump();
+    expect(player.finishes, 1);
+    expect(find.textContaining('Interrupted'), findsOneWidget);
     expect(find.text('On'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     player.dispose();
   });
 
-  for (final (label, pacing) in [
-    ('Balanced', BenchmarkPacing.balanced),
-    ('Adaptive', BenchmarkPacing.adaptive),
-  ]) {
-    testWidgets('Cancelling $label discards the partial report',
-        (tester) async {
-      final player = _BenchmarkPlayer();
-      await tester.pumpWidget(MaterialApp(
-          home: StreamBenchmarkPage(
-        hostUuid: 'paired-pc',
-        player: player,
-        loadFormat: _format,
-      )));
-      await tester.tap(find.text(label));
+  testWidgets('Custom duration accepts whole minutes up to 60', (tester) async {
+    final player = _BenchmarkPlayer();
+    await _open(tester, player);
+    await tester.tap(find.text('Other'));
+    await tester.pump();
+    final input = find.byType(TextField);
+    for (final invalid in ['0', '61', '']) {
+      await tester.enterText(input, invalid);
       await tester.pump();
-      await tester.tap(find.text('Start test'));
-      await tester.pump();
-      expect(player.requestedPacing, pacing);
-      await tester.tap(find.text('Cancel test'));
-      await tester.pumpAndSettle();
-      expect(player.finishes, 1);
-      expect(find.text('Start test'), findsOneWidget);
-      expect(find.text('24.25 Mbps'), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-      player.dispose();
-    });
-  }
+      expect(
+          tester
+              .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Start test'))
+              .onPressed,
+          isNull);
+    }
+    await tester.enterText(input, '60');
+    await tester.pump();
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    expect(player.duration, 3600);
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.dispose();
+  });
+  testWidgets('Scrolling live stats keeps the stream preview mounted',
+      (tester) async {
+    final player = _BenchmarkPlayer();
+    await _open(tester, player);
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 7));
+    await tester.binding.setSurfaceSize(const Size(380, 670));
+    await tester.pump();
+    player.live.value = {
+      'surfaceFps': 59.8,
+      'receivedFps': 59.9,
+      'decodeP95': 2.4
+    };
+    await tester.pump();
+    final video = find.byType(Texture);
+    final before = tester.getTopLeft(video);
+    await tester.drag(find.byKey(const ValueKey('benchmark-stats-pane')),
+        const Offset(0, -360));
+    await tester.pump();
+    expect(tester.getTopLeft(video), before);
+    expect(player.finishes, 0);
+    expect(find.text('End test'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.dispose();
+  });
 }

@@ -10,12 +10,17 @@
 #include <cstdint>
 #include <memory>
 #include <thread>
+#include "../../benchmark_workload.h"
+#include "../../performance_spool.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
   constexpr char shader[] = R"(
-    cbuffer Scene : register(b0) { uint frame; float width; float height; float time; };
+    cbuffer Scene : register(b0) {
+      uint frame; float width; float height; float time;
+      uint cycle; uint phase; uint mode; float phaseTime;
+    };
     float4 vertex(uint id : SV_VertexID) : SV_Position {
       float2 p = float2((id << 1) & 2, id & 2);
       return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
@@ -27,25 +32,111 @@ namespace {
       value *= 0x846ca68b;
       return value ^ (value >> 16);
     }
+    float hash(uint2 cell, uint seed) {
+      return float(mixBits(cell.x + 41621u * cell.y + seed * 5393u) & 65535u) / 65535.0;
+    }
     float4 pixel(float4 p : SV_Position) : SV_Target {
       float2 uv = p.xy / float2(width, height);
-      uint2 xy = uint2(p.xy);
-      float t = time;
-      float2 grid = p.xy + float2(110 * t, -80 * t);
-      float stripe = 0.5 + 0.5 * sin(grid.x * 0.052 + sin(grid.y * 0.04) * 1.8);
-      float wave = 0.5 + 0.5 * sin(uv.y * 30 + uv.x * 9 - t * 7);
-      float tile = step(0.5, frac(grid.x / 47)) * step(0.5, frac(grid.y / 39));
-      uint2 grain = xy / 2;
-      float detail = float(mixBits(grain.x + grain.y * 41621u + frame * 5393u) & 255u) / 255.0;
-      float3 color = float3(0.07 + 0.37 * stripe, 0.12 + 0.39 * wave, 0.29 + 0.26 * tile);
-      color = lerp(color, detail.xxx, 0.46);
-      // Encode the low 16 frame bits as visible blocks for offline correlation.
-      if (xy.x >= 24 && xy.x < 280 && xy.y >= 24 && xy.y < 48) {
-        color = ((frame >> ((xy.x - 24) / 16)) & 1u) ? 1 : 0;
+      float2 q = (uv - .5) * float2(width / height, 1);
+      uint scenario = mode == 1 ? 1u : mode == 2 ? 6u : phase;
+      if (scenario == 8u) scenario = (uint(phaseTime / 4.0) * 5u + cycle) % 8u;
+
+      float t = scenario == 0u ? 0.0 : time;
+      if (scenario == 7u && fmod(phaseTime, 5.0) < 3.5) t -= fmod(phaseTime, 5.0);
+      if (scenario == 3u) {
+        float sn, cs;
+        sincos(sin(t * 1.4) * .75, sn, cs);
+        q = float2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
+        q += float2(sin(t * 3.0), cos(t * 2.0)) * .52;
+        q /= 0.9 + .3 * uv.y;
       }
-      return float4(color, 1);
+      uint scene = scenario == 5u ? uint(phaseTime / 3.0) + cycle : 0u;
+      float2 motion = float2(.083, -.051) * t;
+      if (scenario == 5u && (scene & 1u)) motion *= -1;
+      float2 grid = (q + motion) * 24.0;
+      float stripe = .5 + .5 * sin(grid.x * 4.2 + sin(grid.y * 2.3) * 1.8);
+      float wave = .5 + .5 * sin((q.y * 24 + q.x * 7) - t * 2.4);
+      float tile = step(.55, frac(grid.x)) * step(.52, frac(grid.y));
+      float2 fine = (q + motion * .6) * float2(560, 380);
+      float detail = hash(uint2(floor(fine) + 65536.0), 1u + scene);
+      float3 color = float3(.07 + .37 * stripe, .12 + .39 * wave, .29 + .26 * tile);
+      color = lerp(color, detail.xxx, .22 + .15 * step(.45, frac(q.x * 4)));
+      if (scenario == 0u) {
+        float2 dot = q - .12 * float2(sin(time), cos(time));
+        color += .25 * step(dot.x * dot.x + dot.y * dot.y, .00028);
+      } else if (scenario == 2u || scenario == 6u) {
+        float2 cells = (uv + motion * .11) * 44;
+        uint2 cell = uint2(floor(cells) + 65536.0);
+        float h = hash(cell, 2u);
+        float2 center = .5 + .32 * sin(h * 36 + t * (.8 + 3 * h) + float2(0, 1.6));
+        float2 d = frac(cells) - center;
+        color = lerp(color, float3(.78, .27 + .7 * h, .9), step(d.x*d.x + d.y*d.y, .055));
+        if (scenario == 6u) {
+          float burst = .45 + .35 * step(3.5, fmod(phaseTime, 5.0));
+          float micro = hash(uint2(floor(fine + float2(60, -28) * t) + 65536.0), 6u);
+          color = lerp(color, float3(micro, stripe, wave), burst);
+        }
+      } else if (scenario == 4u) {
+        color *= lerp(.18, 1.0, smoothstep(.25, .8, uv.x));
+        color += .6 * step(.96, stripe);
+      } else if (scenario == 5u && (scene & 1u)) {
+        color = 1.0 - color.gbr;
+      }
+
+      // Three rows encode a full 32-bit source index, cycle, and phase plus mode.
+      uint2 xy = uint2(p.xy);
+      uint block = uint(clamp(width / 160, 2.0, 16.0));
+      if (xy.x >= block && xy.x < 33u * block && xy.y >= block && xy.y < 4u * block) {
+        uint row = xy.y / block - 1u;
+        uint code = row == 0u ? frame : row == 1u ? cycle : (phase | (mode << 8u) | (2u << 16u));
+        color = (code >> (xy.x / block - 1u)) & 1u ? 1.0 : 0.0;
+      }
+      return float4(saturate(color), 1);
     }
   )";
+
+  class source_trace {
+  public:
+    explicit source_trace(const wchar_t *name) {
+      if (name && *name) {
+        try {
+          path = name;
+          auto body = path;
+          body += ".events";
+          spool = std::make_unique<stream::performance_spool>(std::move(body));
+        } catch (...) {
+          spool.reset();
+        }
+      }
+    }
+
+    ~source_trace() {
+      if (!spool) return;
+      try {
+        spool->finish();
+        auto temporary = path;
+        temporary += ".tmp";
+        std::ofstream file {temporary};
+        const auto session = std::getenv("ECHOSTREAM_BENCHMARK_SESSION");
+        file << "# clock=host_steady_ns,session=" << (session ? session : "")
+             << ",loss=" << spool->lost() << '\n' << "time_ns,frame,stage,value\n";
+        if (!spool->copy_to(file)) return;
+        file.close();
+        if (file) std::filesystem::rename(temporary, path);
+      } catch (...) {
+        // Workload lifetime must not depend on diagnostics export.
+      }
+    }
+
+    void push(std::uint32_t frame, stream::performance::stage stage, std::uint32_t value = 0) noexcept {
+      if (!spool) return;
+      using namespace stream::performance;
+      spool->push({nanoseconds(clock::now()), frame, stage, value});
+    }
+  private:
+    std::filesystem::path path;
+    std::unique_ptr<stream::performance_spool> spool;
+  };
 
   struct monitor_choice {
     int width;
@@ -96,6 +187,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   const auto width = static_cast<UINT>(stream_value(L"ECHOSTREAM_CLIENT_RENDER_WIDTH", 1920, 16, 8192));
   const auto height = static_cast<UINT>(stream_value(L"ECHOSTREAM_CLIENT_RENDER_HEIGHT", 1080, 16, 8192));
   const auto fps = stream_value(L"ECHOSTREAM_CLIENT_FPS", 60, 1, 1000);
+  const auto duration = stream_value(L"ECHOSTREAM_BENCHMARK_DURATION", 300, 10, 3600);
+  const auto name = _wgetenv(L"ECHOSTREAM_BENCHMARK_WORKLOAD");
+  const auto workload = name && std::wcscmp(name, L"steady") == 0 ? benchmark_workload::mode::steady :
+                        name && std::wcscmp(name, L"extreme") == 0 ? benchmark_workload::mode::extreme :
+                        benchmark_workload::mode::dynamic;
   monitor_choice monitor {static_cast<int>(width), static_cast<int>(height)};
   EnumDisplayMonitors(nullptr, nullptr, find_monitor, reinterpret_cast<LPARAM>(&monitor));
   WNDCLASSW window_class {};
@@ -132,7 +228,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   ComPtr<ID3D11Texture2D> back_buffer;
   ComPtr<ID3D11RenderTargetView> target;
   ComPtr<ID3D11Buffer> constants;
-  D3D11_BUFFER_DESC buffer {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
+  D3D11_BUFFER_DESC buffer {32, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
   if (FAILED(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, &vs)) ||
       FAILED(device->CreatePixelShader(pixel->GetBufferPointer(), pixel->GetBufferSize(), nullptr, &ps)) ||
       FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))) ||
@@ -150,14 +246,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   struct scene_constants {
     std::uint32_t frame;
     float width, height, time;
-  } scene {0, viewport.Width, viewport.Height, 0};
+    std::uint32_t cycle, phase, mode;
+    float phase_time;
+  } scene {0, viewport.Width, viewport.Height, 0, 0, 0, static_cast<std::uint32_t>(workload), 0};
   using Clock = std::chrono::steady_clock;
   const auto interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / fps));
   std::unique_ptr<void, decltype(&CloseHandle)> timer {
     CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS),
     CloseHandle
   };
-  auto next_frame = Clock::now();
+  source_trace telemetry {_wgetenv(L"ECHOSTREAM_BENCHMARK_SOURCE")};
+  auto previous_phase = UINT32_MAX;
+  const auto origin = Clock::now();
+  auto next_frame = origin;
   for (;;) {
     MSG message {};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -176,11 +277,25 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         std::this_thread::sleep_until(next_frame);
       }
     }
-    scene.time = static_cast<float>(std::fmod(scene.frame / fps, 60.0));
+    const auto elapsed = std::chrono::duration<double>(Clock::now() - origin).count();
+    const auto current = benchmark_workload::at(elapsed, duration, workload);
+    scene.time = static_cast<float>(elapsed);
+    scene.cycle = current.cycle;
+    scene.phase = current.phase;
+    scene.phase_time = static_cast<float>(current.seconds_in_phase);
+    const auto phase_code = current.cycle * 16 + current.phase;
+    if (phase_code != previous_phase) {
+      telemetry.push(scene.frame, stream::performance::stage::source_phase, phase_code);
+      previous_phase = phase_code;
+    }
+    const auto draw_start = Clock::now();
     context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
     context->UpdateSubresource(constants.Get(), 0, nullptr, &scene, 0, 0);
     context->Draw(3, 0);
+    telemetry.push(scene.frame, stream::performance::stage::source_cpu_draw_ns,
+      static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - draw_start).count()));
     const auto result = chain->Present(1, 0);
+    if (result == S_OK) telemetry.push(scene.frame, stream::performance::stage::source_present_submitted);
     if (FAILED(result)) return 6;
     if (result == DXGI_STATUS_OCCLUDED) Sleep(15);
     ++scene.frame;

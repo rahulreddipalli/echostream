@@ -43,6 +43,9 @@ namespace rtsp_stream {
 
     bool input_only;
     bool echo_benchmark = false;
+    std::string benchmark_workload = "dynamic";
+    int benchmark_duration = 300;
+    std::uint32_t benchmark_source_session = 0;
     echostream_host::window_target capture_window;
     bool host_audio;
     audio::audio_ctx_ref_t prepared_audio;

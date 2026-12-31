@@ -2,8 +2,13 @@ package com.echostream.client;
 
 import android.content.SharedPreferences;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import androidx.core.content.FileProvider;
 import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.util.AtomicFile;
@@ -77,6 +82,8 @@ final class EchoEmbeddedStream {
     private boolean stopping;
     private boolean closed;
     private String completedBenchmarkRunId;
+    private Map<String, Object> completedBenchmarkReport;
+    private MethodChannel.Result awaitingBenchmarkStop;
 
     EchoEmbeddedStream(EchoActivity activity, EchoHostBridge hosts, TextureRegistry textures,
                        BinaryMessenger messenger, PlatformViewRegistry platformViews) {
@@ -111,6 +118,9 @@ final class EchoEmbeddedStream {
                 case "stop":
                     stop(result);
                     return;
+                case "exportBenchmark":
+                    exportBenchmark(call.argument("runId"), call.argument("json"), result);
+                    return;
                 case "benchmarkPresentation":
                     benchmarkPresentation(call.argument("runId"), result);
                     return;
@@ -142,6 +152,48 @@ final class EchoEmbeddedStream {
         }
     }
 
+    private void exportBenchmark(String runId, String json, MethodChannel.Result result) {
+        network.execute(() -> {
+            java.util.ArrayList<Uri> attachments = new java.util.ArrayList<>();
+            try {
+                java.util.List<File> files = new java.util.ArrayList<>();
+                if (json != null && json.length() <= 4_194_304) {
+                    File summary = new File(activity.getCacheDir(), "echostream-benchmark.json");
+                    try (FileOutputStream output = new FileOutputStream(summary)) {
+                        output.write(json.getBytes(StandardCharsets.UTF_8));
+                    }
+                    files.add(summary);
+                } else if (json == null && runId != null && runId.matches("[0-9]{1,19}")) {
+                    File directory = activity.getExternalFilesDir("performance");
+                    if (directory != null) for (String suffix : new String[]{".csv", "-clock.csv", "-network.csv", "-presentation.json"}) {
+                        File file = new File(directory, "android-" + runId + suffix);
+                        if (file.isFile()) files.add(file);
+                    }
+                }
+                for (File file : files) attachments.add(FileProvider.getUriForFile(activity,
+                        activity.getPackageName() + ".fileprovider", file));
+            } catch (RuntimeException | IOException ignored) {
+                attachments.clear();
+            }
+            main.post(() -> {
+                if (attachments.isEmpty()) {
+                    result.error("export", "No benchmark files available", null);
+                    return;
+                }
+                Intent share = new Intent(Intent.ACTION_SEND_MULTIPLE);
+                share.setType(json == null ? "*/*" : "application/json");
+                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, attachments);
+                try {
+                    activity.startActivity(Intent.createChooser(share, "Export benchmark"));
+                    result.success(null);
+                } catch (RuntimeException error) {
+                    result.error("export", "No app can receive the benchmark files", null);
+                }
+            });
+        });
+    }
+
     private void benchmarkPresentation(String runId, MethodChannel.Result result) {
         if (runId == null || !runId.equals(completedBenchmarkRunId) || !runId.matches("[0-9]{1,19}")) {
             result.success(null);
@@ -158,10 +210,17 @@ final class EchoEmbeddedStream {
                         byte[] bytes = new byte[(int) length];
                         file.readFully(bytes);
                         JSONObject capture = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-                        if (capture.optInt("schema") == 1 && runId.equals(capture.optString("runId"))) {
+                        if ((capture.optInt("schema") == 1 || capture.optInt("schema") == 2) &&
+                                runId.equals(capture.optString("runId"))) {
                             report = new HashMap<>();
                             JSONObject timeline = capture.optJSONObject("timeline");
                             if (timeline != null) report.put("timelineJson", timeline.toString());
+                            for (String key : new String[]{"presentedFps", "presentationIntervalP99", "freezeCount",
+                                    "worstFreezeMs", "presentationCoverage", "workloadVersion", "workloadSeed",
+                                    "observedFreezes", "interruptionMs", "repeatedRefreshesLow", "repeatedRefreshesHigh"}) {
+                                double value = capture.optDouble(key);
+                                if (Double.isFinite(value)) report.put(key, value);
+                            }
                             double p95 = capture.optDouble("firstPacketToPresentP95");
                             if (capture.optInt("samples") >= 20 && Double.isFinite(p95) && p95 >= 0) {
                                 report.put("firstPacketToPresentP95", p95);
@@ -244,6 +303,7 @@ final class EchoEmbeddedStream {
         }
         session = current;
         completedBenchmarkRunId = null;
+        completedBenchmarkReport = null;
         if (benchmark) cleanup.execute(() -> publishBenchmarkMarker(current));
         result.success(current.id);
         if (nativeView != null) {
@@ -288,7 +348,8 @@ final class EchoEmbeddedStream {
         try {
             output = marker.startWrite();
             String renderer = current.nativeView != null ? "surface_view" : "flutter_texture";
-            output.write((current.trace.runId() + "," + renderer).getBytes(StandardCharsets.UTF_8));
+            output.write((current.trace.runId() + "," + renderer + "," + current.benchmarkDuration)
+                    .getBytes(StandardCharsets.UTF_8));
             marker.finishWrite(output);
         } catch (IOException error) {
             if (output != null) marker.failWrite(output);
@@ -401,14 +462,20 @@ final class EchoEmbeddedStream {
         Session previous = session;
         session = null;
         if (previous == null) {
-            if (result != null) result.success(null);
+            if (result != null) {
+                if (stopping && awaitingBenchmarkStop == null) awaitingBenchmarkStop = result;
+                else result.success(completedBenchmarkReport);
+            }
             return;
         }
         stopping = true;
         if (previous.nativeView != null) previous.nativeView.ready = null;
         previous.clearRefreshRateRequest();
         if (previous.trace != null && previous.benchmarkStartNs > 0) {
-            previous.trace.benchmarkWindow(previous.benchmarkStartNs, System.nanoTime(), previous.nativeView != null);
+            long end = System.nanoTime();
+            if (previous.benchmark) end = Math.min(end,
+                    previous.benchmarkStartNs + TimeUnit.SECONDS.toNanos(previous.benchmarkDuration));
+            previous.trace.benchmarkWindow(previous.benchmarkStartNs, end, previous.nativeView != null);
         }
         if (previous.traceClock != null) previous.traceClock.shutdownNow();
         previous.releaseInput();
@@ -450,7 +517,12 @@ final class EchoEmbeddedStream {
                     }
                     stopping = false;
                     completedBenchmarkRunId = report == null ? null : (String) report.get("presentationRunId");
+                    completedBenchmarkReport = report;
                     if (result != null) result.success(report);
+                    if (awaitingBenchmarkStop != null) {
+                        awaitingBenchmarkStop.success(report);
+                        awaitingBenchmarkStop = null;
+                    }
                 });
             }
         });
@@ -469,6 +541,8 @@ final class EchoEmbeddedStream {
         final boolean benchmark;
         final String benchmarkPacing;
         final boolean benchmarkUltraLowLatency;
+        final int benchmarkDuration;
+        final String benchmarkWorkload;
         boolean addedKeepScreenOn;
         private DisplayManager displayManager;
         private float previousWindowRefreshRate;
@@ -505,6 +579,10 @@ final class EchoEmbeddedStream {
             this.trace1080p60 = trace1080p60;
             this.benchmark = benchmark;
             benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
+            Integer duration = call.argument("benchmarkDurationSeconds");
+            benchmarkDuration = duration == null ? 300 : Math.max(10, Math.min(3600, duration));
+            String workload = call.argument("benchmarkWorkload");
+            benchmarkWorkload = "steady".equals(workload) || "extreme".equals(workload) ? workload : "dynamic";
             String requestedPacing = call.argument("benchmarkPacing");
             if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing))) {
                 benchmarkPacing = requestedPacing;
@@ -557,7 +635,7 @@ final class EchoEmbeddedStream {
                         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
                 }
                 prefs.enableUltraLowLatency = benchmarkUltraLowLatency;
-                trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency);
+
             }
             if (trace != null) trace.configure(width, height, prefs.fps);
             streamFps = prefs.fps;
@@ -576,7 +654,13 @@ final class EchoEmbeddedStream {
             prefs.onscreenController = true;
             String gl = GlPreferences.readPreferences(activity).glRenderer;
             MediaCodecHelper.initialize(activity, gl);
-            boolean metered = activity.getSystemService(ConnectivityManager.class).isActiveNetworkMetered();
+            ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+            boolean metered = connectivity.isActiveNetworkMetered();
+            if (benchmark) {
+                trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
+                        benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
+                recordBenchmarkContext(connectivity);
+            }
             decoder = new MediaCodecDecoderRenderer(activity, prefs,
                     error -> fail("The video decoder stopped."), 0, metered,
                     false, false, gl, text -> event("metrics", text));
@@ -589,7 +673,8 @@ final class EchoEmbeddedStream {
                 if (session != this) return;
                 firstFrame = true;
                 if (trace != null) {
-                    benchmarkStartNs = System.nanoTime() + (benchmark ? TimeUnit.SECONDS.toNanos(2) : 0);
+                    benchmarkStartNs = System.nanoTime() + (benchmark ? TimeUnit.SECONDS.toNanos(5) : 0);
+                    if (benchmark) trace.markBenchmarkStart(benchmarkStartNs);
                 }
                 event("frame", null);
             }));
@@ -608,6 +693,7 @@ final class EchoEmbeddedStream {
                 codecs |= MoonBridge.VIDEO_FORMAT_AV1_MAIN8;
             StreamConfiguration config = new StreamConfiguration.Builder()
                     .setApp(benchmark ? target.benchmarkApp : new NvApp(name, appUuid, appId, false))
+                    .setEchoBenchmark(benchmark ? benchmarkWorkload : "", benchmarkDuration)
                     .setResolution(width, height)
                     .setVirtualDisplay(target.virtualDisplay && !resumeOnly)
                     .setLaunchRefreshRate(prefs.fps)
@@ -640,6 +726,48 @@ final class EchoEmbeddedStream {
             connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx), decoder, this);
         }
 
+        private void recordBenchmarkContext(ConnectivityManager connectivity) {
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("clientDevice", Build.MODEL);
+            if (target != null && target.pc.name != null) metadata.put("hostName", target.pc.name);
+            metadata.put("requestedSurfaceHz", requestedRefreshRate);
+            metadata.put("displayWidthDp", activity.getResources().getConfiguration().screenWidthDp);
+            Display display = activity.getWindow().getDecorView().getDisplay();
+            if (display != null) {
+                metadata.put("displayId", display.getDisplayId());
+                metadata.put("reportedRefreshHz", display.getRefreshRate());
+                java.util.List<Float> refreshRates = new java.util.ArrayList<>();
+                for (Display.Mode mode : display.getSupportedModes()) {
+                    if (!refreshRates.contains(mode.getRefreshRate())) refreshRates.add(mode.getRefreshRate());
+                }
+                metadata.put("supportedDisplayHz", refreshRates);
+                if (Build.VERSION.SDK_INT >= 36) metadata.put("arrSupported", display.hasArrSupport());
+                trace.displayRefresh(display.getRefreshRate());
+            }
+            try {
+                NetworkCapabilities caps = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+                if (caps != null) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        metadata.put("transport", "Wi-Fi");
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        metadata.put("transport", "Ethernet");
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        metadata.put("transport", "Cellular");
+                    }
+                    if (Build.VERSION.SDK_INT >= 29 && caps.getTransportInfo() instanceof WifiInfo) {
+                        WifiInfo wifi = (WifiInfo) caps.getTransportInfo();
+                        if (wifi.getFrequency() > 0) metadata.put("wifiMHz", wifi.getFrequency());
+                        if (wifi.getLinkSpeed() > 0) metadata.put("wifiLinkMbps", wifi.getLinkSpeed());
+                        if (wifi.getRssi() > -120) metadata.put("wifiRssiDbm", wifi.getRssi());
+                        if (Build.VERSION.SDK_INT >= 30) metadata.put("wifiStandard", wifi.getWifiStandard());
+                    }
+                }
+            } catch (SecurityException ignored) {
+                // Network context is optional.
+            }
+            trace.setContext(metadata);
+        }
+
         private void updateRefreshRateRequest() {
             if (session != this || streamFps <= 0) return;
             Window window = activity.getWindow();
@@ -657,10 +785,14 @@ final class EchoEmbeddedStream {
                 }
             }
             float rate = Math.min(streamFps, supportedRate);
-            if (requestedRefreshRate == rate) return;
+            if (requestedRefreshRate == rate) {
+                if (benchmark) recordBenchmarkContext(activity.getSystemService(ConnectivityManager.class));
+                return;
+            }
             requestedRefreshRate = rate;
             setWindowRefreshRate(rate == 0 ? previousWindowRefreshRate : rate);
             setVideoSurfaceFrameRate(rate);
+            if (benchmark) recordBenchmarkContext(activity.getSystemService(ConnectivityManager.class));
         }
 
         private void clearRefreshRateRequest() {
@@ -953,12 +1085,38 @@ final class EchoEmbeddedStream {
                     }, 0, 1, TimeUnit.SECONDS);
                     if (benchmark) {
                         traceClock.scheduleWithFixedDelay(() -> {
+                            try {
+                                trace.spool(activity.getExternalFilesDir("performance"));
+                            } catch (IOException error) {
+                                android.util.Log.w("EchoPerformance", "Could not spool benchmark samples", error);
+                            }
                             long start = benchmarkStartNs;
                             long now = System.nanoTime();
                             if (start == 0 || now - start < TimeUnit.SECONDS.toNanos(1)) return;
                             Map<String, Object> metrics = trace.benchmarkLiveReport(start, now);
-                            if (metrics != null) event("benchmarkMetrics", metrics);
-                        }, 0, 1, TimeUnit.SECONDS);
+                            if (metrics != null) {
+                                try {
+                                    File path = new File(activity.getExternalFilesDir("performance"),
+                                            "android-" + trace.runId() + "-live.json");
+                                    if (path.isFile() && path.length() <= 2048) {
+                                        try (RandomAccessFile input = new RandomAccessFile(path, "r")) {
+                                            byte[] bytes = new byte[(int)input.length()];
+                                            input.readFully(bytes);
+                                            JSONObject live = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                                            double rate = live.optDouble("compositorUpdatesFps");
+                                            long age = now - live.optLong("lastPresentNs");
+                                            if (trace.runId().equals(live.optString("runId")) &&
+                                                    age >= 0 && age < 6_000_000_000L && rate >= 0 && rate < 1000) {
+                                                metrics.put("compositorUpdatesFps", rate);
+                                            }
+                                        }
+                                    }
+                                } catch (IOException | JSONException ignored) {
+                                    // Companion metrics are optional.
+                                }
+                                event("benchmarkMetrics", metrics);
+                            }
+                        }, 0, 500, TimeUnit.MILLISECONDS);
                     }
                 }
                 event("connected", null);

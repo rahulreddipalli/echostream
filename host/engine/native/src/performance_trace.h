@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -16,6 +17,14 @@ namespace stream::performance {
     packetization_start,
     send_loop_done,
     first_send_submission,
+    batch_requested,
+    batch_fallback,
+    batch_duration_ns,
+    fec_packets,
+    send_error,
+    source_present_submitted,
+    source_phase,
+    source_cpu_draw_ns,
   };
 
   using clock = std::chrono::steady_clock;
@@ -52,6 +61,15 @@ namespace stream::performance {
       std::lock_guard lock {mutex};
       accepting.store(false, std::memory_order_relaxed);
       return {events.data(), length};
+    }
+
+    std::size_t drain(std::span<event> destination) {
+      std::lock_guard lock {mutex};
+      const auto count = std::min(destination.size(), length);
+      std::copy_n(events.begin(), count, destination.begin());
+      std::move(events.begin() + count, events.begin() + length, events.begin());
+      length -= count;
+      return count;
     }
 
     std::uint64_t lost() const noexcept {

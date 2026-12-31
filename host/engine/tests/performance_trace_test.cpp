@@ -1,4 +1,5 @@
 #include "../native/src/performance_trace.h"
+#include "../native/src/benchmark_workload.h"
 
 #include <cassert>
 #include <limits>
@@ -41,4 +42,26 @@ int main() {
   const auto samples = shared.seal();
   assert(!samples.empty());
   assert(samples.size() + shared.lost() == 512);
+
+  using benchmark_workload::at;
+  using benchmark_workload::mode;
+  assert(at(29.9, 300, mode::dynamic).phase == 0);
+  assert(at(30, 300, mode::dynamic).phase == 1);
+  assert(at(240, 300, mode::dynamic).phase == 8);
+  assert(at(300, 900, mode::dynamic).cycle == 1);
+  assert(at(48, 60, mode::dynamic).phase == 8);
+  assert(at(3599, 3600, mode::dynamic).cycle == 11);
+  assert(at(150, 180, mode::extreme).phase == 0);
+
+  trace_buffer<256> rolling;
+  std::array<event, 256> chunk {};
+  std::uint32_t consumed = 0;
+  for (std::uint32_t i = 0; i < 432000; ++i) {
+    rolling.push({static_cast<std::int64_t>(i), i, stage::capture_dequeued, 0});
+    if ((i + 1) % chunk.size() != 0 && i != 431999) continue;
+    const auto count = rolling.drain(chunk);
+    for (std::size_t j = 0; j < count; ++j) assert(chunk[j].frame == consumed++);
+  }
+  assert(consumed == 432000);
+  assert(rolling.lost() == 0);
 }

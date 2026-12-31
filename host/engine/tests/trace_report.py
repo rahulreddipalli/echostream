@@ -71,11 +71,22 @@ class ClockMapping:
                 "upper": (last[1] - first[0]) * 1_000_000 / span}
 
 
+class TraceRows:
+    """Reopen large traces when iterated instead of retaining millions of CSV dictionaries."""
+    def __init__(self, path):
+        self.path = path
+
+    def __iter__(self):
+        with self.path.open(newline="", encoding="utf-8") as stream:
+            next(stream)
+            yield from csv.DictReader(stream)
+
+
 def read_trace(path):
     with path.open(newline="", encoding="utf-8") as stream:
         metadata = dict(segment.split("=", 1) for segment in stream.readline().strip().removeprefix("# ").split(",")
                         if "=" in segment)
-        return metadata, list(csv.DictReader(stream))
+        return metadata, TraceRows(path) if path.stat().st_size >= (16 << 20) else list(csv.DictReader(stream))
 
 
 def frame_events(rows):
@@ -83,7 +94,7 @@ def frame_events(rows):
     duplicates = 0
     for row in rows:
         stage, time = int(row["stage"]), int(row["time_ns"])
-        if stage == 10:
+        if stage in (10, 20):
             continue  # Texture acquisition is keyed by its producer timestamp.
         events = frames.setdefault(int(row["frame"]), {})
         if stage in events:
@@ -103,8 +114,8 @@ def stats(values):
               "max_ms": values[-1] / NS_PER_MS,
               "mean_ms": statistics.mean(values) / NS_PER_MS,
               "stddev_ms": statistics.pstdev(values) / NS_PER_MS}
-    for percentile in (50, 90, 95, 99, 99.9):
-        enough = count >= math.ceil(100 / round(100 - percentile, 1))
+    for percentile in (50, 90, 95, 99, 99.9, 99.99):
+        enough = count >= math.ceil(100 / round(100 - percentile, 2))
         result[f"p{percentile}_ms"] = (values[math.ceil(count * percentile / 100) - 1]
                                        / NS_PER_MS if enough else None)
     return result

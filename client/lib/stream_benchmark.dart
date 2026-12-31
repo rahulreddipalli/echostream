@@ -1,88 +1,107 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 
-import 'embedded_player.dart';
 import 'android_video_surface.dart';
+import 'benchmark_dashboard.dart';
+import 'benchmark_reports.dart';
 import 'benchmark_timeline.dart';
 import 'demo_session.dart' show StreamFormat;
+import 'embedded_player.dart';
 
 class StreamBenchmarkPage extends StatefulWidget {
+  const StreamBenchmarkPage(
+      {super.key,
+      required this.hostUuid,
+      required this.player,
+      required this.loadFormat,
+      this.hostName});
+
   final String hostUuid;
+  final String? hostName;
   final EmbeddedPlayer player;
   final Future<StreamFormat> Function() loadFormat;
-
-  const StreamBenchmarkPage({
-    super.key,
-    required this.hostUuid,
-    required this.player,
-    required this.loadFormat,
-  });
 
   @override
   State<StreamBenchmarkPage> createState() => _StreamBenchmarkPageState();
 }
 
 class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
-  static const _warmupSeconds = 2;
-  static const _measurementSeconds = 24;
-  Timer? _timer;
-  Timer? _presentationTimer;
-  int _elapsedSeconds = 0;
-  bool _running = false, _measuring = false, _finishing = false;
-  String? _error;
-  Map<String, Object?>? _report;
-  StreamFormat? _runFormat;
-  int _run = 0;
-  bool _useSurfaceView = false;
+  static const _warmupSeconds = 5;
+  final _customMinutes = TextEditingController(text: '10');
+  int _minutes = 5;
+  String _workload = 'dynamic';
+  bool _showGraphs = true;
+  late bool _useSurfaceView = defaultTargetPlatform == TargetPlatform.android;
   BenchmarkPacing _pacing = BenchmarkPacing.latest;
   bool _ultraLowLatency = false;
+  bool _running = false, _measuring = false, _finishing = false;
   bool _capturePending = false;
+  Timer? _timer, _presentationTimer;
+  int _elapsedSeconds = 0, _generation = 0;
+  StreamFormat? _format;
+  String? _error;
   Completer<int?>? _viewReady;
+  Map<String, Object?>? _report, _baseline;
+  late Future<List<Map<String, Object?>>> _saved = BenchmarkReports.loadSaved();
+
+  int get _duration =>
+      60 * (_minutes == 0 ? int.tryParse(_customMinutes.text) ?? 0 : _minutes);
+  bool get _validDuration => _duration >= 60 && _duration <= 3600;
 
   @override
   void initState() {
     super.initState();
     widget.player.addListener(_onPlayer);
+    unawaited(_loadSetup());
+  }
+
+  Future<void> _loadSetup() async {
+    StreamFormat? format;
+    try {
+      format = await widget.loadFormat();
+    } on Object {
+      // The start action will report settings errors with the benchmark context.
+    }
+    final baseline = await BenchmarkReports.loadBaseline();
+    if (mounted && !_running && _report == null) {
+      setState(() {
+        _format = format;
+        _baseline = baseline;
+      });
+    }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     _presentationTimer?.cancel();
-    _cancelPendingView();
+    _releaseViewWait();
+    _customMinutes.dispose();
     widget.player.removeListener(_onPlayer);
-    if (_running && !_finishing) {
-      unawaited(
-          Future<void>.microtask(widget.player.stop).catchError((Object _) {}));
-    }
+    if (_running && !_finishing)
+      unawaited(widget.player.stop().catchError((Object _) {}));
     super.dispose();
   }
 
-  void _cancelPendingView() {
+  void _releaseViewWait() {
     final ready = _viewReady;
     if (ready != null && !ready.isCompleted) ready.complete(null);
   }
 
   void _onPlayer() {
     if (!_running || _finishing) return;
-    final failure = widget.player.failure;
-    if (failure != null) {
-      _timer?.cancel();
-      setState(() {
-        _running = false;
-        _error = failure;
-      });
-    } else if (widget.player.firstFrame && !_measuring) {
+    final player = widget.player;
+    if (player.failure case final String failure) {
+      unawaited(_finish(error: failure, interrupted: true));
+    } else if (player.firstFrame && !_measuring) {
       _timer?.cancel();
       setState(() => _measuring = true);
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
         setState(() => _elapsedSeconds = timer.tick);
-        if (timer.tick >= _warmupSeconds + _measurementSeconds) {
-          unawaited(_finish());
-        }
+        if (timer.tick >= _warmupSeconds + _duration) unawaited(_finish());
       });
     } else {
       setState(() {});
@@ -90,8 +109,9 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   }
 
   Future<void> _start() async {
+    if (_running || !_validDuration) return;
+    final generation = ++_generation;
     _presentationTimer?.cancel();
-    final run = ++_run;
     setState(() {
       _running = true;
       _measuring = false;
@@ -99,46 +119,45 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       _error = null;
       _report = null;
       _capturePending = false;
-      _runFormat = null;
-      _viewReady = null;
     });
-    _timer = Timer(const Duration(seconds: 45), () {
-      unawaited(_finish(error: 'The test did not receive a video frame.'));
-    });
+    _timer = Timer(
+        const Duration(seconds: 45),
+        () => unawaited(
+            _finish(error: 'The test did not receive a video frame.')));
     try {
       final format = await widget.loadFormat();
-      if (!mounted || run != _run || !_running || _finishing) return;
+      if (!mounted || generation != _generation) return;
       final ready = _useSurfaceView ? Completer<int?>() : null;
       setState(() {
-        _runFormat = format;
+        _format = format;
         _viewReady = ready;
       });
       final viewId = await ready?.future;
       if (!mounted ||
-          run != _run ||
-          !_running ||
-          _finishing ||
+          generation != _generation ||
           (ready != null && viewId == null)) return;
       await widget.player.startBenchmark(
           widget.hostUuid, format.width, format.height,
           surfaceViewId: viewId,
           pacing: _pacing,
-          ultraLowLatency: _ultraLowLatency);
+          ultraLowLatency: _ultraLowLatency,
+          durationSeconds: _duration,
+          workload: _workload);
     } on Object catch (error) {
-      if (mounted && run == _run && _running && !_finishing) {
+      if (mounted && generation == _generation) {
         await _finish(
             error: error is PlatformException
-                ? error.message ?? 'Could not start the test.'
+                ? error.message
                 : 'Could not start the test.');
       }
     }
   }
 
-  Future<void> _finish({String? error, bool cancelled = false}) async {
-    if (_finishing || !_running) return;
-    ++_run;
+  Future<void> _finish({String? error, bool interrupted = false}) async {
+    if (!_running || _finishing) return;
+    ++_generation;
     _timer?.cancel();
-    _cancelPendingView();
+    _releaseViewWait();
     setState(() => _finishing = true);
     Map<String, Object?>? result;
     try {
@@ -151,13 +170,29 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       _running = false;
       _finishing = false;
       _viewReady = null;
-      _report = cancelled ? null : result;
+      _report = result == null
+          ? null
+          : {
+              ...result,
+              if (_format case final StreamFormat format) ...{
+                'format': format.dimensions,
+                'targetFps': format.fps,
+                'bitrateMbps': format.bitrateMbps,
+                'codecRequest': format.encoding,
+                'hdrRequested': format.hdr,
+              },
+              'renderer': _useSurfaceView ? 'SurfaceView' : 'Flutter texture',
+              'requestedWorkload': _workload,
+              'requestedDurationSeconds': _duration,
+              'schema': 2,
+              'status':
+                  interrupted || error != null ? 'Interrupted' : 'Completed',
+            };
       _capturePending = _report?['presentationRunId'] is String;
-      _error = error ??
-          (!cancelled && result == null ? 'No results were collected.' : null);
+      _error = error ?? (result == null ? 'No results were collected.' : null);
     });
     if (_report?['presentationRunId'] case final String runId) {
-      unawaited(_loadPresentation(runId, 30));
+      unawaited(_loadPresentation(runId, 60 + _duration ~/ 6));
     }
   }
 
@@ -178,318 +213,328 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final texture = widget.player.texture;
+  Future<void> _save({bool baseline = false}) async {
     final report = _report;
-    final format = _runFormat;
-    final surfaceReady = _viewReady;
-    final measuredSeconds =
-        (_elapsedSeconds - _warmupSeconds).clamp(0, _measurementSeconds);
-    final warmingUp = _measuring && _elapsedSeconds < _warmupSeconds;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Stream Benchmark')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_running) ...[
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .48),
-                        child: AspectRatio(
-                          aspectRatio: widget.player.aspectRatio ??
-                              format?.aspectRatio ??
-                              16 / 9,
-                          child: ColoredBox(
-                            color: Colors.black,
-                            child: surfaceReady != null
-                                ? AndroidVideoSurface(
-                                    key: ValueKey(surfaceReady),
-                                    onCreated: (id) {
-                                      if (!surfaceReady.isCompleted)
-                                        surfaceReady.complete(id);
-                                    },
-                                  )
-                                : texture != null && widget.player.firstFrame
-                                    ? Texture(textureId: texture)
-                                    : const Center(
-                                        child: CircularProgressIndicator()),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(_finishing
-                        ? 'Preparing report…'
-                        : !_measuring
-                            ? 'Connecting to the PC…'
-                            : warmingUp
-                                ? 'Warming up…'
-                                : 'Measuring · $measuredSeconds / $_measurementSeconds s'),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      semanticsLabel: 'Benchmark progress',
-                      value: _measuring
-                          ? measuredSeconds / _measurementSeconds
-                          : null,
-                    ),
-                    if (_measuring && !warmingUp && !_finishing) ...[
-                      const SizedBox(height: 16),
-                      ValueListenableBuilder<Map<String, Object?>?>(
-                        valueListenable: widget.player.benchmarkMetrics,
-                        builder: (context, metrics, _) => metrics == null
-                            ? const Text('Collecting live metrics…')
-                            : _LiveMetrics(metrics),
-                      ),
-                    ],
-                  ] else if (report != null) ...[
-                    _Metric(
-                        label: 'Video output',
-                        value: _useSurfaceView
-                            ? 'SurfaceView'
-                            : 'Flutter texture'),
-                    _Metric(
-                        label: 'Video pacing',
-                        value: switch (report['pacing']) {
-                          'balanced' => 'Balanced',
-                          'adaptive' => 'Adaptive',
-                          _ => 'Latest',
-                        }),
-                    _Metric(
-                        label: 'Ultra Low Latency',
-                        value: switch (report['ultraLowLatency']) {
-                          true => 'On',
-                          false => 'Off (control)',
-                          _ => 'Unavailable',
-                        }),
-                    if (format != null)
-                      _Metric(
-                          label: 'Stream request', value: format.dimensions),
-                    if (format != null)
-                      _Metric(
-                          label: 'Client bitrate setting',
-                          value: _format(format.bitrateMbps, 'Mbps')),
-                    _Metric(
-                        label: 'First packet to actual presentation · P95',
-                        value:
-                            _format(report['firstPacketToPresentP95'], 'ms')),
-                    _Metric(
-                        label: 'Received frames never shown',
-                        value: _presentationRange(report)),
-                    if (report['timelineJson'] case final String timeline)
-                      BenchmarkTimeline(
-                          key: ValueKey(report['presentationRunId']),
-                          json: timeline)
-                    else
-                      Text(_capturePending
-                          ? 'Waiting for the combined benchmark capture…'
-                          : 'No combined timeline was received for this run.'),
-                    const SizedBox(height: 12),
-                    _Metric(
-                        label: 'Average encoded video',
-                        value: _format(report['videoMbps'], 'Mbps')),
-                    _Metric(
-                        label: 'Host encoder target',
-                        value: _format(report['encoderMbps'], 'Mbps')),
-                    _Metric(
-                        label: 'Received FPS',
-                        value: _format(report['receivedFps'], 'fps')),
-                    _Metric(
-                        label: 'Decoded FPS',
-                        value: _format(report['decodedFps'], 'fps')),
-                    _Metric(
-                        label: 'Submitted FPS',
-                        value: _format(report['submittedFps'], 'fps')),
-                    _Metric(
-                        label: 'Pre-FEC packet loss',
-                        value: _percent(report['preFecPacketLossPct'])),
-                    _Metric(
-                        label: 'Host-to-client frame loss',
-                        value: _percent(report['hostToClientFrameLossPct'])),
-                    _Metric(
-                        label: 'Lost data packets recovered by FEC',
-                        value: report['fecRecoveredDataPct'] == null &&
-                                report['networkSampleSeconds'] != null
-                            ? 'No data loss'
-                            : _percent(report['fecRecoveredDataPct'])),
-                    if (report['networkSampleSeconds'] != null)
-                      _Metric(
-                          label: 'Network sample window',
-                          value: _format(report['networkSampleSeconds'], 's')),
-                    _Metric(
-                        label: 'Surface feedback rate',
-                        value: _format(report['surfaceFps'], 'fps')),
-                    _Metric(
-                        label: 'Decoder input to output · P95',
-                        value: _format(report['decodeP95'], 'ms')),
-                    _Metric(
-                        label: 'First packet to surface feedback · P95',
-                        value: _format(report['receiveToSurfaceP95'], 'ms')),
-                    _Metric(
-                        label: 'Surface feedback interval · P99',
-                        value: _format(report['surfaceIntervalP99'], 'ms')),
-                    _Metric(
-                        label: 'Renderer discards',
-                        value: report['rendererDrops'].toString()),
-                    _Metric(
-                        label: 'Trace events dropped',
-                        value: report['telemetryDrops'].toString()),
-                    const SizedBox(height: 12),
-                    const Text(
-                        'Encoded video excludes audio and network overhead. Surface feedback measures the decoder’s output surface.'),
-                  ] else
-                    const Text(
-                        'Stream a test scene for about 25 seconds using this device’s current streaming settings.'),
-                  if (_error case final String error) ...[
-                    const SizedBox(height: 12),
-                    Text(error,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
-                  ],
-                  const SizedBox(height: 20),
-                  if (!_running &&
-                      defaultTargetPlatform == TargetPlatform.android) ...[
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(
-                            value: false, label: Text('Flutter texture')),
-                        ButtonSegment(value: true, label: Text('SurfaceView')),
-                      ],
-                      selected: {_useSurfaceView},
-                      onSelectionChanged: (selection) => setState(() {
-                        _useSurfaceView = selection.single;
-                        _report = null;
-                      }),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (!_running) ...[
-                    SegmentedButton<BenchmarkPacing>(
-                      segments: const [
-                        ButtonSegment(
-                            value: BenchmarkPacing.latest,
-                            label: Text('Latest')),
-                        ButtonSegment(
-                            value: BenchmarkPacing.balanced,
-                            label: Text('Balanced')),
-                        ButtonSegment(
-                            value: BenchmarkPacing.adaptive,
-                            label: Text('Adaptive')),
-                      ],
-                      selected: {_pacing},
-                      onSelectionChanged: (selection) => setState(() {
-                        _pacing = selection.single;
-                        _report = null;
-                      }),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Ultra Low Latency'),
-                      value: _ultraLowLatency,
-                      onChanged: (enabled) => setState(() {
-                        _ultraLowLatency = enabled;
-                        _report = null;
-                      }),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (_running)
-                    OutlinedButton(
-                        onPressed:
-                            _finishing ? null : () => _finish(cancelled: true),
-                        child: const Text('Cancel test'))
-                  else
-                    FilledButton(
-                        onPressed: _start,
-                        child:
-                            Text(report == null ? 'Start test' : 'Run again')),
-                ],
-              ),
+    if (report == null) return;
+    try {
+      await BenchmarkReports.save(report, baseline: baseline);
+      if (!mounted) return;
+      setState(() {
+        if (baseline) _baseline = report;
+        _saved = BenchmarkReports.loadSaved();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(baseline ? 'Baseline saved' : 'Report saved')));
+    } on Object {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not save report')));
+    }
+  }
+
+  Future<void> _export(bool raw) async {
+    final report = _report;
+    if (report == null) return;
+    try {
+      await widget.player.exportBenchmark(report, raw: raw);
+    } on Object {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Benchmark export is unavailable')));
+    }
+  }
+
+  void _compare(Map<String, Object?> baseline, Map<String, Object?> current) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) =>
+          BenchmarkComparison(baseline: baseline, current: current),
+    );
+  }
+
+  Widget _setup() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.hostName case final String host)
+            Text(host, style: Theme.of(context).textTheme.titleMedium),
+          if (_format case final StreamFormat format)
+            Text('${format.dimensions} · ${format.videoQuality}'),
+          const SizedBox(height: 12),
+          Text('Duration', style: Theme.of(context).textTheme.titleSmall),
+          Wrap(spacing: 8, children: [
+            for (final minutes in [1, 3, 5, 0])
+              ChoiceChip(
+                  label: Text(minutes == 0 ? 'Other' : '$minutes min'),
+                  selected: _minutes == minutes,
+                  onSelected: (_) => setState(() => _minutes = minutes)),
+          ]),
+          if (_minutes == 0)
+            TextField(
+              controller: _customMinutes,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(2)
+              ],
+              decoration: InputDecoration(
+                  labelText: 'Minutes',
+                  errorText: _validDuration
+                      ? null
+                      : 'Enter a whole number from 1 to 60'),
+              onChanged: (_) => setState(() {}),
+            ),
+          DropdownButtonFormField<String>(
+            initialValue: _workload,
+            decoration: const InputDecoration(labelText: 'Workload'),
+            items: [
+              for (final value in ['steady', 'dynamic', 'extreme'])
+                DropdownMenuItem(
+                    value: value, child: Text(benchmarkTitle(value))),
+            ],
+            onChanged: (value) {
+              if (value != null) setState(() => _workload = value);
+            },
+          ),
+          const SizedBox(height: 12),
+          if (defaultTargetPlatform == TargetPlatform.android)
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('Flutter texture')),
+                ButtonSegment(value: true, label: Text('SurfaceView')),
+              ],
+              selected: {_useSurfaceView},
+              onSelectionChanged: (value) =>
+                  setState(() => _useSurfaceView = value.single),
+            ),
+          const SizedBox(height: 8),
+          SegmentedButton<BenchmarkPacing>(
+            segments: [
+              for (final pace in BenchmarkPacing.values)
+                ButtonSegment(
+                    value: pace, label: Text(benchmarkTitle(pace.name))),
+            ],
+            selected: {_pacing},
+            onSelectionChanged: (value) =>
+                setState(() => _pacing = value.single),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Ultra Low Latency'),
+            value: _ultraLowLatency,
+            onChanged: (value) => setState(() => _ultraLowLatency = value),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Live graphs'),
+            value: _showGraphs,
+            onChanged: (value) => setState(() => _showGraphs = value),
+          ),
+          FutureBuilder<List<Map<String, Object?>>>(
+            future: _saved,
+            builder: (context, snapshot) {
+              final reports = snapshot.data ?? const [];
+              if (reports.isEmpty) return const SizedBox.shrink();
+              return ExpansionTile(
+                  title: const Text('Saved reports'),
+                  children: [
+                    for (final report in reports)
+                      ListTile(
+                          title:
+                              Text(report['format']?.toString() ?? 'Benchmark'),
+                          subtitle: Text(
+                              '${report['status'] ?? ''} · ${report['requestedWorkload'] ?? ''}'),
+                          onTap: () => showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                builder: (context) => SafeArea(
+                                    child: SizedBox(
+                                  height:
+                                      MediaQuery.sizeOf(context).height * .8,
+                                  child: ListView(
+                                      padding: const EdgeInsets.all(20),
+                                      children: [
+                                        BenchmarkSummaryCards(report: report),
+                                        if (report['timelineJson']
+                                            case final String json)
+                                          BenchmarkTimeline(json: json),
+                                        BenchmarkReportDetails(report: report),
+                                      ]),
+                                )),
+                              )),
+                  ]);
+            },
+          ),
+        ],
+      );
+
+  Widget _preview(double maxHeight) {
+    final player = widget.player;
+    final view = _viewReady;
+    return Center(
+        child: ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: AspectRatio(
+        aspectRatio: player.aspectRatio ?? _format?.aspectRatio ?? 16 / 9,
+        child: ColoredBox(
+            color: Colors.black,
+            child: view != null
+                ? AndroidVideoSurface(
+                    key: ValueKey(view),
+                    onCreated: (id) {
+                      if (!view.isCompleted) view.complete(id);
+                    })
+                : player.texture != null && player.firstFrame
+                    ? Texture(textureId: player.texture!)
+                    : const Center(child: CircularProgressIndicator())),
+      ),
+    ));
+  }
+
+  List<Widget> _results(Map<String, Object?> report, int seconds) => [
+        Text('Benchmark results',
+            style: Theme.of(context).textTheme.headlineSmall),
+        Text(
+            '${report['status']} · ${benchmarkTime((report['measuredSeconds'] as num?)?.round() ?? seconds)}'),
+        if (report['format'] != null)
+          Text(
+              '${report['format']} · ${benchmarkCodec(report['codec'], report['codecRequest'].toString())} · ${report['bitrateMbps']} Mbps'),
+        Text([
+          report['hostName'],
+          report['clientDevice'],
+          report['transport'],
+          benchmarkTitle(_workload),
+          benchmarkTitle(_pacing.name),
+          report['renderer'],
+        ].whereType<String>().join(' · ')),
+        const SizedBox(height: 12),
+        BenchmarkSummaryCards(report: report),
+        if (report['timelineJson'] case final String json) ...[
+          const SizedBox(height: 16),
+          BenchmarkTimeline(
+              key: ValueKey(report['presentationRunId']), json: json),
+          BenchmarkPipeline(json: json),
+        ] else
+          Text(_capturePending
+              ? 'Waiting for the combined benchmark capture…'
+              : 'Compositor and host graphs require the companion.'),
+        BenchmarkReportDetails(report: report),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton(
+              onPressed: () => setState(() => _report = null),
+              child: const Text('Edit setup')),
+          OutlinedButton(onPressed: _save, child: const Text('Save report')),
+          OutlinedButton(
+              onPressed: () => _save(baseline: true),
+              child: const Text('Set as baseline')),
+          if (_baseline case final currentBaseline?)
+            OutlinedButton(
+                onPressed: () => _compare(currentBaseline, report),
+                child: const Text('Compare')),
+          OutlinedButton(
+              onPressed: () => _export(false),
+              child: const Text('Export summary')),
+          OutlinedButton(
+              onPressed: report['presentationRunId'] is String
+                  ? () => _export(true)
+                  : null,
+              child: const Text('Export raw traces')),
+        ]),
+      ];
+
+  Widget _runningView(int measured, bool warming) {
+    return LayoutBuilder(builder: (context, bounds) {
+      final videoHeight =
+          bounds.maxHeight * (bounds.maxWidth > bounds.maxHeight ? .39 : .35);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _preview(videoHeight),
+                const SizedBox(height: 8),
+                if (_format case final StreamFormat format)
+                  Text('${format.dimensions} / ${format.videoQuality}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(_finishing
+                    ? 'Preparing report'
+                    : !_measuring
+                        ? 'Connecting to the PC'
+                        : warming
+                            ? 'Warming up'
+                            : '${benchmarkTime(measured)} / ${benchmarkTime(_duration)} / ${benchmarkTime(_duration - measured)} remaining'),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  semanticsLabel: 'Benchmark progress',
+                  value: _measuring ? measured / _duration : null,
+                ),
+                if (_measuring && !_finishing)
+                  Text(workloadPhaseHint(_workload, _elapsedSeconds, _duration),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
             ),
           ),
-        ),
-      ),
-    );
+          const Divider(height: 12),
+          Expanded(
+              child: SingleChildScrollView(
+            key: const ValueKey('benchmark-stats-pane'),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            child: _measuring && !warming && !_finishing
+                ? BenchmarkLiveDashboard(
+                    metrics: widget.player.benchmarkMetrics,
+                    seconds: measured.toDouble(),
+                    showGraphs: _showGraphs,
+                    fps: _format?.fps.toDouble())
+                : const SizedBox.shrink(),
+          )),
+        ],
+      );
+    });
   }
-}
-
-String _format(Object? value, String unit) =>
-    value is num ? '${value.toStringAsFixed(2)} $unit' : 'Unavailable';
-
-String _percent(Object? value) =>
-    value is num ? '${value.toStringAsFixed(2)}%' : 'Unavailable';
-
-String _presentationRange(Map<String, Object?> report) {
-  final lower = report['receivedNeverShownLowerPct'];
-  final upper = report['receivedNeverShownUpperPct'];
-  if (lower is num && upper is num) {
-    return lower == upper
-        ? _percent(lower)
-        : '${_percent(lower)}–${_percent(upper)}';
-  }
-  return 'Unavailable';
-}
-
-class _LiveMetrics extends StatelessWidget {
-  final Map<String, Object?> metrics;
-  const _LiveMetrics(this.metrics);
 
   @override
   Widget build(BuildContext context) {
-    final fields = [
-      ('Received FPS', _format(metrics['receivedFps'], 'fps')),
-      ('Decoded FPS', _format(metrics['decodedFps'], 'fps')),
-      ('Submitted FPS', _format(metrics['submittedFps'], 'fps')),
-      ('Surface feedback', _format(metrics['surfaceFps'], 'fps')),
-      ('Encoded video', _format(metrics['videoMbps'], 'Mbps')),
-      ('Decode P95', _format(metrics['decodeP95'], 'ms')),
-      ('Packet to surface P95', _format(metrics['receiveToSurfaceP95'], 'ms')),
-      (
-        'Renderer discards',
-        metrics['rendererDrops']?.toString() ?? 'Unavailable'
+    final measured = (_elapsedSeconds - _warmupSeconds).clamp(0, _duration);
+    final warming = _measuring && _elapsedSeconds < _warmupSeconds;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Stream Benchmark')),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        child: _running
+            ? OutlinedButton(
+                onPressed: _finishing ? null : () => _finish(interrupted: true),
+                child: const Text('End test'))
+            : FilledButton(
+                onPressed: _validDuration ? _start : null,
+                child: Text(_report == null ? 'Start test' : 'Run again')),
       ),
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Live metrics · last 3 seconds',
-            style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          children: [
-            for (final (label, value) in fields)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(label, style: Theme.of(context).textTheme.bodySmall),
-                  Text(value, style: Theme.of(context).textTheme.titleSmall),
-                ],
+      body: SafeArea(
+          child: Center(
+              child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: _running
+            ? _runningView(measured, warming)
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_report case final report?)
+                      ..._results(report, measured)
+                    else
+                      _setup(),
+                    if (_error case final String error)
+                      Text(error,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    const SizedBox(height: 16),
+                  ],
+                ),
               ),
-          ],
-        ),
-      ],
+      ))),
     );
   }
-}
-
-class _Metric extends StatelessWidget {
-  final String label, value;
-  const _Metric({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(label),
-        trailing: Text(value),
-      );
 }

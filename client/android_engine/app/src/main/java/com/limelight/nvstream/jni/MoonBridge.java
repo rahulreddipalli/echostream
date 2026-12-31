@@ -224,8 +224,8 @@ public class MoonBridge {
     }
 
     private static native void setVideoTraceEnabled(boolean enabled);
-    public static native void setBenchmarkNetworkEnabled(boolean enabled);
-    public static native int[] readBenchmarkNetwork(long firstPacket, long endPacket,
+    public static synchronized native void setBenchmarkNetworkEnabled(boolean enabled);
+    public static synchronized native int[] readBenchmarkNetwork(long firstPacket, long endPacket,
                                                      long firstFrame, long endFrame);
 
     public static void bridgeTraceDecodeUnit(int frame, long firstPacket, long ready, long handoff) {

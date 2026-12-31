@@ -140,6 +140,7 @@ namespace proc {
     std::string get_app_image(int app_id);
     std::string get_last_run_app_name();
     std::string get_running_app_uuid();
+    void copy_benchmark_workload(rtsp_stream::launch_session_t &session) const;
     boost::process::v1::environment get_env();
     void resume();
     void pause();

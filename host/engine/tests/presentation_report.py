@@ -52,7 +52,7 @@ def read_latency(output):
     return int(lines[0]), rows
 
 
-def measure(adb, serial, renderer, seconds, finished=None):
+def measure(adb, serial, renderer, seconds, finished=None, progress=None):
     def shell(command):
         return subprocess.run([adb, "-s", serial, "shell", command], capture_output=True,
                               text=True, encoding="utf-8", errors="replace", timeout=4).stdout
@@ -64,6 +64,7 @@ def measure(adb, serial, renderer, seconds, finished=None):
     failures = 0
     last_present = {}
     next_check = 0
+    next_progress = 0
     while time.monotonic() < deadline:
         started = time.monotonic()
         try:
@@ -77,8 +78,16 @@ def measure(adb, serial, renderer, seconds, finished=None):
                 period, frames = read_latency(shell("dumpsys SurfaceFlinger --latency " + shlex.quote(name)))
                 if frames and frames[-1][1] > last_present.get(name, 0):
                     layer = name
+                    previous = last_present.get(name, 0)
                     last_present[name] = frames[-1][1]
-                    samples.append({"layer": name, "period_ns": period, "frames": frames})
+                    # Retain a single overlap marker to distinguish real gaps from a full history ring.
+                    boundary = [row for row in frames if row[1] == previous]
+                    unique = [row for row in frames if row[1] > previous]
+                    samples.append({"layer": name, "period_ns": period, "frames": boundary + unique,
+                                    "history_count": len(frames)})
+                    if progress is not None and started >= next_progress:
+                        progress(period, frames)
+                        next_progress = started + 4
                     break
         except subprocess.TimeoutExpired:
             failures += 1
@@ -117,6 +126,7 @@ def summarize(android, snapshots, details=False):
     periods = set()
     previous_present = {}
     snapshot_boundaries = []
+    unobserved_spans = []
     for snapshot in snapshots["samples"]:
         layer = snapshot["layer"]
         usable = [row for row in snapshot["frames"] if begin <= row[1] <= end]
@@ -125,11 +135,11 @@ def summarize(android, snapshots, details=False):
             first, last = min(row[1] for row in usable), max(row[1] for row in usable)
             if layer in previous_present and first > previous_present[layer]:
                 snapshot_boundaries.append(first - previous_present[layer])
+                if snapshot.get("history_count", 128) >= 120 and first - previous_present[layer] > 1.5 * snapshot["period_ns"]:
+                    unobserved_spans.append((previous_present[layer], first))
             previous_present[layer] = max(last, previous_present.get(layer, 0))
             layer_times.setdefault(layer, set()).update((desired, present) for desired, present, _ in usable)
-    if len(layer_times) > 1:
-        raise ValueError("The benchmark moved between compositor layers")
-    events = next(iter(layer_times.values()), set())
+    events = set().union(*layer_times.values())
     latest_by_present = {}
     for desired, present in events:
         latest_by_present[present] = max(desired, latest_by_present.get(present, 0))
@@ -204,6 +214,9 @@ def summarize(android, snapshots, details=False):
         "display_refresh_periods_ns": sorted(periods),
         "observed_seconds": duration,
         "observed_compositor_updates": len(presents),
+        "presentation_coverage": min(1.0, max(0.0, duration - sum(
+            (b - a) / 1e9 for a, b in set(unobserved_spans))) / ((end - begin) / 1e9)) if end > begin else 0,
+        "presentation_layer_count": len(layer_times),
         "matched_video_frames": matches,
         "observed_presented_fps": (len(presents) - 1) / duration if complete else None,
         "observed_window_stage_fps": stage_rates,
@@ -222,6 +235,7 @@ def summarize(android, snapshots, details=False):
         "received_frames_never_shown_pct": received_never_shown_pct,
     }
     if details:
+        report["unobservedSpans"] = unobserved_spans
         report["presentations"] = presents
         report["matchedPresentations"] = shown if complete else {}
     return report
@@ -288,6 +302,7 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
             report[key] = metadata[key] == "true"
     timeline = build_timeline(trace, clock, network_rows, host_traces, report)
     report.pop("presentations", None)
+    report.pop("unobservedSpans", None)
     report.pop("matchedPresentations", None)
     report["timeline"] = timeline
     output.with_name(f"{output.stem}-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -295,7 +310,28 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
         payload = phone_report_payload(run_id, report)
     except ValueError:
         payload = {"schema": 1, "runId": run_id}
+    payload["schema"] = 2
     payload["timeline"] = timeline
+    for source, destination in (("observed_presented_fps", "presentedFps"),
+                                ("presentation_coverage", "presentationCoverage")):
+        if report.get(source) is not None:
+            payload[destination] = report[source]
+    interval_p99 = report.get("compositor_intervals", {}).get("p99_ms")
+    if interval_p99 is not None and report.get("observed_presented_fps") is not None:
+        payload["presentationIntervalP99"] = interval_p99
+    if timeline["presentationMatched"]:
+        payload["observedFreezes"] = timeline["freezeCount"]
+        payload["interruptionMs"] = timeline["interruptionMs"]
+        bounds = report.get("estimated_repeated_refreshes")
+        if bounds is not None:
+            payload["repeatedRefreshesLow"], payload["repeatedRefreshesHigh"] = bounds
+    if timeline["presentationMatched"] and report.get("presentation_coverage", 0) >= .98 and len(
+            report.get("display_refresh_periods_ns", [])) == 1:
+        if not timeline.get("onsetUncertain"):
+            payload["freezeCount"] = timeline["freezeCount"]
+        if timeline["worstFreezeMs"] > 0:
+            payload["worstFreezeMs"] = timeline["worstFreezeMs"]
+    payload.update(timeline.get("workloadConfig", {}))
     destination = f"{PHONE_TRACE_DIR}/android-{run_id}-presentation.json"
     with tempfile.TemporaryDirectory() as directory:
         local_file = Path(directory) / "presentation.json"
@@ -312,7 +348,25 @@ def active_benchmark(adb, serial):
     marker = f"{PHONE_TRACE_DIR}/benchmark-active"
     result = subprocess.run([adb, "-s", serial, "shell", f"if [ -f {marker} ]; then cat {marker}; fi"],
                             check=True, capture_output=True, text=True, timeout=10)
-    return re.fullmatch(r"([0-9]{1,19}),(surface_view|flutter_texture)", result.stdout.strip())
+    return re.fullmatch(r"([0-9]{1,19}),(surface_view|flutter_texture)(?:,([0-9]{1,4}))?",
+                        result.stdout.strip())
+
+
+def publish_live(adb, serial, run_id, period, rows):
+    presents = sorted({row[1] for row in rows})
+    span = (presents[-1] - presents[0]) / 1e9 if len(presents) > 1 else 0
+    if span < .1:
+        return
+    content = json.dumps({"schema": 1, "runId": run_id, "lastPresentNs": presents[-1],
+                          "compositorUpdatesFps": (len(presents) - 1) / span},
+                         separators=(",", ":"))
+    path = f"{PHONE_TRACE_DIR}/android-{run_id}-live.json"
+    command = f"printf %s {shlex.quote(content)} > {path}.tmp && mv {path}.tmp {path}"
+    try:
+        subprocess.run([adb, "-s", serial, "shell", command], timeout=2, check=True,
+                       capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def watch_benchmarks(adb, serial, directory, host_traces, once):
@@ -325,13 +379,20 @@ def watch_benchmarks(adb, serial, directory, host_traces, once):
             active = active_benchmark(adb, serial)
             last_error = None
             if active and active[1] != last_run:
-                run_id, renderer = active.groups()
+                run_id, renderer, requested_seconds = active.groups()
+                duration = min(3600, int(requested_seconds)) if requested_seconds else 24
                 last_run = run_id
                 output = directory / f"benchmark-{run_id}-compositor.json"
                 print(f"Capturing {renderer} benchmark {run_id}.", flush=True)
+
+                def finished():
+                    current = active_benchmark(adb, serial)
+                    return not current or current[1] != run_id
+
                 snapshots = measure(
-                    adb, serial, renderer, 80,
-                    finished=lambda: active_benchmark(adb, serial) is None,
+                    adb, serial, renderer, duration + 90,
+                    finished=finished,
+                    progress=lambda period, rows: publish_live(adb, serial, run_id, period, rows),
                 )
                 output.write_text(json.dumps(snapshots), encoding="utf-8")
                 publish_benchmark(adb, serial, output, snapshots, set(), host_traces, expected=run_id)

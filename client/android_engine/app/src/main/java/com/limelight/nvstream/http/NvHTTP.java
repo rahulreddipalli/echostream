@@ -1029,6 +1029,9 @@ public class NvHTTP {
             "&remoteControllersBitmap=" + context.streamConfig.getAttachedGamepadMask() +
             (context.streamConfig.getEchoControllerProfiles().isEmpty() ? "" :
                 "&echoControllers=" + context.streamConfig.getEchoControllerProfiles()) +
+            (context.streamConfig.getEchoBenchmarkWorkload().isEmpty() ? "" :
+                "&echoBenchmarkWorkload=" + context.streamConfig.getEchoBenchmarkWorkload() +
+                "&echoBenchmarkDuration=" + context.streamConfig.getEchoBenchmarkDuration()) +
             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
             MoonBridge.getLaunchUrlQueryParameters());

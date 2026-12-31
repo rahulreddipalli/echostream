@@ -114,16 +114,16 @@ static void reportFinalFrameFecStatus(PRTP_VIDEO_QUEUE queue) {
 static atomic_bool echoTraceEnabled;
 
 // This state belongs to the optional benchmark. Set it before starting video
-// threads and read/free it only after they have stopped.
-#define ECHO_BENCH_PACKET_LIMIT (1u << 20)
-#define ECHO_BENCH_FRAME_LIMIT (1u << 15)
+// threads. Live reads use atomics, and teardown frees only after diagnostics stop.
+#define ECHO_BENCH_PACKET_LIMIT (1u << 27)
+#define ECHO_BENCH_FRAME_LIMIT (1u << 19)
 static struct {
     uint32_t highestOriginal;
-    bool uncertainSequence;
-    uint8_t originals[ECHO_BENCH_PACKET_LIMIT / 8];
-    uint8_t originalData[ECHO_BENCH_PACKET_LIMIT / 8];
-    uint8_t recoveredData[ECHO_BENCH_PACKET_LIMIT / 8];
-    uint8_t completeFrames[ECHO_BENCH_FRAME_LIMIT / 8];
+    atomic_bool uncertainSequence;
+    atomic_uchar originals[ECHO_BENCH_PACKET_LIMIT / 8];
+    atomic_uchar originalData[ECHO_BENCH_PACKET_LIMIT / 8];
+    atomic_uchar recoveredData[ECHO_BENCH_PACKET_LIMIT / 8];
+    atomic_uchar completeFrames[ECHO_BENCH_FRAME_LIMIT / 8];
 } *echoBenchmarkNetwork;
 
 void EchoSetBenchmarkNetworkEnabled(bool enabled) {
@@ -131,12 +131,12 @@ void EchoSetBenchmarkNetworkEnabled(bool enabled) {
     echoBenchmarkNetwork = enabled ? calloc(1, sizeof(*echoBenchmarkNetwork)) : NULL;
 }
 
-static void markBenchmarkBit(uint8_t *bits, uint32_t index) {
-    bits[index / 8] |= (uint8_t)(1u << (index % 8));
+static void markBenchmarkBit(atomic_uchar *bits, uint32_t index) {
+    atomic_fetch_or_explicit(&bits[index / 8], (uint8_t)(1u << (index % 8)), memory_order_relaxed);
 }
 
-static bool getBenchmarkBit(const uint8_t *bits, uint32_t index) {
-    return (bits[index / 8] & (1u << (index % 8))) != 0;
+static bool getBenchmarkBit(const atomic_uchar *bits, uint32_t index) {
+    return (atomic_load_explicit(&bits[index / 8], memory_order_relaxed) & (1u << (index % 8))) != 0;
 }
 
 static int64_t benchmarkPacketIndex(uint16_t sequence) {
@@ -153,10 +153,10 @@ static void observeBenchmarkPacket(PRTP_PACKET packet, int length) {
     uint32_t fec = LE32(video->fecInfo);
     bool data = ((fec >> 12) & 0x3ff) < (fec >> 22);
     int64_t index = benchmarkPacketIndex(packet->sequenceNumber);
-    if (data && index != (LE32(video->streamPacketIndex) >> 8)) {
+    if (data && ((uint64_t)index & 0xffffff) != (LE32(video->streamPacketIndex) >> 8)) {
         // The EchoStream data header carries the extended sequence. A
         // mismatch means RTP wrap tracking or the sender format is unknown.
-        echoBenchmarkNetwork->uncertainSequence = true;
+        atomic_store_explicit(&echoBenchmarkNetwork->uncertainSequence, true, memory_order_relaxed);
         return;
     }
     if (index < 0) return;
@@ -170,7 +170,7 @@ static void observeBenchmarkPacket(PRTP_PACKET packet, int length) {
 
 bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
                               uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]) {
-    if (!echoBenchmarkNetwork || echoBenchmarkNetwork->uncertainSequence ||
+    if (!echoBenchmarkNetwork || atomic_load_explicit(&echoBenchmarkNetwork->uncertainSequence, memory_order_relaxed) ||
         firstPacket >= endPacket || endPacket > ECHO_BENCH_PACKET_LIMIT ||
         firstFrame >= endFrame || endFrame > ECHO_BENCH_FRAME_LIMIT) return false;
 

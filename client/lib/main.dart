@@ -3664,6 +3664,7 @@ class _EchoScreenState extends State<EchoScreen>
           unawaited(Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(
             builder: (_) => StreamBenchmarkPage(
               hostUuid: host, player: _embeddedPlayer,
+              hostName: _selectedPc?.name,
               loadFormat: () => _effectiveEmbeddedFormat(null),
             ),
           )));

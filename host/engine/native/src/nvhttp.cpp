@@ -402,6 +402,12 @@ namespace nvhttp {
 
     launch_session->id = ++session_id_counter;
     if (echostream_host::managed) {
+      const auto workload = get_arg(args, "echoBenchmarkWorkload", "dynamic");
+      if (workload == "steady" || workload == "extreme") launch_session->benchmark_workload = workload;
+      const auto duration = get_arg(args, "echoBenchmarkDuration", "300");
+      if (duration.size() <= 4 && !duration.empty() && duration.find_first_not_of("0123456789") == std::string::npos) {
+        launch_session->benchmark_duration = std::clamp(std::stoi(duration), 10, 3600);
+      }
       auto profiles = get_arg(args, "echoControllers", "");
       if (profiles.size() <= 16 && profiles.find_first_not_of("xpg") == std::string::npos) {
         launch_session->controller_profiles = std::move(profiles);
@@ -968,6 +974,7 @@ namespace nvhttp {
     if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid()) {
       session.capture_window = echo_game->capture_target();
       session.echo_benchmark = echo_game->uuid == proc::echo_benchmark_uuid;
+      if (session.echo_benchmark) proc::proc.copy_benchmark_workload(session);
       if (session.capture_window.handle) {
         if (session.host_audio) {
           pending_echo_audio = {};

@@ -17,9 +17,11 @@ class PresentationReportTest(unittest.TestCase):
             )
             probes = [{"session": "2", "host_send_ns": "1000000000"},
                       {"session": "2", "host_send_ns": "11000000000"}]
-            self.assertEqual(len(load_host_trace(Path(directory), probes)), 2)
+            metadata, rows, _ = load_host_trace(Path(directory), probes)
+            self.assertEqual(metadata["clock"], "host_steady_ns")
+            self.assertEqual(len(rows), 2)
             probes[1]["session"] = "3"
-            self.assertEqual(load_host_trace(Path(directory), probes), [])
+            self.assertEqual(load_host_trace(Path(directory), probes), ({}, [], []))
 
     def test_phone_report_requires_matched_surface_view_timing(self):
         report = {
