@@ -40,7 +40,7 @@ The Find N6 negotiated 1920×1080 at 60 FPS using Intel Quick Sync HEVC with a 5
 
 This partial run measured 59.89 source present submissions per second, 33.13 Mbps average encoded payload, and a 41.80 Mbps one-second payload peak. Encoded frame sizes varied from 2,766 to 718,017 bytes. Source CPU draw submission measured 0.08 ms at P95. Run interruption occurred during dashboard scrolling on the previous layout, so the interruption counts from this session do not describe steady-state network stability. An earlier run with the experimental decoder preset hit a native MediaCodec input buffer crash whose signature is also present in logs from before the overhaul.
 
-The updated dashboard keeps the preview and progress above the scrollable stats. In the follow-up run, scrolling preserved the same SurfaceFlinger video layer and the full 300-second measurement completed on the Book5 and unfolded Find N6. The run used 1080p60 HEVC, a 50 Mbps client setting, Adaptive, Ultra Low Latency Off, the Dynamic workload, SurfaceView, and live graphs. It covered all nine workload phases.
+The updated dashboard keeps the preview and progress above the scrollable stats. In the follow-up run, scrolling preserved the same SurfaceFlinger video layer and the full 300-second measurement completed on the Book5 and unfolded Find N6. The Android decoder trace for run `501850843580484` recorded 2560×1440 at 60 FPS. The run used HEVC, a 50 Mbps client setting, Adaptive, Ultra Low Latency Off, the Dynamic workload, SurfaceView, and live graphs. It covered all nine workload phases.
 
 | Completed run metric | Observed value |
 | --- | ---: |
