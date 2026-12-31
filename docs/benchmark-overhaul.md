@@ -57,3 +57,9 @@ The updated dashboard keeps the preview and progress above the scrollable stats.
 | Android trace events captured / dropped | 125,302 / 28 |
 
 The compositor trace matched 17,142 presentations to packet timestamps. It included 24 freeze incidents, with a longest observed gap of 3.53 seconds. Those gaps do not establish a network or decoder cause. The preview scales the decoded image to fit its on-screen bounds. Host encoding and decoder input use the negotiated stream dimensions. Compositor and display timing are specific to this preview layout, and a matched fullscreen comparison remains pending.
+
+### Follow-up on the 0:42 stall
+
+The run counted seven missing packets out of 1,047,316 across the validated sender-aligned windows. FEC recovered all seven. In the three windows spanning the stall at 0:42, the native RTP counters recorded all 13,072 original packets and all 183 frames complete. The downstream trace skips frames 2672–2791. RTP marks frames complete before handing them to the depacketizer, and the dashboard's first-packet series records timestamps for frames that produced a decode unit. The gap therefore locates missing downstream observations and cannot establish a two-second UDP receive outage.
+
+The next measurement should correlate socket receipt, RTP completion, depacketizer output and decode-unit handoff for the same frame IDs. Repeat on a stable link to isolate stalls before tuning pacing. Compare rapid camera movement and extreme complexity in alternating order to check whether the arrival tail follows the workload. Use matched fullscreen runs for presentation comparisons separately from preview results.
