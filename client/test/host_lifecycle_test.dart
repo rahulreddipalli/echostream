@@ -35,6 +35,7 @@ Map<String, Object?> snapshot({bool online = false}) => {
           'saved': true,
           'paired': online,
           'canWake': true,
+          'echoStreamHost': true,
         },
       ],
     };
@@ -46,6 +47,8 @@ class TestStorage extends Storage {
 
   @override
   Future<String?> selectedOrigin() async => selected;
+  @override
+  Future<List<OriginHost>> savedHosts() async => OriginSnapshot.fromJson(snapshot()).saved;
   @override
   Future<void> saveSelectedOrigin(String? uuid) async => selected = uuid;
   @override

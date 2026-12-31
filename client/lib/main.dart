@@ -656,16 +656,17 @@ class _EchoScreenState extends State<EchoScreen>
     try {
       final embedded = widget.embeddedHostOverride ?? await hasEmbeddedStreaming();
       final s = await storage.settings();
-      final uuid = embedded ? await storage.selectedOrigin() : null;
+      final saved = embedded ? await storage.savedHosts() : <OriginHost>[];
+      final previousOrigin = embedded ? await storage.selectedOrigin() : null;
+      final uuid = saved.any((host) => host.uuid == previousOrigin) ? previousOrigin : null;
       final cached = embedded
           ? (uuid == null ? null : await storage.readOriginCache(uuid))
           : (s.configured ? await storage.readCache(s) : null);
       final preferences = await storage.readPreferences();
       final savedSort = (await SharedPreferences.getInstance()).getString(_librarySortPreference);
-      final saved = embedded ? await storage.savedHosts() : <OriginHost>[];
       final running = uuid == null ? null : await storage.runningHostGame(uuid);
       final savedMode = embedded ? await storage.liveHostsEnabled() : null;
-      final liveEnabled = embedded && (savedMode ?? (uuid != null));
+      final liveEnabled = embedded && (savedMode ?? (previousOrigin != null));
       final focused = embedded ? await storage.focusedHost() : null;
       final companionDisconnected = !embedded && await storage.companionDisconnected();
       if (!mounted) return;
@@ -3658,7 +3659,7 @@ class _EchoScreenState extends State<EchoScreen>
         demoEnabled: supportsLiveHost && !busy,
         onDemo: onDemo ?? setDemo,
         onDemoControls: _openDemoControls,
-        onStreamBenchmark: !demo && selectedOrigin != null ? () {
+        onStreamBenchmark: !demo && _selectedPc?.echoStreamHost == true ? () {
           final host = selectedOrigin;
           if (host == null || busy || _embeddedPlayer.texture != null) return;
           unawaited(Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(

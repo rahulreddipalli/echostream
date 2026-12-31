@@ -126,7 +126,65 @@ static struct {
     atomic_uchar completeFrames[ECHO_BENCH_FRAME_LIMIT / 8];
 } *echoBenchmarkNetwork;
 
+#include <stdio.h>
+// Single writer (video receive thread). Export only after connection.stop() joins it.
+// Bounded chunks avoid disk IO during playback. Zero bytes denotes FEC completion.
+typedef struct {
+    uint64_t readNs, kernelNs;
+    uint32_t frame;
+    uint16_t sequence, bytes;
+    uint32_t waitNs, processingNs;
+} EchoReceipt;
+_Static_assert(sizeof(EchoReceipt) == 32, "receipt format");
+#define receiptMin(a,b) ((a) < (b) ? (a) : (b))
+#define ECHO_CHUNK 16384
+static EchoReceipt *chunks[128];
+static uint32_t receipts, omitted;
+static uint64_t readStart, readEnd, kernelTime;
+
+bool EchoBenchmarkReceiving(void) { return echoBenchmarkNetwork != NULL; }
+
+void EchoBenchmarkRead(uint64_t start, uint64_t received, uint64_t kernel) {
+    readStart = start;
+    readEnd = received;
+    kernelTime = kernel;
+}
+
+static void recordReceipt(uint32_t frame, uint16_t sequence, uint16_t bytes) {
+    uint32_t block = receipts / ECHO_CHUNK;
+    if (block >= sizeof(chunks) / sizeof(*chunks) || omitted) {
+        omitted++;
+        return;
+    }
+    if (!chunks[block]) chunks[block] = malloc(ECHO_CHUNK * sizeof(EchoReceipt));
+    if (!chunks[block]) { omitted++; return; }
+    uint64_t now = EchoVideoTraceNowNs();
+    chunks[block][receipts++ % ECHO_CHUNK] = (EchoReceipt){
+        bytes ? readEnd : now, bytes ? kernelTime : 0, frame, sequence, bytes,
+        bytes ? (uint32_t)receiptMin(readEnd - readStart, UINT32_MAX) : 0,
+        bytes ? (uint32_t)receiptMin(now - readEnd, UINT32_MAX) : 0
+    };
+}
+
+bool EchoExportReceipts(const char *path) {
+    if (!echoBenchmarkNetwork) return false;
+    FILE *out = fopen(path, "wb");
+    if (!out) return false;
+    uint32_t header[] = {0x31525845, receipts, omitted, sizeof(EchoReceipt)};
+    bool ok = fwrite(header, sizeof(header), 1, out) == 1;
+    for (uint32_t i = 0; ok && i < receipts; i += ECHO_CHUNK) {
+        size_t count = receiptMin(receipts - i, ECHO_CHUNK);
+        ok = fwrite(chunks[i / ECHO_CHUNK], sizeof(EchoReceipt), count, out) == count;
+    }
+    return fclose(out) == 0 && ok;
+}
+
 void EchoSetBenchmarkNetworkEnabled(bool enabled) {
+    for (size_t i = 0; i < sizeof(chunks) / sizeof(*chunks); i++) {
+        free(chunks[i]);
+        chunks[i] = NULL;
+    }
+    receipts = omitted = 0;
     free(echoBenchmarkNetwork);
     echoBenchmarkNetwork = enabled ? calloc(1, sizeof(*echoBenchmarkNetwork)) : NULL;
 }
@@ -150,6 +208,7 @@ static void observeBenchmarkPacket(PRTP_PACKET packet, int length) {
     const int offset = sizeof(*packet) + 4;
     if (length < offset + (int)sizeof(NV_VIDEO_PACKET)) return;
     const NV_VIDEO_PACKET *video = (const NV_VIDEO_PACKET *)((const char *)packet + offset);
+    recordReceipt(LE32(video->frameIndex), packet->sequenceNumber, length);
     uint32_t fec = LE32(video->fecInfo);
     bool data = ((fec >> 12) & 0x3ff) < (fec >> 22);
     int64_t index = benchmarkPacketIndex(packet->sequenceNumber);
@@ -885,6 +944,7 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
             }
             else {
                 if (echoBenchmarkNetwork && queue->currentFrameNumber < ECHO_BENCH_FRAME_LIMIT) {
+                    recordReceipt(queue->currentFrameNumber, 0, 0);
                     markBenchmarkBit(echoBenchmarkNetwork->completeFrames, queue->currentFrameNumber);
                 }
                 // Submit all FEC blocks to the depacketizer

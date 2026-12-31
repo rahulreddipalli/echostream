@@ -27,10 +27,12 @@ class EmbeddedPlayer extends ChangeNotifier {
   bool _listening = false;
   bool _disposed = false;
   bool _benchmark = false;
+  bool benchmarkComplete = false;
   final _metrics = ValueNotifier<String?>(null);
   ValueListenable<String?> get metrics => _metrics;
   final _benchmarkMetrics = ValueNotifier<Map<String, Object?>?>(null);
-  ValueListenable<Map<String, Object?>?> get benchmarkMetrics => _benchmarkMetrics;
+  ValueListenable<Map<String, Object?>?> get benchmarkMetrics =>
+      _benchmarkMetrics;
   int _revision = 0;
   int get revision => _revision;
   int _controllerMouseExitRevision = 0;
@@ -56,40 +58,50 @@ class EmbeddedPlayer extends ChangeNotifier {
     }
   }
 
-  Future<void> start(Game game, String hostUuid, String profile, int width,
-      int height, {required bool resumeOnly, bool invertFaceButtons = false,
-      bool emulateDualShock4 = false, int? surfaceViewId}) => _start({
-      'hostUuid': hostUuid,
-      'profile': profile,
-      'name': game.name,
-      'appId': game.nativeId,
-      'appUuid': game.uuid,
-      'width': width,
-      'height': height,
-      'resumeOnly': resumeOnly,
-      if (invertFaceButtons) 'invertFaceButtons': true,
-      if (emulateDualShock4) 'emulateDualShock4': true,
-      if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,
-    }, width, height, emulateDualShock4: emulateDualShock4);
+  Future<void> start(
+          Game game, String hostUuid, String profile, int width, int height,
+          {required bool resumeOnly,
+          bool invertFaceButtons = false,
+          bool emulateDualShock4 = false,
+          int? surfaceViewId}) =>
+      _start({
+        'hostUuid': hostUuid,
+        'profile': profile,
+        'name': game.name,
+        'appId': game.nativeId,
+        'appUuid': game.uuid,
+        'width': width,
+        'height': height,
+        'resumeOnly': resumeOnly,
+        if (invertFaceButtons) 'invertFaceButtons': true,
+        if (emulateDualShock4) 'emulateDualShock4': true,
+        if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,
+      }, width, height, emulateDualShock4: emulateDualShock4);
 
   Future<void> startBenchmark(String hostUuid, int width, int height,
-      {int? surfaceViewId,
-      BenchmarkPacing pacing = BenchmarkPacing.latest,
-      bool ultraLowLatency = false,
-      int durationSeconds = 300,
-      String workload = 'dynamic'}) => _start({
-    'hostUuid': hostUuid,
-    'name': 'Stream Benchmark',
-    'appId': 1,
-    'width': width,
-    'height': height,
-    'benchmark': true,
-    'benchmarkPacing': pacing.name,
-    'benchmarkUltraLowLatency': ultraLowLatency,
-    'benchmarkDurationSeconds': durationSeconds,
-    'benchmarkWorkload': workload,
-    if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,
-  }, width, height, benchmark: true);
+          {int? surfaceViewId,
+          BenchmarkPacing pacing = BenchmarkPacing.latest,
+          bool ultraLowLatency = false,
+          int? adaptiveLeadTenths,
+          int durationSeconds = 300,
+          Map<String, int> rates = const {},
+          String workload = 'dynamic'}) =>
+      _start({
+        'hostUuid': hostUuid,
+        'name': 'Stream Benchmark',
+        'appId': 1,
+        'width': width,
+        'height': height,
+        'benchmark': true,
+        'benchmarkRates': rates,
+        'benchmarkPacing': pacing.name,
+        'benchmarkUltraLowLatency': ultraLowLatency,
+        if (adaptiveLeadTenths != null)
+          'benchmarkAdaptiveLead': adaptiveLeadTenths,
+        'benchmarkDurationSeconds': durationSeconds,
+        'benchmarkWorkload': workload,
+        if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,
+      }, width, height, benchmark: true);
 
   Future<void> _start(Map<String, Object?> arguments, int width, int height,
       {bool emulateDualShock4 = false, bool benchmark = false}) async {
@@ -101,6 +113,7 @@ class EmbeddedPlayer extends ChangeNotifier {
     }
     final revision = ++_revision;
     failure = null;
+    benchmarkComplete = false;
     _benchmark = benchmark;
     final id = await _channel.invokeMethod<int>('start', arguments);
     if (id == null) throw StateError('EchoStream did not create the stream.');
@@ -129,6 +142,8 @@ class EmbeddedPlayer extends ChangeNotifier {
           _benchmarkMetrics.value = Map<String, Object?>.from(values);
         }
         return;
+      case 'benchmarkComplete':
+        benchmarkComplete = true;
       case 'frame':
         firstFrame = true;
         if (!_benchmark) {
@@ -175,8 +190,8 @@ class EmbeddedPlayer extends ChangeNotifier {
     if (id == null || _checkingFocus) return;
     _checkingFocus = true;
     try {
-      final result = await _channel.invokeMapMethod<String, Object?>(
-          'gameFocus', {'texture': id});
+      final result = await _channel
+          .invokeMapMethod<String, Object?>('gameFocus', {'texture': id});
       if (_disposed || revision != _revision || texture != id) return;
       final state = result?['state'];
       final app = switch (state) {
@@ -212,9 +227,8 @@ class EmbeddedPlayer extends ChangeNotifier {
   void _send(String method, Map<String, Object> arguments) {
     final id = texture;
     if (id != null) {
-      unawaited(_channel
-          .invokeMethod<void>(method, {'texture': id, ...arguments})
-          .catchError((Object _) {}));
+      unawaited(_channel.invokeMethod<void>(
+          method, {'texture': id, ...arguments}).catchError((Object _) {}));
     }
   }
 
@@ -224,7 +238,8 @@ class EmbeddedPlayer extends ChangeNotifier {
 
   Future<Map<String, Object?>?> finishBenchmark() => _stop(force: true);
 
-  Future<void> exportBenchmark(Map<String, Object?> report, {required bool raw}) =>
+  Future<void> exportBenchmark(Map<String, Object?> report,
+          {required bool raw}) =>
       _channel.invokeMethod<void>('exportBenchmark', {
         'runId': report['presentationRunId'],
         'json': raw ? null : jsonEncode(report),

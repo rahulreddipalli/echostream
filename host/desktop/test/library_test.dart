@@ -57,6 +57,7 @@ void main() {
   test('Engine configuration isolates local files and disables port forwarding',
       () {
     final config = engineConfiguration('Gaming PC\nport = 5 # comment');
+    expect(config, contains('\nport = 48189\n'));
     expect(config, contains('origin_web_ui_allowed = pc'));
     expect(config, contains('upnp = disabled'));
     expect(config, contains('install_steam_audio_drivers = disabled'));

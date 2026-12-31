@@ -364,6 +364,12 @@ namespace platf {
     virtual ~deinit_t() = default;
   };
 
+  // Captured before video.cpp adjusts the encoder timestamp. Zero sequence means untraced.
+  struct capture_sample_t {
+    std::chrono::steady_clock::time_point source {}, arrived {}, consumed {}, target {}, wake {};
+    std::uint32_t sequence {}, replaced {};
+  };
+
   struct img_t: std::enable_shared_from_this<img_t> {
   public:
     img_t() = default;
@@ -380,6 +386,7 @@ namespace platf {
     std::int32_t row_pitch {};
 
     std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
+    capture_sample_t capture_sample {};
 
     virtual ~img_t() = default;
   };

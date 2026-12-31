@@ -82,7 +82,7 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
     duration = (end - begin) / NS_PER_SECOND
     client, _ = frame_events(android_rows)
     host_meta, host_rows, source_rows = load_host_trace(host_directory, clock_rows)
-    host, _ = frame_events(host_rows)
+    host, _ = frame_events(host_rows, host_trace=True)
     sync = ClockMapping([ClockSample(*(int(row[k]) for k in (
         "client_start_ns", "host_receive_ns", "host_send_ns", "client_end_ns"
     ))) for row in clock_rows])
@@ -149,6 +149,10 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
     source_frames = sorted(t for t, _ in source[13])
     rates("Host", "Source present submissions", "fps", ((t, 1) for t in source_frames))
     add("Host", "Source CPU draw submission", "ms", ((t, value / 1e6) for t, value in source[15]))
+    add("Host", "Source Present duration", "ms", ((t, value / 1e6) for t, value in source[16]))
+    # Only show transitions observed during the measurement. Older traces have no power events.
+    rates("Host", "Display switched off", "events/s", ((t, 1) for t, value in source[17] if value == 0))
+    rates("Host", "Display switched on", "events/s", ((t, 1) for t, value in source[17] if value == 1))
     phase_names = ["Static fine detail", "Steady motion", "Independent object motion",
                    "Rapid camera movement", "Variable contrast and detail", "Abrupt scene transitions",
                    "Extreme complexity", "Idle and activity transitions", "Mixed gameplay simulation"]
@@ -162,12 +166,19 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
 
     for label, stage in (("Capture handoffs", 1), ("Encoded frames", 4), ("Frames sent", 6)):
         rates("Host", label, "fps", ((host_time(t), 1) for t in times(host, stage)))
+    if host_rows and host_meta.get("loss") == "0":
+        rates("Host", "Encodes without a fresh capture", "fps",
+              ((host_time(events[4]), 1) for events in host.values() if 4 in events and 1 not in events))
     rates("Host", "Encoded video bitrate", "Mbps",
           ((host_time(int(row["time_ns"])), int(row["value"]) * 8 / 1e6)
            for row in host_rows if row["stage"] == "4"))
     intervals("Host", "Frame send intervals", sorted(
         t for t in (host_time(t) for t in times(host, 7)) if t is not None))
     for label, first, last in (
+        ("WGC callback queue to handoff", 19, 1),
+        ("WGC queue to pickup", 19, 20),
+        ("Pickup to capture handoff", 20, 1),
+        ("Capture timer lateness", 21, 22),
         ("Capture handoff to conversion return", 1, 2),
         ("Capture handoff to encoder", 1, 3),
         ("Encoder call to bitstream", 3, 4),
@@ -176,6 +187,10 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
         ("First to last send", 7, 6),
     ):
         latency("Host", label, host, first, last, host_time)
+    add("Host", "WGC timestamp minus queue arrival", "ms", (
+        (t, (e[18] - e[19]) / 1e6) for e in host.values()
+        if 18 in e and 19 in e and (t := host_time(e[19])) is not None
+    ))
 
     for label, stage in (("Capture handoff intervals", 1), ("Encoder output intervals", 4),
                          ("First packet submission intervals", 7), ("Final send-loop intervals", 6)):
@@ -255,6 +270,12 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
         latency("Client", label, client, first, last)
     intervals("Client", "Surface feedback intervals", times(client, 8))
 
+    for code, label in ((22, "Selected presentation lead"), (23, "Deadline slack at submission")):
+        add("Client", label, "ms", (
+            (client[f][6], (int(row["value"]) - client[f][6]) / 1e6)
+            for row in android_rows if int(row["stage"]) == code and int(row["value"]) > 0
+            and 6 in client.get(f := int(row["frame"]), {})
+        ))
     presentations = display.get("presentations", [])
     matches = display.get("matchedPresentations", {})
     if matches:
@@ -291,6 +312,14 @@ def build_timeline(android, clocks, network_rows, host_directory, display):
                      if 1 in host.get(frame, {}) and (mapped := host_time(host[frame][1])) is not None
                      and t >= mapped)
         add("Display", "Capture to presentation (estimated)", "ms", estimates)
+        add("Display", "Callback queue to presentation (estimated)", "ms", (
+            (t, (t - mapped) / 1e6) for frame, t in matches.items()
+            if 19 in host.get(frame, {}) and (mapped := host_time(host[frame][19])) is not None
+        ))
+        add("Display", "WGC timestamp to presentation (estimated)", "ms", (
+            (t, (t - mapped) / 1e6) for frame, t in matches.items()
+            if 18 in host.get(frame, {}) and (mapped := host_time(host[frame][18])) is not None
+        ))
     return {"schema": 2, "duration": duration, "targetFps": fps, "groups": dict(groups),
             "incidents": incidents[:300], "incidentCount": len(incidents),
             "freezeCount": sum(event["durationMs"] >= 100 for event in incidents),

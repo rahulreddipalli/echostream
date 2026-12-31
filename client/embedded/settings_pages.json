@@ -83,6 +83,7 @@
       "seekbar_bitrate_kbps",
       "video_format",
       "frame_pacing",
+      "adaptive_presentation_lead",
       "seekbar_metered_bitrate_kbps"
     ],
     "advanced": [
@@ -656,7 +657,7 @@
   },
   {
     "id": "diagnostics",
-    "title": "Diagnostics & about",
+    "title": "Info & diagnostics",
     "summary": "Performance overlay, logging and debug information",
     "basic": [
       "checkbox_enable_perf_overlay",

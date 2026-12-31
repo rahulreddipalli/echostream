@@ -341,6 +341,18 @@ namespace platf::dxgi {
    * Display duplicator that uses the Windows.Graphics.Capture API.
    */
   class wgc_capture_t {
+    struct capture_stats {
+      // Only the frame-pool thread updates these. The capture thread samples them once a second.
+      std::atomic_uint callbacks {}, retrieved {}, overwritten {};
+      unsigned consumed {}, timeouts {}, empty_polls {}, copies {};
+      std::chrono::nanoseconds queue_time {}, copy_time {};
+      std::chrono::steady_clock::time_point arrived {}, start = std::chrono::steady_clock::now();
+      std::int64_t previous_timestamp {}, max_gap_ticks {};
+    };
+    std::unique_ptr<capture_stats> stats;
+    std::uint32_t sequence {}, replaced {};
+    capture_sample_t sample {};
+    void report_stats();
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool frame_pool {nullptr};
@@ -356,6 +368,7 @@ namespace platf::dxgi {
     void on_frame_arrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender, winrt::Windows::Foundation::IInspectable const &);
 
   public:
+    const capture_sample_t &consumed_sample() const { return sample; }
     wgc_capture_t();
     ~wgc_capture_t();
 
@@ -363,6 +376,7 @@ namespace platf::dxgi {
     capture_e next_frame(std::chrono::milliseconds timeout, ID3D11Texture2D **out, uint64_t &out_time);
     capture_e release_frame();
     int set_cursor_visible(bool);
+    void copy_texture(ID3D11DeviceContext *context, ID3D11Texture2D *destination, ID3D11Texture2D *source);
   };
 
   /**

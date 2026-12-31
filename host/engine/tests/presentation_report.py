@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -290,7 +291,24 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
     for path, suffix in ((clock, "-clock.csv"), (network, "-network.csv")):
         subprocess.run([adb, "-s", serial, "pull", f"{PHONE_TRACE_DIR}/android-{run_id}{suffix}", str(path)],
                        check=True, timeout=15)
+    # Optional on older clients. An unavailable sidecar must not lose the report.
+    try:
+        subprocess.run([adb, "-s", serial, "pull", f"{PHONE_TRACE_DIR}/android-{run_id}-rx.bin",
+                        str(trace.with_name(trace.stem + "-rx.bin"))], timeout=60)
+    except subprocess.TimeoutExpired:
+        print("Packet trace pull timed out", flush=True)
     _, network_rows = read_trace(network)
+    game = None
+    if metadata.get("requested_workload") == "cyberpunk":
+        from cyberpunk_window import align_trace
+        try:
+            game = align_trace(trace, clock)
+            scene_meta, _ = read_trace(trace)
+            begin, end = (int(scene_meta[key]) for key in ("benchmark_start_ns", "benchmark_end_ns"))
+            network_rows = [row for row in network_rows if begin <= int(row["client_first_request_ns"])
+                            <= int(row["client_last_response_ns"]) <= end]
+        except (OSError, ValueError, KeyError) as error:
+            game = {"alignmentUnavailable": str(error)}
     try:
         report = summarize(trace, snapshots, details=True)
     except ValueError as error:
@@ -301,6 +319,8 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
         if metadata.get(key) in {"true", "false"}:
             report[key] = metadata[key] == "true"
     timeline = build_timeline(trace, clock, network_rows, host_traces, report)
+    if game is not None:
+        report["gameBenchmark"] = game
     report.pop("presentations", None)
     report.pop("unobservedSpans", None)
     report.pop("matchedPresentations", None)
@@ -312,6 +332,11 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
         payload = {"schema": 1, "runId": run_id}
     payload["schema"] = 2
     payload["timeline"] = timeline
+    if game is not None:
+        payload["sceneAligned"] = "alignmentUnavailable" not in game
+        if payload["sceneAligned"]:
+            payload["gameSceneSeconds"] = game["gameSeconds"]
+            payload["gameAverageFps"] = game["gameAverageFps"]
     for source, destination in (("observed_presented_fps", "presentedFps"),
                                 ("presentation_coverage", "presentationCoverage")):
         if report.get(source) is not None:
@@ -369,9 +394,43 @@ def publish_live(adb, serial, run_id, period, rows):
         pass
 
 
-def watch_benchmarks(adb, serial, directory, host_traces, once):
+def archive_host(folder, host_traces, log_offset):
+    """Keep only the trace owner and its source before the eight-slot rotation."""
+    if not host_traces:
+        return
+    clock, = folder.glob("*-clock.csv")
+    _, clocks = read_trace(clock)
+    sessions = {row["session"] for row in clocks}
+    if len(sessions) != 1:
+        return
+    session = sessions.pop()
+    if not session.isdecimal():
+        return
+    stream = host_traces / f"host-benchmark-{int(session) % 8}.csv"
+    if not stream.is_file():
+        return
+    meta, _ = read_trace(stream)
+    if meta.get("session") != session:
+        return
+    shutil.copyfile(stream, folder / stream.name)
+    owner = meta.get("source_session", "")
+    if owner.isdecimal() and int(owner):
+        source = host_traces / f"host-benchmark-{int(owner) % 8}-source.csv"
+        if source.is_file() and read_trace(source)[0].get("session") == owner:
+            shutil.copyfile(source, folder / source.name)
+    log = host_traces.parent / "engine.log"
+    if log_offset is not None and log.is_file():
+        with log.open("rb") as handle:
+            handle.seek(log_offset)
+            lines = [line.decode("utf-8", "replace") for line in handle if b"Benchmark WGC " in line]
+        (folder / "wgc.txt").write_text("".join(lines), encoding="utf-8")
+
+
+def watch_benchmarks(adb, serial, directory, host_traces, once, archive=False):
     directory.mkdir(parents=True, exist_ok=True)
     last_run = None
+    log = host_traces.parent / "engine.log" if archive and host_traces else None
+    log_offset = log.stat().st_size if log and log.is_file() else None
     last_error = None
     print("Watching for EchoStream benchmarks on the connected phone.", flush=True)
     while True:
@@ -382,7 +441,11 @@ def watch_benchmarks(adb, serial, directory, host_traces, once):
                 run_id, renderer, requested_seconds = active.groups()
                 duration = min(3600, int(requested_seconds)) if requested_seconds else 24
                 last_run = run_id
-                output = directory / f"benchmark-{run_id}-compositor.json"
+                folder = directory
+                if archive:
+                    folder = directory / run_id
+                    folder.mkdir(exist_ok=False)
+                output = folder / f"benchmark-{run_id}-compositor.json"
                 print(f"Capturing {renderer} benchmark {run_id}.", flush=True)
 
                 def finished():
@@ -396,6 +459,9 @@ def watch_benchmarks(adb, serial, directory, host_traces, once):
                 )
                 output.write_text(json.dumps(snapshots), encoding="utf-8")
                 publish_benchmark(adb, serial, output, snapshots, set(), host_traces, expected=run_id)
+                if archive:
+                    archive_host(folder, host_traces, log_offset)
+                    log_offset = log.stat().st_size if log and log.is_file() else None
                 if once:
                     return
         except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -428,6 +494,8 @@ def main():
     watch.add_argument("--output-dir", type=Path, required=True)
     watch.add_argument("--host-traces", type=Path, default=default_host)
     watch.add_argument("--once", action="store_true")
+    watch.add_argument("--archive", action="store_true",
+                       help="create a separate directory per run with matching Windows traces")
     report = commands.add_parser("report")
     report.add_argument("android", type=Path)
     report.add_argument("compositor", type=Path)
@@ -439,7 +507,7 @@ def main():
         if before is not None:
             publish_benchmark(args.adb, args.serial, args.output, payload, before, args.host_traces)
     elif args.command == "watch":
-        watch_benchmarks(args.adb, args.serial, args.output_dir, args.host_traces, args.once)
+        watch_benchmarks(args.adb, args.serial, args.output_dir, args.host_traces, args.once, args.archive)
     else:
         print(json.dumps(summarize(args.android, json.loads(args.compositor.read_text(encoding="utf-8"))), indent=2))
 

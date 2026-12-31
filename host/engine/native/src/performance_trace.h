@@ -25,6 +25,14 @@ namespace stream::performance {
     source_present_submitted,
     source_phase,
     source_cpu_draw_ns,
+    source_present_ns,
+    source_display_state,
+    wgc_source,         // 18, value = WGC picture sequence within the capture instance
+    wgc_arrived,        // 19, value = pending pictures overwritten before pickup
+    wgc_consumed,       // 20
+    capture_wake_due,   // 21, absent if no timed wait
+    capture_woke,       // 22
+    capture_rejected,   // 23, value = rejected WGC sequence, not a transmitted frame
   };
 
   using clock = std::chrono::steady_clock;
@@ -84,5 +92,6 @@ namespace stream::performance {
     std::size_t length {};
   };
 
+  void record_at(void *session, std::uint32_t frame, stage type, clock::time_point at, std::uint32_t value = 0) noexcept;
   void record(void *session, std::uint32_t frame, stage type, std::uint32_t value = 0) noexcept;
 }

@@ -1342,6 +1342,11 @@ namespace stream {
     }
   }
 
+  void performance::record_at(void *channel_data, std::uint32_t frame, stage type, clock::time_point at, std::uint32_t value) noexcept {
+    const auto session = static_cast<session_t *>(channel_data);
+    if (session && session->trace) session->trace->push({nanoseconds(at), frame, type, value});
+  }
+
   void performance::record(void *channel_data, std::uint32_t frame, stage type, std::uint32_t value) noexcept {
     const auto session = static_cast<session_t *>(channel_data);
     if (session && session->echo_benchmark && type == stage::bitstream_ready) {

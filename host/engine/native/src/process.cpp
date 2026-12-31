@@ -9,6 +9,7 @@
 #endif
 // standard includes
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -53,6 +54,17 @@ namespace proc {
   namespace pt = boost::property_tree;
 
   proc_t proc;
+
+  // The RTSP disconnect path and the process monitor can both reap the same
+  // benchmark. running() and pause() can call terminate(), which can replace
+  // proc during refresh. Keep the lock outside that replaceable object.
+  static std::recursive_mutex lifecycle_mutex;
+
+  static auto lock_managed_process() {
+    std::unique_lock lock {lifecycle_mutex, std::defer_lock};
+    if (echostream_host::managed) lock.lock();
+    return lock;
+  }
 
   int input_only_app_id = -1;
   std::string input_only_app_id_str;
@@ -176,6 +188,7 @@ namespace proc {
   }
 
   void proc_t::copy_benchmark_workload(rtsp_stream::launch_session_t &session) const {
+    auto lock = lock_managed_process();
     if (!_app.echo_benchmark || !_launch_session) return;
     session.benchmark_source_session = _launch_session->id;
     session.benchmark_workload = _launch_session->benchmark_workload;
@@ -183,6 +196,7 @@ namespace proc {
   }
 
   int proc_t::execute(const ctx_t& app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
+    auto lock = lock_managed_process();
     if (_app_id == input_only_app_id) {
       terminate(false, false);
       std::this_thread::sleep_for(1s);
@@ -302,6 +316,9 @@ namespace proc {
           target_fps *= 1000;
         }
 
+        if (managed_virtual_display && _app.echo_benchmark && launch_session->benchmark_display_hz) {
+          target_fps = 1000 * launch_session->benchmark_display_hz;
+        }
         if (!managed_virtual_display && config::video.double_refreshrate) {
           target_fps *= 2;
         }
@@ -595,6 +612,7 @@ namespace proc {
   }
 
   int proc_t::running() {
+    auto lock = lock_managed_process();
 #ifndef _WIN32
     // On POSIX OSes, we must periodically wait for our children to avoid
     // them becoming zombies. This must be synchronized carefully with
@@ -636,6 +654,7 @@ namespace proc {
   }
 
   void proc_t::resume() {
+    auto lock = lock_managed_process();
     BOOST_LOG(info) << "Session resuming for app [" << _app_name << "].";
 
     if (!_app.state_cmds.empty()) {
@@ -680,6 +699,7 @@ namespace proc {
   }
 
   void proc_t::pause() {
+    auto lock = lock_managed_process();
     if (!running()) {
       BOOST_LOG(info) << "Session already stopped, do not run pause commands.";
       return;
@@ -738,6 +758,7 @@ namespace proc {
   }
 
   void proc_t::terminate(bool immediate, bool needs_refresh) {
+    auto lock = lock_managed_process();
     std::error_code ec;
     placebo = false;
 
@@ -876,10 +897,12 @@ namespace proc {
   }
 
   std::string proc_t::get_last_run_app_name() {
+    auto lock = lock_managed_process();
     return _app_name;
   }
 
   std::string proc_t::get_running_app_uuid() {
+    auto lock = lock_managed_process();
     return _app.uuid;
   }
 
@@ -1640,6 +1663,7 @@ namespace proc {
 
   void refresh(const std::string &file_name, bool needs_terminate) {
     if (echostream_host::managed) {
+      auto lock = lock_managed_process();
       if (auto catalog = proc::parse(file_name)) {
         proc = std::move(*catalog);
       }

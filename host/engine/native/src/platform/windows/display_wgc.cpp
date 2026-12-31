@@ -118,6 +118,9 @@ namespace platf::dxgi {
     display->output->GetDesc(&output_desc);
 
     window_target = config.capture_window;
+    if (config.echo_benchmark && window_target.handle) {
+      stats = std::make_unique<capture_stats>();
+    }
     try {
       auto factory = winrt::get_activation_factory<winrt::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
       if (window_target.handle) {
@@ -137,6 +140,17 @@ namespace platf::dxgi {
         display->offset_x = window_bounds.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
         display->offset_y = window_bounds.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
         BOOST_LOG(info) << "Capturing game window ["sv << window_size.Width << 'x' << window_size.Height << ']';
+        if (stats) {
+          DEVMODEW mode {};
+          mode.dmSize = sizeof(mode);
+          EnumDisplaySettingsW(output_desc.DeviceName, ENUM_CURRENT_SETTINGS, &mode);
+          DXGI_ADAPTER_DESC adapter {};
+          display->adapter->GetDesc(&adapter);
+          BOOST_LOG(info) << "Benchmark WGC output=" << platf::to_utf8(output_desc.DeviceName)
+                          << " adapter=" << platf::to_utf8(adapter.Description) << " hz=" << mode.dmDisplayFrequency
+                          << " origin=" << window_bounds.left << ',' << window_bounds.top
+                          << " same_monitor=" << (MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == output_desc.Monitor);
+        }
       } else {
         winrt::check_hresult(factory->CreateForMonitor(
           output_desc.Monitor, winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)));
@@ -195,6 +209,7 @@ namespace platf::dxgi {
    * Acquire a read-write lock, make the produced frame available to the capture thread, then wake the capture thread.
    */
   void wgc_capture_t::on_frame_arrived(winrt::Direct3D11CaptureFramePool const &sender, winrt::IInspectable const &) {
+    if (stats) ++stats->callbacks;
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame frame {nullptr};
     try {
       frame = sender.TryGetNextFrame();
@@ -203,15 +218,45 @@ namespace platf::dxgi {
       return;
     }
     if (frame != nullptr) {
+      if (stats) ++stats->retrieved;
       AcquireSRWLockExclusive(&frame_lock);
       if (produced_frame) {
+        if (stats) { ++stats->overwritten; ++replaced; }
         produced_frame.Close();
       }
 
       produced_frame = frame;
+      if (stats) { ++sequence; stats->arrived = std::chrono::steady_clock::now(); }
       ReleaseSRWLockExclusive(&frame_lock);
       WakeConditionVariable(&frame_present_cv);
     }
+  }
+
+  void wgc_capture_t::copy_texture(ID3D11DeviceContext *context, ID3D11Texture2D *destination, ID3D11Texture2D *source) {
+    const auto start = stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+    context->CopyResource(destination, source);
+    if (!stats) return;
+    ++stats->copies;
+    stats->copy_time += std::chrono::steady_clock::now() - start;
+  }
+
+  void wgc_capture_t::report_stats() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - stats->start < 1s) return;
+    BOOST_LOG(info) << "Benchmark WGC ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(now - stats->start).count()
+                    << " callbacks=" << stats->callbacks.exchange(0)
+                    << " retrieved=" << stats->retrieved.exchange(0)
+                    << " overwritten=" << stats->overwritten.exchange(0)
+                    << " consumed=" << stats->consumed << " timeouts=" << stats->timeouts
+                    << " empty_polls=" << stats->empty_polls
+                    << " max_frame_gap_us=" << stats->max_gap_ticks / 10
+                    << " queue_us=" << (stats->consumed ? stats->queue_time.count() / stats->consumed / 1000 : 0)
+                    << " copy_submit_us=" << (stats->copies ? stats->copy_time.count() / stats->copies / 1000 : 0)
+                    << " foreground=" << (GetForegroundWindow() == reinterpret_cast<HWND>(window_target.handle));
+    stats->start = now;
+    stats->consumed = stats->timeouts = stats->empty_polls = stats->copies = 0;
+    stats->queue_time = stats->copy_time = 0ns;
+    stats->max_gap_ticks = 0;
   }
 
   /**
@@ -222,6 +267,7 @@ namespace platf::dxgi {
    * @param out_time the timestamp of the frame just captured
    */
   capture_e wgc_capture_t::next_frame(std::chrono::milliseconds timeout, ID3D11Texture2D **out, uint64_t &out_time) {
+    if (stats) report_stats();
     // This consumer runs on the capture thread.
     release_frame();
     if (window_target.handle) {
@@ -245,12 +291,25 @@ namespace platf::dxgi {
     if (produced_frame == nullptr && SleepConditionVariableSRW(&frame_present_cv, &frame_lock, timeout.count(), 0) == 0) {
       ReleaseSRWLockExclusive(&frame_lock);
       if (GetLastError() == ERROR_TIMEOUT) {
+        if (stats) {
+          if (timeout == 0ms) ++stats->empty_polls;
+          else ++stats->timeouts;
+        }
         return capture_e::timeout;
       } else {
         return capture_e::error;
       }
     }
     if (produced_frame) {
+      if (stats) {
+        sample = {};
+        sample.consumed = std::chrono::steady_clock::now();
+        sample.arrived = stats->arrived;
+        sample.sequence = sequence;
+        sample.replaced = replaced;
+        replaced = 0;
+        stats->queue_time += sample.consumed - sample.arrived;
+      }
       consumed_frame = produced_frame;
       produced_frame = nullptr;
     }
@@ -271,7 +330,29 @@ namespace platf::dxgi {
       return capture_e::error;
     }
     capture_access->GetInterface(IID_ID3D11Texture2D, (void **) out);
-    out_time = consumed_frame.SystemRelativeTime().count();  // raw ticks from query performance counter
+    const auto timestamp = consumed_frame.SystemRelativeTime().count();  // 100 ns ticks
+    out_time = timestamp;
+    if (stats) {
+      // WGC uses 100 ns units regardless of QPC frequency. Keep the legacy
+      // frame_timestamp (used by pacing) independent of this measurement.
+      static const auto frequency = [] {
+        LARGE_INTEGER hz {};
+        QueryPerformanceFrequency(&hz);
+        return hz.QuadPart;
+      }();
+      const auto counter = qpc_counter();
+      const auto now = std::chrono::steady_clock::now();
+      if (counter && frequency && timestamp > 0) {
+        const auto ticks = (counter / frequency) * 10000000 +
+          (counter % frequency) * 10000000 / frequency;
+        sample.source = now - std::chrono::nanoseconds((ticks - timestamp) * 100);
+      }
+      ++stats->consumed;
+      if (stats->previous_timestamp) {
+        stats->max_gap_ticks = (std::max)(stats->max_gap_ticks, timestamp - stats->previous_timestamp);
+      }
+      stats->previous_timestamp = timestamp;
+    }
     if (window_target.last_frame) {
       const auto window = reinterpret_cast<HWND>(window_target.handle);
       window_target.last_frame->store(GetForegroundWindow() == window
@@ -366,7 +447,7 @@ namespace platf::dxgi {
     }
 
     // Copy from GPU to CPU
-    device_ctx->CopyResource(texture.get(), src.get());
+    dup.copy_texture(device_ctx.get(), texture.get(), src.get());
 
     if (!pull_free_image_cb(img_out)) {
       return capture_e::interrupted;
@@ -395,6 +476,7 @@ namespace platf::dxgi {
 
     if (img) {
       img->frame_timestamp = frame_timestamp;
+      img->capture_sample = dup.consumed_sample();
     }
 
     return capture_e::ok;

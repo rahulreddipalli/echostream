@@ -390,7 +390,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.activity = activity;
         this.prefs = prefs;
         this.adaptiveFramePacer = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE
-                ? new AdaptiveFramePacer() : null;
+                ? new AdaptiveFramePacer(prefs.adaptiveLeadTenths, prefs.fps) : null;
         this.crashListener = crashListener;
         this.consecutiveCrashCount = consecutiveCrashCount;
         this.glRenderer = glRenderer;
@@ -1362,8 +1362,12 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                             if (adaptiveFramePacer != null) {
                                 long targetNs = adaptiveFramePacer.targetFor(System.nanoTime());
+                                if (performanceTrace != null) {
+                                    performanceTrace.adaptiveDecision(lastIndex, adaptiveFramePacer.decisionPresentNs,
+                                            adaptiveFramePacer.decisionDeadlineNs, adaptiveFramePacer.usedLaterSlot());
+                                }
                                 if (targetNs == AdaptiveFramePacer.DISCARD) {
-                                    releaseTracedOutput(lastIndex, false);
+                                    discardTracedOutput(lastIndex, 2);
                                     frameDropped = true;
                                 } else {
                                     releaseTracedOutput(lastIndex, targetNs);
@@ -1375,7 +1379,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                             } else if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
                                 // Get the last output buffer in the queue
                                 while ((outIndex = dequeueTracedOutput(info, getOutputDequeueTimeoutUs())) >= 0) {
-                                    releaseTracedOutput(lastIndex, false);
+                                    discardTracedOutput(lastIndex, 1);
                                     frameDropped = true; // we're discarding the oldest one
 
                                     numFramesOut++;
@@ -1530,7 +1534,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                 if (outputBufferQueue.size() == OUTPUT_BUFFER_QUEUE_LIMIT) {
                                     Integer oldest = outputBufferQueue.poll();
                                     if (oldest != null) {
-                                        releaseTracedOutput(oldest, false);
+                                        discardTracedOutput(oldest, 3);
                                         frameDropped = true;
                                     }
                                 }
@@ -1780,6 +1784,14 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         return index;
     }
 
+    // Stage 7 reasons: 1 superseded, 2 adaptive budget, 3 balanced overflow, 0 other.
+    private void discardTracedOutput(int index, int reason) {
+        long pts = performanceTrace == null ? 0 : performanceTrace.takeOutputPts(index);
+        long submit = performanceTrace == null ? 0 : System.nanoTime();
+        videoDecoder.releaseOutputBuffer(index, false);
+        if (performanceTrace != null) performanceTrace.release(pts, false, submit, reason);
+    }
+
     private void releaseTracedOutput(int index, boolean render) {
         long pts = performanceTrace == null ? 0 : performanceTrace.takeOutputPts(index);
         long submit = performanceTrace == null ? 0 : System.nanoTime();
@@ -1809,6 +1821,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                     0, nextInputBuffer.position(),
                     timestampUs, codecFlags);
 
+            if (performanceTrace != null && (codecFlags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                performanceTrace.queued(frameNumber);
+            }
             // Track enqueue time for this PTS
             try { enqueueNsByPtsUs.put(timestampUs, System.nanoTime()); } catch (Throwable ignored) {}
 

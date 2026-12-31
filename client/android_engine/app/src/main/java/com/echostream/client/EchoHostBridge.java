@@ -143,6 +143,7 @@ final class EchoHostBridge {
         Map<String,Object> row = new HashMap<>();
         row.put("uuid", pc.uuid);
         row.put("name", pc.name == null ? "Unknown PC" : pc.name);
+        row.put("echoStreamHost", pc.echoStreamHost);
         ComputerDetails.AddressTuple addr = pc.activeAddress != null ? pc.activeAddress :
             pc.localAddress != null ? pc.localAddress : pc.manualAddress;
         row.put("address", addr == null ? "" : addr.address);
@@ -165,7 +166,9 @@ final class EchoHostBridge {
         ComputerManagerService.ComputerManagerBinder local = binder;
         if (ready && local != null) {
             for (ComputerDetails pc : local.echoSnapshotComputers()) {
-                if (pc.uuid != null && !pc.uuid.isEmpty()) hosts.add(hostMap(pc));
+                if (pc.uuid != null && !pc.uuid.isEmpty() && Boolean.TRUE.equals(pc.echoStreamHost)) {
+                    hosts.add(hostMap(pc));
+                }
             }
         }
         result.put("hosts", hosts);
@@ -204,6 +207,9 @@ final class EchoHostBridge {
         do {
             ComputerDetails pc = local.getComputer(uuid);
             if (pc != null && (!online || (pc.state == ComputerDetails.State.ONLINE && pc.activeAddress != null))) {
+                if (!Boolean.TRUE.equals(pc.echoStreamHost)) {
+                    throw new IllegalStateException("Select a PC running EchoStream Host.");
+                }
                 return new ComputerDetails(pc);
             }
             Thread.sleep(200);
@@ -226,7 +232,7 @@ final class EchoHostBridge {
 
     static final String BENCHMARK_UUID = "72cf5bda-18cf-4876-b1f1-6aa18c7ae672";
 
-    void resolveEmbeddedTarget(String uuid, boolean benchmark,
+    void resolveEmbeddedTarget(String uuid, boolean benchmark, boolean cyberpunkBenchmark,
                                java.util.function.BiConsumer<EmbeddedTarget, Exception> callback) {
         discover();
         work.execute(() -> {
@@ -238,6 +244,11 @@ final class EchoHostBridge {
                 boolean virtualDisplay = status.supportsEchoVirtualDisplay(info);
                 NvApp benchmarkApp = null;
                 if (benchmark) {
+                    if (cyberpunkBenchmark && !status.supportsCyberpunkBenchmark(info)) {
+                        main.post(() -> callback.accept(null,
+                                new BenchmarkUnavailable("This PC needs a host build with Cyberpunk benchmark support.")));
+                        return;
+                    }
                     if (status.isEchoGameRunning(info)) {
                         main.post(() -> callback.accept(null,
                                 new BenchmarkUnavailable("Close the current game before starting the test.")));
@@ -378,6 +389,9 @@ final class EchoHostBridge {
         if (live == null || live.state != ComputerDetails.State.ONLINE || live.activeAddress == null) {
             result.error("pair", "PC must be online to pair.", null); return;
         }
+        if (!Boolean.TRUE.equals(live.echoStreamHost)) {
+            result.error("pair", "Select a PC running EchoStream Host.", null); return;
+        }
         final ComputerDetails pc = new ComputerDetails(live);
         pairing = true;
         pairCancelled = false;
@@ -404,6 +418,10 @@ final class EchoHostBridge {
                     PairingManager pm = conn.getPairingManager();
                     String serverInfo = conn.getServerInfo(true);
                     if (pairCancelled) throw new IllegalStateException("Pairing cancelled.");
+                    ComputerDetails responding = conn.getComputerDetails(serverInfo);
+                    if (!Boolean.TRUE.equals(responding.echoStreamHost) || !pc.uuid.equals(responding.uuid)) {
+                        throw new IllegalStateException("The PC is no longer the EchoStream Host you selected.");
+                    }
                     if (passwordMode && !conn.hasEchoPasswordPairing(serverInfo)) {
                         throw new HostHttpResponseException(403, "Password pairing is unavailable");
                     }
@@ -465,8 +483,8 @@ final class EchoHostBridge {
                     ComputerManagerService.ComputerManagerBinder local = waitBinder();
                     ComputerDetails candidate = new ComputerDetails();
                     candidate.manualAddress = new ComputerDetails.AddressTuple(address, port);
-                    if (!local.addComputerBlocking(candidate)) throw new IllegalStateException("PC not found at that address.");
-                    return hostMap(candidate);
+                    if (local.addComputerBlocking(candidate)) return hostMap(candidate);
+                    throw new IllegalStateException("EchoStream Host not found at that address.");
                 });
                 return true;
             case "originLibrary":

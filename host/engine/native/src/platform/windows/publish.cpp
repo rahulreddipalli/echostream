@@ -14,6 +14,7 @@
 // local includes
 #include "misc.h"
 #include "src/config.h"
+#include "src/echostream_host.h"
 #include "src/logging.h"
 #include "src/network.h"
 #include "src/nvhttp.h"
@@ -109,7 +110,8 @@ namespace platf::publish {
     std::wstring domain {SERVICE_TYPE_DOMAIN.data(), SERVICE_TYPE_DOMAIN.size()};
 
     auto hostname = platf::get_host_name();
-    auto name = from_utf8(net::mdns_instance_name(hostname) + '.') + domain;
+    const auto service_name = echostream_host::managed ? "EchoStream-" + hostname : hostname;
+    auto name = from_utf8(net::mdns_instance_name(service_name) + '.') + domain;
     auto host = from_utf8(hostname + ".local");
 
     DNS_SERVICE_INSTANCE instance {};

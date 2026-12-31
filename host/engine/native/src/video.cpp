@@ -460,6 +460,21 @@ namespace video {
   using encode_session_ctx_queue_t = safe::queue_t<sync_session_ctx_t>;
   using encode_e = platf::capture_e;
 
+  static void record_capture(void *channel, std::uint32_t frame, const platf::capture_sample_t &s) {
+    using namespace stream::performance;
+    record(channel, frame, stage::capture_dequeued);
+    if (!s.sequence) return;
+    if (s.source != std::chrono::steady_clock::time_point {}) {
+      record_at(channel, frame, stage::wgc_source, s.source, s.sequence);
+    }
+    record_at(channel, frame, stage::wgc_arrived, s.arrived, s.replaced);
+    record_at(channel, frame, stage::wgc_consumed, s.consumed);
+    if (s.target != std::chrono::steady_clock::time_point {}) {
+      record_at(channel, frame, stage::capture_wake_due, s.target);
+      record_at(channel, frame, stage::capture_woke, s.wake);
+    }
+  }
+
   struct capture_ctx_t {
     img_event_t images;
     config_t config;
@@ -1273,6 +1288,7 @@ namespace video {
         if (img_out) {
           // trim allocated but unused portion of the pool based on timeouts
           trim_imgs();
+          img_out->capture_sample = {};
           img_out->frame_timestamp.reset();
           return true;
         } else {
@@ -2021,10 +2037,12 @@ namespace video {
 
           // If new frame comes in way too fast, just drop
           if (time_diff < -frame_variation_threshold) {
+            if (img->capture_sample.sequence) stream::performance::record(channel_data, 0,
+              stream::performance::stage::capture_rejected, img->capture_sample.sequence);
             continue;
           }
 
-          stream::performance::record(channel_data, frame_nr, stream::performance::stage::capture_dequeued);
+          record_capture(channel_data, frame_nr, img->capture_sample);
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             break;
@@ -2273,7 +2291,7 @@ namespace video {
           }
 
           if (frame_captured) {
-            stream::performance::record(ctx->channel_data, ctx->frame_nr, stream::performance::stage::capture_dequeued);
+            record_capture(ctx->channel_data, ctx->frame_nr, img->capture_sample);
             if (pos->session->convert(*img)) {
               BOOST_LOG(error) << "Could not convert image"sv;
               ctx->shutdown_event->raise(true);
@@ -2309,6 +2327,7 @@ namespace video {
 
       auto pull_free_image_callback = [&img](std::shared_ptr<platf::img_t> &img_out) -> bool {
         img_out = img;
+        img_out->capture_sample = {};
         img_out->frame_timestamp.reset();
         return true;
       };

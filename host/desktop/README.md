@@ -37,6 +37,8 @@ Setup offers gamepad support when Windows is missing ViGEmBus. It bundles the ve
 
 Run `echostream_host.exe`, start the host in Overview, and open the PC picker in EchoStream. Select the PC and enter EchoStream's four-digit PIN in Devices. To enable password pairing on the local network, set the pairing password in Devices and enter it in EchoStream. The initial suggested password is `pairing`. The host requires a successful PIN after three unsuccessful password attempts during the running session. The pairing password is stored using Windows DPAPI.
 
+EchoStream Host uses GameStream TCP ports 48184, 48189 and 48210, and UDP ports 48198–48200. Its administration API listens on TCP 48190 on IPv4 loopback. The Android PC picker shows EchoStream hosts. To add a host manually, use the PC's LAN address, with port `48189` supplied by default.
+
 Pull down in EchoStream's library to rescan Steam on the selected PC and update the published games. Use the host's Library page to run the same scan locally or hide individual games.
 
 Select **Allow streaming** beside a paired device in Devices to grant that device game launch and input access. On the phone, select an installed Steam game and launch it. Keep the Windows desktop signed in with an active display. Game closing ends the stream and closes processes the engine launched and owns. Games started by an already-running copy of Steam can remain open and can be closed from the streamed desktop.

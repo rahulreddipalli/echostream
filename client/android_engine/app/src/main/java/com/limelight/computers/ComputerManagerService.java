@@ -261,6 +261,7 @@ public class ComputerManagerService extends Service {
             return ComputerManagerService.this.addComputerBlocking(fakeDetails);
         }
 
+
         public void removeComputer(ComputerDetails computer) {
             ComputerManagerService.this.removeComputer(computer);
         }
@@ -611,6 +612,9 @@ public class ComputerManagerService extends Service {
             boolean isLikelyOnline = details.state == ComputerDetails.State.ONLINE && address.equals(details.activeAddress);
 
             ComputerDetails newDetails = http.getComputerDetails(isLikelyOnline);
+            if (!Boolean.TRUE.equals(newDetails.echoStreamHost)) {
+                return null;
+            }
 
             // Check if this is the PC we expected
             if (newDetails.uuid == null) {

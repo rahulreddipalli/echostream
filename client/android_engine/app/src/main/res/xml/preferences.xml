@@ -58,6 +58,14 @@
             android:summary="@string/summary_frame_pacing"
             android:title="@string/title_frame_pacing"
             app:iconSpaceReserved="false" />
+        <ListPreference
+            android:defaultValue="11"
+            android:entries="@array/echo_adaptive_lead_labels"
+            android:entryValues="@array/echo_adaptive_lead_values"
+            android:key="adaptive_presentation_lead"
+            android:summary="@string/echo_adaptive_lead_summary"
+            android:title="@string/echo_adaptive_lead_title"
+            app:iconSpaceReserved="false" />
     <CheckBoxPreference
         android:defaultValue="false"
         android:key="pref_low_latency_frame_balance"

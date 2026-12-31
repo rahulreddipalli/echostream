@@ -10,6 +10,10 @@ import 'steam_library.dart';
 import 'windows_credential.dart';
 import 'windows_gamepad.dart';
 
+// GameStream derives the remaining service ports from this HTTP base port.
+const _engineBasePort = 48189;
+const _engineAdminPort = _engineBasePort + 1;
+
 typedef Json = Map<String, dynamic>;
 typedef HostSnapshot = ({
   List<PairedDevice> devices,
@@ -60,7 +64,6 @@ class LocalHostBackend implements HostBackend {
             'EchoStream Host'));
 
   static const _username = 'echostream-host';
-  static const _port = 47990;
 
   final File _engine;
   final Directory _data;
@@ -157,10 +160,15 @@ class LocalHostBackend implements HostBackend {
       throw StateError(
           'The EchoStream Host engine is missing from this build.');
     }
-    for (final port in [47984, 47989, _port, 48010]) {
+    for (final port in [
+      _engineBasePort - 5,
+      _engineBasePort,
+      _engineAdminPort,
+      _engineBasePort + 21,
+    ]) {
       if (await _portInUse(port)) {
         throw StateError(
-            'Port $port is already in use. Close the other streaming host before starting EchoStream Host.');
+            'EchoStream Host needs TCP port $port, which is already in use.');
       }
     }
 
@@ -550,6 +558,7 @@ String engineConfiguration(String name) {
   final safeName = name.replaceAll(RegExp(r'[\r\n#]'), ' ').trim();
   return '''
 sunshine_name = ${safeName.isEmpty ? 'EchoStream Host' : safeName}
+port = $_engineBasePort
 origin_web_ui_allowed = pc
 upnp = disabled
 install_steam_audio_drivers = disabled
@@ -589,7 +598,7 @@ class _LocalEngineApi {
     final uri = Uri(
         scheme: 'https',
         host: '127.0.0.1',
-        port: LocalHostBackend._port,
+        port: _engineAdminPort,
         path: path);
     final request =
         await client.openUrl(method, uri).timeout(const Duration(seconds: 3));

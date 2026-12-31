@@ -9,8 +9,11 @@ import 'benchmark_timeline.dart';
 String benchmarkTime(int seconds) =>
     '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 
-String benchmarkTitle(String value) =>
-    value.isEmpty ? value : '${value[0].toUpperCase()}${value.substring(1)}';
+String benchmarkTitle(String value) => value == 'cyberpunk'
+    ? 'Cyberpunk 2077'
+    : value.isEmpty
+        ? value
+        : '${value[0].toUpperCase()}${value.substring(1)}';
 
 String benchmarkValue(Object? value, [String unit = '', int digits = 2]) => value
         is num

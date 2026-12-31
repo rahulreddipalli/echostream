@@ -381,6 +381,14 @@ public class NvHTTP {
         return ready == null ? null : "1".equals(ready);
     }
 
+    public boolean supportsCyberpunkBenchmark(String serverInfo) throws XmlPullParserException, IOException {
+        return "1".equals(getXmlString(serverInfo, "EchostreamCyberpunkBenchmark", false));
+    }
+
+    public String getCyberpunkBenchmarkResult(String serverInfo) throws XmlPullParserException, IOException {
+        return getXmlString(serverInfo, "EchostreamCyberpunkResult", false);
+    }
+
     public com.limelight.binding.video.EchoPerformanceTrace.ClockSample getEchoTraceClock()
             throws IOException, XmlPullParserException {
         requireEchoPinnedCertificate();
@@ -514,6 +522,7 @@ public class NvHTTP {
 
         // UUID is mandatory to determine which machine is responding
         details.uuid = getXmlString(serverInfo, "uniqueid", true);
+        details.echoStreamHost = isEchoStreamHost(serverInfo);
 
         String permStr = getXmlString(serverInfo, "Permission", false);
         if (permStr != null) {
@@ -935,6 +944,12 @@ public class NvHTTP {
         return "1".equals(getXmlString(serverInfo, "EchostreamPasswordPairing", false));
     }
 
+    public boolean isEchoStreamHost(String serverInfo) throws IOException, XmlPullParserException {
+        // Older managed hosts advertised password-pairing support even when it was disabled.
+        return "1".equals(getXmlString(serverInfo, "EchostreamHost", false)) ||
+                getXmlString(serverInfo, "EchostreamPasswordPairing", false) != null;
+    }
+
     String executePairingCommand(String additionalArguments, boolean enableReadTimeout) throws HostHttpResponseException, IOException {
         return openHttpConnectionToString(enableReadTimeout ? httpClientLongConnectTimeout : httpClientLongConnectNoReadTimeout,
                 baseUrlHttp, "pair", "updateState=1&" + additionalArguments);
@@ -1031,6 +1046,7 @@ public class NvHTTP {
                 "&echoControllers=" + context.streamConfig.getEchoControllerProfiles()) +
             (context.streamConfig.getEchoBenchmarkWorkload().isEmpty() ? "" :
                 "&echoBenchmarkWorkload=" + context.streamConfig.getEchoBenchmarkWorkload() +
+                "&echoBenchmarkDisplayHz=" + context.streamConfig.getBenchmarkDisplayHz() +
                 "&echoBenchmarkDuration=" + context.streamConfig.getEchoBenchmarkDuration()) +
             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +

@@ -12,8 +12,78 @@ public class AdaptiveFramePacerTest {
     private static final long TIMESTAMP_LEAD = 4_000_000L;
 
     @Test
+    public void cadenceRequiresAnIntegerMultiple() {
+        assertEquals(2, AdaptiveFramePacer.cadenceMultiple(60, 119.88));
+        assertEquals(3, AdaptiveFramePacer.cadenceMultiple(30, 90));
+        assertEquals(1, AdaptiveFramePacer.cadenceMultiple(60, 90));
+        assertEquals(1, AdaptiveFramePacer.cadenceMultiple(60, 60));
+        assertEquals(1, AdaptiveFramePacer.cadenceMultiple(0, 120));
+    }
+
+    @Test
+    public void earlyDecodeDoesNotStealTheIntermediateRefresh() {
+        for (int lead : new int[]{10, 11}) {
+            AdaptiveFramePacer pacer = new AdaptiveFramePacer(lead, 60);
+            pacer.updateDisplay(START - PERIOD, START - PERIOD * 2, PERIOD);
+            pacer.updateDisplay(START, START - PERIOD, PERIOD);
+            long first = pacer.targetFor(START - 11_000_000);
+            assertEquals(START - TIMESTAMP_LEAD, first);
+            assertEquals(first + 2 * PERIOD, pacer.targetFor(START - 2_000_000));
+            assertTrue(pacer.usedLaterSlot());
+            // A missed slot moves the phase forward without scheduling in the past.
+            assertEquals(first + 5 * PERIOD, pacer.targetFor(START + 3 * PERIOD + 1));
+            assertFalse(pacer.usedLaterSlot());
+        }
+    }
+
+    @Test
+    public void cadenceYieldsToQueueLimitAndRefreshChanges() {
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, 60);
+        pacer.updateDisplay(START - PERIOD, START - PERIOD * 2, PERIOD);
+        pacer.updateDisplay(START, START - PERIOD, PERIOD);
+        long first = pacer.targetFor(START - 11_000_000);
+        assertEquals(first + PERIOD, pacer.targetFor(START - 10_000_000));
+        assertEquals(AdaptiveFramePacer.DISCARD, pacer.targetFor(START - 9_000_000));
+        pacer.updateDisplay(START + PERIOD, START, PERIOD * 2);
+        assertEquals(first + 3 * PERIOD, pacer.targetFor(START));
+    }
+
+    @Test
+    public void configuredLeadScalesWithDisplayPeriodAndHonorsPlatformDeadline() {
+        for (long period : new long[]{16_666_667L, 8_333_333L}) {
+            long present = START + 2 * period;
+            long ready = present - period * 115 / 100;
+            for (int lead = 10; lead <= 12; lead++) {
+                AdaptiveFramePacer pacer = new AdaptiveFramePacer(lead);
+                pacer.updateDisplay(present - period, present - period - period / 2, period);
+                pacer.updateDisplay(present, present - period / 2, period);
+                assertEquals(present + (lead == 12 ? period : 0) - TIMESTAMP_LEAD,
+                        pacer.targetFor(ready));
+            }
+            AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
+            pacer.updateDisplay(present - period, ready - period - 1, period);
+            pacer.updateDisplay(present, ready - 1, period);
+            assertEquals(present + period - TIMESTAMP_LEAD, pacer.targetFor(ready));
+        }
+    }
+
+    @Test
+    public void rateChangeUsesConservativeLeadUntilTheNextTimingSample() {
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
+        pacer.updateDisplay(START, START - PERIOD / 2, PERIOD);
+        long newPeriod = 16_666_667L;
+        long present = START + 2 * newPeriod;
+        long ready = present - newPeriod * 115 / 100;
+        pacer.updateDisplay(present, present - newPeriod / 2, newPeriod);
+        assertEquals(present + newPeriod - TIMESTAMP_LEAD, pacer.targetFor(ready));
+        pacer.reset();
+        pacer.updateDisplay(present + newPeriod, present + newPeriod / 2, newPeriod);
+        assertEquals(present + newPeriod - TIMESTAMP_LEAD, pacer.targetFor(ready + newPeriod));
+    }
+
+    @Test
     public void steadyFramesUseTheEarliestViableSlots() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         for (int i = 0; i < 120; i++) {
             long ready = START + i * PERIOD;
             long present = ready + 2 * PERIOD;
@@ -25,7 +95,7 @@ public class AdaptiveFramePacerTest {
 
     @Test
     public void shortBurstsUseDistinctSlotsAndSustainedOverloadIsBounded() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         long present = START + 2 * PERIOD;
         pacer.updateDisplay(present, START + PERIOD / 2, PERIOD);
         long first = pacer.targetFor(START + 1_100_000);
@@ -38,7 +108,7 @@ public class AdaptiveFramePacerTest {
 
     @Test
     public void missedDeadlineAdvancesTheEarliestSlot() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         long present = START + 2 * PERIOD;
         long deadline = START + PERIOD / 2;
         pacer.updateDisplay(present, deadline, PERIOD);
@@ -49,7 +119,7 @@ public class AdaptiveFramePacerTest {
 
     @Test
     public void phaseShiftDoesNotReassignAnOccupiedSlot() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         long present = START + 2 * PERIOD;
         pacer.updateDisplay(present, START + PERIOD / 2, PERIOD);
         long first = pacer.targetFor(START + 1_100_000);
@@ -59,7 +129,7 @@ public class AdaptiveFramePacerTest {
 
     @Test
     public void longCompositorLeadStillAllowsTheFirstFeasibleSlot() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         long present = START + 5 * PERIOD;
         pacer.updateDisplay(present, START, PERIOD);
         assertEquals(present - TIMESTAMP_LEAD, pacer.targetFor(START - 100_000));
@@ -68,7 +138,7 @@ public class AdaptiveFramePacerTest {
 
     @Test
     public void staleDisplayTimingAndCodecResetDoNotCarryAQueuedSlotForward() {
-        AdaptiveFramePacer pacer = new AdaptiveFramePacer();
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11);
         pacer.updateDisplay(START + 2 * PERIOD, START + PERIOD / 2, PERIOD);
         long first = pacer.targetFor(START);
         pacer.reset();

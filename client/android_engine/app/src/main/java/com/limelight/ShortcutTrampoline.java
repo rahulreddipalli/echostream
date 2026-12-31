@@ -133,7 +133,8 @@ public class ShortcutTrampoline extends AppCompatActivity {
                             }
 
                             // Try to wake the target PC if it's not online (up to some retry limit)
-                            if (details.state != ComputerDetails.State.ONLINE && details.macAddress != null && --wakeHostTries >= 0) {
+                            if (details.state != ComputerDetails.State.ONLINE && Boolean.TRUE.equals(details.echoStreamHost) &&
+                                    details.macAddress != null && --wakeHostTries >= 0) {
                                 try {
                                     // Make a best effort attempt to wake the target PC
                                     WakeOnLanSender.sendWolPacket(computer);

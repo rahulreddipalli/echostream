@@ -82,6 +82,7 @@ class BenchmarkReports {
         ('wifiMHz', 'Wi-Fi frequency'),
         ('ultraLowLatency', 'Ultra Low Latency'),
         ('pacing', 'frame pacing'),
+        ('adaptiveLeadTenths', 'Adaptive presentation lead'),
       ])
         if (baseline[key] != current[key]) label,
     ];

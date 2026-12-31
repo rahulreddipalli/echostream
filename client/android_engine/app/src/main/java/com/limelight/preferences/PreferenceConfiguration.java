@@ -366,6 +366,7 @@ public class PreferenceConfiguration {
     public boolean touchscreenTrackpad;
     public MoonBridge.AudioConfiguration audioConfiguration;
     public int framePacing;
+    public int adaptiveLeadTenths = 11;
     public boolean absoluteMouseMode;
     public boolean enableAudioFx;
     public boolean reduceRefreshRate;
@@ -855,6 +856,12 @@ public class PreferenceConfiguration {
 
         config.videoFormat = getVideoFormatValue(prefs);
         config.framePacing = getFramePacingValue(prefs);
+        String adaptiveLead = prefs.getString("adaptive_presentation_lead", "11");
+        switch (adaptiveLead) {
+            case "10": config.adaptiveLeadTenths = 10; break;
+            case "11": config.adaptiveLeadTenths = 11; break;
+            default: config.adaptiveLeadTenths = 12;
+        }
         config.preferLowerDelays = getPreferLowerDelays(context);
 
 

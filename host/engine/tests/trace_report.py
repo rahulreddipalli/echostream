@@ -89,12 +89,12 @@ def read_trace(path):
         return metadata, TraceRows(path) if path.stat().st_size >= (16 << 20) else list(csv.DictReader(stream))
 
 
-def frame_events(rows):
+def frame_events(rows, *, host_trace=False):
     frames = {}
     duplicates = 0
     for row in rows:
         stage, time = int(row["stage"]), int(row["time_ns"])
-        if stage in (10, 20):
+        if stage == 10 or (stage == 20 and not host_trace) or (host_trace and stage == 23):
             continue  # Texture acquisition is keyed by its producer timestamp.
         events = frames.setdefault(int(row["frame"]), {})
         if stage in events:
@@ -177,7 +177,7 @@ def report(host_path, client_path, clock_path):
         host_times = [int(row["time_ns"]) for row in host_rows]
         if sync.times[-1] < min(host_times) - MAX_SYNC_AGE or sync.times[0] > max(host_times) + MAX_SYNC_AGE:
             raise ValueError("Clock samples fall outside this host trace's monotonic time range")
-    host, host_dupes = frame_events(host_rows)
+    host, host_dupes = frame_events(host_rows, host_trace=True)
     client, client_dupes = frame_events(client_rows)
     return {
         "host": host_meta, "android": client_meta, "clock": clock_meta,

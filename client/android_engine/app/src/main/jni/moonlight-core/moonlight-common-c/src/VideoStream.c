@@ -81,6 +81,38 @@ static void VideoPingThreadProc(void* context) {
     }
 }
 
+#if defined(__ANDROID__) && defined(SO_TIMESTAMPNS)
+#include <time.h>
+// Keep socket timeouts and error semantics. Kernel stamps use CLOCK_REALTIME,
+// so estimate their monotonic time locally and reject implausible offsets.
+static int receiveStamped(char *payload, int size, uint64_t *kernel) {
+    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(struct timespec))]; } control;
+    struct iovec vec = {payload, (size_t)size};
+    struct msghdr msg = {.msg_iov = &vec, .msg_iovlen = 1,
+                         .msg_control = control.data, .msg_controllen = sizeof(control.data)};
+    int result;
+    do {
+        result = (int)recvmsg(rtpSocket, &msg, 0);
+    } while (result < 0 && errno == ECONNREFUSED);
+    if (result < 0 && (errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT)) return 0;
+    if (result <= 0) return result;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SO_TIMESTAMPNS ||
+            c->cmsg_len < CMSG_LEN(sizeof(struct timespec))) continue;
+        struct timespec stamp, wall;
+        memcpy(&stamp, CMSG_DATA(c), sizeof(stamp));
+        uint64_t before = EchoVideoTraceNowNs();
+        if (clock_gettime(CLOCK_REALTIME, &wall)) break;
+        uint64_t after = EchoVideoTraceNowNs();
+        int64_t age = ((int64_t)wall.tv_sec - stamp.tv_sec) * 1000000000LL + wall.tv_nsec - stamp.tv_nsec;
+        if (age >= 0 && age < 10000000000LL && after - before < 50000)
+            *kernel = before + (after - before) / 2 - age;
+        break;
+    }
+    return result;
+}
+#endif
+
 // Receive thread proc
 static void VideoReceiveThreadProc(void* context) {
     int err;
@@ -121,6 +153,12 @@ static void VideoReceiveThreadProc(void* context) {
         encryptedBuffer = NULL;
     }
 
+    const bool bench = EchoBenchmarkReceiving();
+#if defined(__ANDROID__) && defined(SO_TIMESTAMPNS)
+    int enable = 1;
+    const bool stamped = bench && !useSelect &&
+        setsockopt(rtpSocket, SOL_SOCKET, SO_TIMESTAMPNS, &enable, sizeof(enable)) == 0;
+#endif
     waitingForVideoMs = 0;
     while (!PltIsThreadInterrupted(&receiveThread)) {
         PRTP_PACKET packet;
@@ -134,10 +172,14 @@ static void VideoReceiveThreadProc(void* context) {
             }
         }
 
-        err = recvUdpSocket(rtpSocket,
-                            encrypted ? encryptedBuffer : buffer,
-                            receiveSize,
-                            useSelect);
+        uint64_t start = bench ? EchoVideoTraceNowNs() : 0, kernel = 0;
+        char *payload = encrypted ? encryptedBuffer : buffer;
+#if defined(__ANDROID__) && defined(SO_TIMESTAMPNS)
+        if (stamped) err = receiveStamped(payload, receiveSize, &kernel);
+        else
+#endif
+            err = recvUdpSocket(rtpSocket, payload, receiveSize, useSelect);
+        if (bench && err > 0) EchoBenchmarkRead(start, EchoVideoTraceNowNs(), kernel);
         if (err < 0) {
             Limelog("Video Receive: recvUdpSocket() failed: %d\n", (int)LastSocketError());
             ListenerCallbacks.connectionTerminated(LastSocketFail());

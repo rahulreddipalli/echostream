@@ -55,6 +55,17 @@ public final class EchoPerformanceTrace {
     private int liveFreezes;
     private boolean surfaceView;
     private String benchmarkPacing;
+    private int adaptiveLead;
+
+    private int hostHz, phoneHz;
+    public void setDisplayRequests(int host, int phone) {
+        hostHz = host;
+        phoneHz = phone;
+    }
+
+    public void setAdaptiveLead(int tenths) {
+        adaptiveLead = tenths;
+    }
     private boolean benchmarkUltraLowLatency;
     private volatile Boolean qtiLowLatencyHint;
     private File eventSpool;
@@ -205,6 +216,23 @@ public final class EchoPerformanceTrace {
         return index < OUTPUT_SLOTS ? outputPts.getAndSet(index, Long.MIN_VALUE) : Long.MIN_VALUE;
     }
 
+    public void queued(int frame) {
+        if (benchmarkPacing == null || !begin()) return;
+        try { append(frame, 21, System.nanoTime(), 0); }
+        finally { lock.unlock(); }
+    }
+
+    public void adaptiveDecision(int index, long predicted, long deadline, boolean later) {
+        if (benchmarkPacing == null || index >= OUTPUT_SLOTS || !begin()) return;
+        try {
+            long pts = outputPts.get(index);
+            long now = System.nanoTime();
+            appendByPts(pts, 22, now, predicted);
+            appendByPts(pts, 23, now, deadline);
+            appendByPts(pts, 24, now, later ? 1 : 0);
+        } finally { lock.unlock(); }
+    }
+
     public void release(long pts, boolean render, long time, long targetNs) {
         if (!begin()) return;
         try {
@@ -351,6 +379,8 @@ public final class EchoPerformanceTrace {
                     (benchmarkPacing != null ? ",pacing=" + benchmarkPacing +
                             ",ultra_low_latency=" + benchmarkUltraLowLatency +
                             ",requested_workload=" + workload + ",duration_seconds=" + durationSeconds +
+                            ",requested_host_hz=" + hostHz + ",requested_phone_hz=" + phoneHz +
+                            ("adaptive".equals(benchmarkPacing) ? ",adaptive_lead_tenths=" + adaptiveLead : "") +
                             ",configured_bitrate_kbps=" + configuredBitrate +
                             ",balanced_submissions=" + balancedSubmissions.get() : "") +
                     (benchmarkPacing != null && qtiLowLatencyHint != null ?
@@ -387,6 +417,9 @@ public final class EchoPerformanceTrace {
         }
         if (benchmarkPacing != null && measurementStart > 0) {
             writeNetworkWindows(directory, basename);
+            if (!MoonBridge.exportReceipts(new File(directory, basename + "-rx.bin").getAbsolutePath())) {
+                android.util.Log.w("EchoPerformance", "No complete receive trace");
+            }
         }
         File finalTrace = new File(directory, basename + ".csv");
         if (!temporary.renameTo(finalTrace)) throw new IOException("Could not publish benchmark frame trace");
@@ -403,7 +436,7 @@ public final class EchoPerformanceTrace {
             String name = trace.getName();
             String prefix = name.substring(0, name.length() - 4);
             File[] bundle = directory.listFiles((dir, n) -> n.equals(name) ||
-                    n.equals(prefix + "-clock.csv") || n.equals(prefix + "-network.csv") ||
+                    n.equals(prefix + "-rx.bin") || n.equals(prefix + "-clock.csv") || n.equals(prefix + "-network.csv") ||
                     n.equals(prefix + "-presentation.json") || n.equals(prefix + "-live.json"));
             if (bundle == null) continue;
             long bytes = 0;
@@ -481,6 +514,7 @@ public final class EchoPerformanceTrace {
         report.put("telemetryDrops", dropped.get());
         if (benchmarkPacing != null) {
             report.put("pacing", benchmarkPacing);
+            if ("adaptive".equals(benchmarkPacing)) report.put("adaptiveLeadTenths", adaptiveLead);
             report.put("ultraLowLatency", benchmarkUltraLowLatency);
             if (qtiLowLatencyHint != null) report.put("qtiLowLatencyHint", qtiLowLatencyHint);
             report.put("workload", workload);

@@ -9,18 +9,25 @@ import '../lib/stream_benchmark.dart';
 class _BenchmarkPlayer extends EmbeddedPlayer {
   int finishes = 0;
   int? duration;
+  Map<String, int>? overrides;
   String? workloadMode;
   BenchmarkPacing? requestedPacing;
+  int? requestedLead;
   bool? requestedUltraLowLatency;
   Map<String, Object?>? presentationCapture;
   final live = ValueNotifier<Map<String, Object?>?>(null);
+
+  void finishGame() {
+    benchmarkComplete = true;
+    notifyListeners();
+  }
 
   @override
   ValueListenable<Map<String, Object?>?> get benchmarkMetrics => live;
 
   @override
   Future<Map<String, Object?>?> loadBenchmarkPresentation(String runId) async {
-    expect(runId, '42');
+    expectSync(runId, '42');
     return presentationCapture;
   }
 
@@ -35,13 +42,17 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
       {int? surfaceViewId,
       BenchmarkPacing pacing = BenchmarkPacing.latest,
       bool ultraLowLatency = false,
+      int? adaptiveLeadTenths,
       int durationSeconds = 300,
+      Map<String, int> rates = const {},
       String workload = 'dynamic'}) async {
+    overrides = rates;
     duration = durationSeconds;
     workloadMode = workload;
     expect(hostUuid, 'paired-pc');
     expect((width, height), (1280, 720));
     requestedPacing = pacing;
+    requestedLead = adaptiveLeadTenths;
     requestedUltraLowLatency = ultraLowLatency;
     texture = 1;
     firstFrame = true;
@@ -155,6 +166,49 @@ void main() {
     expect(player.finishes, 1);
     expect(find.textContaining('Interrupted'), findsOneWidget);
     expect(find.text('On'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.dispose();
+  });
+
+  testWidgets('Cyberpunk passes the lead and finishes on the host event',
+      (tester) async {
+    final player = _BenchmarkPlayer();
+    await _open(tester, player);
+    await tester.tap(find.text('Dynamic'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cyberpunk 2077').last);
+    await tester.pumpAndSettle();
+    expect(find.text('5 min'), findsNothing);
+    await tester.tap(find.byTooltip('Benchmark rates'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('90').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('180'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('120').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('35'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Adaptive'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.1 display periods'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.0 display periods').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    expect(player.workloadMode, 'cyberpunk');
+    expect(player.overrides, {'fps': 90, 'host': 180, 'phone': 120, 'mbps': 35});
+    expect(player.requestedLead, 10);
+    expect(find.text('Warming up'), findsNothing);
+    await tester.pump(const Duration(seconds: 70));
+    expect(player.finishes, 0);
+    player.finishGame();
+    await tester.pump();
+    expect(player.finishes, 1);
+    expect(find.textContaining('Completed'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     player.dispose();
   });

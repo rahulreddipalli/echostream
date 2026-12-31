@@ -33,7 +33,7 @@ void main() {
     expect(snapshot.discovered.single.connectionLabel, 'Online');
   });
   test('Manual address accepts host and custom port, rejects unexpected URI components', () {
-    expect(parseOriginAddress('192.168.1.50').port, 47989);
+    expect(parseOriginAddress('192.168.1.50').port, 48189);
     expect(parseOriginAddress('pc.local:48000').host, 'pc.local');
     expect(parseOriginAddress('pc.local:48000').port, 48000);
     expect(() => parseOriginAddress('pc.local/path'), throwsFormatException);

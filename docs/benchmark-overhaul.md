@@ -1,5 +1,12 @@
 # Stream Benchmark
 
+See the [performance roadmap](performance-roadmap.md) and [collection and comparison guide](benchmark-receive-trace.md).
+Use the toolbar's **Benchmark rates** button for independent stream FPS, virtual display Hz,
+phone Hz and video Mbps overrides. These requests last for this benchmark page. Auto uses
+saved streaming preferences and the existing refresh policy. Cyberpunk defaults to a
+60 FPS stream and uses its own saved game cap. Its scene window replaces the synthetic
+warm-up and duration when the PC companion finds the game summary.
+
 Open **Settings → Info & diagnostics → Stream Benchmark** on the paired Android client. Select **1 min**, **3 min**, **5 min** (default), or **Other** for a whole number of minutes from 1 to 60. The five-second warm-up starts on the first decoder surface feedback and is excluded from measured statistics. The setup inherits stream resolution, FPS, codec selection and bitrate. Pacing, experimental Ultra Low Latency, workload, renderer and live graphs are options for the test session. Ending an active run finalises its available data as an interrupted report.
 
 ## Workload

@@ -35,6 +35,8 @@ public class StreamConfiguration {
     private boolean enableUltraLowLatency;
     private String echoBenchmarkWorkload = "";
     private int echoBenchmarkDuration;
+    private int benchmarkDisplayHz;
+    public int getBenchmarkDisplayHz() { return benchmarkDisplayHz; }
 
     public String getEchoBenchmarkWorkload() { return echoBenchmarkWorkload; }
     public int getEchoBenchmarkDuration() { return echoBenchmarkDuration; }
@@ -160,6 +162,11 @@ public class StreamConfiguration {
 
         public StreamConfiguration.Builder setEnableUltraLowLatency(boolean enable) {
             config.enableUltraLowLatency = enable;
+            return this;
+        }
+
+        public Builder setBenchmarkDisplayHz(int hz) {
+            config.benchmarkDisplayHz = hz;
             return this;
         }
 

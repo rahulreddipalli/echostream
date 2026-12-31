@@ -55,6 +55,8 @@ typedef struct _RTP_VIDEO_QUEUE {
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
 void EchoSetVideoTraceEnabled(bool enabled);
+bool EchoBenchmarkReceiving(void);
+void EchoBenchmarkRead(uint64_t start, uint64_t received, uint64_t kernel);
 void EchoSetBenchmarkNetworkEnabled(bool enabled);
 bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
                               uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]);

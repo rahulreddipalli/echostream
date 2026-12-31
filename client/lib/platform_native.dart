@@ -130,8 +130,11 @@ class Storage {
   Future<List<OriginHost>> savedHosts() async {
     final raw = await _secure.read(key: 'saved-hosts-v1');
     if (raw == null) return [];
-    return (jsonDecode(raw) as List).map((item) =>
-        OriginHost.fromJson(Map<String, dynamic>.from(item as Map)).lastKnown).toList();
+    return (jsonDecode(raw) as List)
+        .map((item) => OriginHost.fromJson(Map<String, dynamic>.from(item as Map)))
+        .where((host) => host.echoStreamHost == true)
+        .map((host) => host.lastKnown)
+        .toList();
   }
   Future<void> saveHosts(List<OriginHost> hosts) =>
       _secure.write(key: 'saved-hosts-v1', value: jsonEncode(hosts.map((pc) => pc.lastKnown.toJson()).toList()));

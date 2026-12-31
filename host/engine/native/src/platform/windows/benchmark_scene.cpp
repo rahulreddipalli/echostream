@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <cstdint>
 #include <memory>
@@ -165,7 +166,31 @@ namespace {
     return TRUE;
   }
 
+  // The benchmark has one window. Notifications and rendering run on its message thread.
+  DWORD display_state = UINT32_MAX;
+
+  struct display_request {
+    explicit display_request(HWND window):
+        notification {RegisterPowerSettingNotification(window, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE)},
+        previous {SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED)} {}
+
+    ~display_request() {
+      if (notification) UnregisterPowerSettingNotification(notification);
+      if (previous) SetThreadExecutionState(ES_CONTINUOUS | previous);
+    }
+
+    HPOWERNOTIFY notification;
+    EXECUTION_STATE previous;
+  };
+
   LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_POWERBROADCAST && wparam == PBT_POWERSETTINGCHANGE) {
+      const auto setting = reinterpret_cast<const POWERBROADCAST_SETTING *>(lparam);
+      if (setting->PowerSetting == GUID_SESSION_DISPLAY_STATUS && setting->DataLength == sizeof(DWORD)) {
+        std::memcpy(&display_state, setting->Data, sizeof(display_state));
+      }
+      return TRUE;
+    }
     if (message == WM_KEYDOWN && wparam == VK_ESCAPE) DestroyWindow(window);
     if (message == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcW(window, message, wparam, lparam);
@@ -203,6 +228,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
                                 WS_POPUP, monitor.origin.x, monitor.origin.y,
                                 width, height, nullptr, nullptr, instance, nullptr);
   if (!window) return 2;
+  display_request keep_display_active {window};
 
   DXGI_SWAP_CHAIN_DESC swap {};
   swap.BufferDesc.Width = width;
@@ -259,6 +285,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   auto previous_phase = UINT32_MAX;
   const auto origin = Clock::now();
   auto next_frame = origin;
+  DWORD prior_display = UINT32_MAX;
+  unsigned wake_attempts = 0;
+  auto next_wake = origin;
   for (;;) {
     MSG message {};
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -278,6 +307,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
       }
     }
     const auto elapsed = std::chrono::duration<double>(Clock::now() - origin).count();
+    if (prior_display != display_state) {
+      telemetry.push(scene.frame, stream::performance::stage::source_display_state, display_state);
+      prior_display = display_state;
+    }
+    // Windows can throttle even a virtual output while the session display is off.
+    // A display request prevents idle timeout but may not wake an already sleeping display.
+    // Bound retries in case the session cannot be woken.
+    if (display_state == PowerMonitorOff && wake_attempts < 3 && Clock::now() >= next_wake) {
+      SendMessageW(window, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
+      SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+      ++wake_attempts;
+      next_wake = Clock::now() + std::chrono::milliseconds(750);
+    }
     const auto current = benchmark_workload::at(elapsed, duration, workload);
     scene.time = static_cast<float>(elapsed);
     scene.cycle = current.cycle;
@@ -294,7 +336,12 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     context->Draw(3, 0);
     telemetry.push(scene.frame, stream::performance::stage::source_cpu_draw_ns,
       static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - draw_start).count()));
-    const auto result = chain->Present(1, 0);
+    // The benchmark timer sets the source cadence. Avoid also syncing it to the display's vblank.
+    const auto present_start = Clock::now();
+    const auto result = chain->Present(0, 0);
+    const auto present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - present_start).count();
+    telemetry.push(scene.frame, stream::performance::stage::source_present_ns,
+      static_cast<std::uint32_t>((std::min<std::int64_t>)(present_ns, UINT32_MAX)));
     if (result == S_OK) telemetry.push(scene.frame, stream::performance::stage::source_present_submitted);
     if (FAILED(result)) return 6;
     if (result == DXGI_STATUS_OCCLUDED) Sleep(15);

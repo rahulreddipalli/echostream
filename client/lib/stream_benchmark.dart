@@ -34,8 +34,76 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   int _minutes = 5;
   String _workload = 'dynamic';
   bool _showGraphs = true;
+  Map<String, int> _rates = {};
+  StreamFormat? _savedFormat;
+
+  StreamFormat _effective(StreamFormat base) => StreamFormat(
+      base.width,
+      base.height,
+      _rates['fps'] ?? (_cyberpunk ? 60 : base.fps),
+      _rates['mbps'] ?? base.bitrateMbps,
+      encoding: base.encoding,
+      hdr: base.hdr);
+
+  Future<void> _editRates() async {
+    final draft = {..._rates};
+    final result = await showDialog<Map<String, int>>(
+        context: context,
+        builder: (context) => StatefulBuilder(builder: (context, update) {
+              Widget choices(String key, String label, List<int> values) =>
+                  Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label),
+                        Wrap(spacing: 4, children: [
+                          for (final value in [0, ...values])
+                            ChoiceChip(
+                                label: Text(value == 0 ? 'Auto' : '$value'),
+                                selected: (draft[key] ?? 0) == value,
+                                onSelected: (_) => update(() {
+                                      if (value == 0) {
+                                        draft.remove(key);
+                                      } else {
+                                        draft[key] = value;
+                                      }
+                                    }))
+                        ])
+                      ]);
+              return AlertDialog(
+                  title: const Text('Benchmark rates'),
+                  content: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        choices('fps', 'Stream FPS', [30, 60, 90, 120]),
+                        choices('host', 'Virtual display Hz',
+                            [60, 90, 120, 144, 180, 240]),
+                        choices('phone', 'Phone Hz', [60, 90, 120, 144]),
+                        choices(
+                            'mbps', 'Video Mbps', [10, 20, 35, 50, 75, 100]),
+                        const Text(
+                            'Requests apply to this test only. Verify actual rates in the trace. Set the game cap separately.')
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(context, draft),
+                        child: const Text('Apply'))
+                  ]);
+            }));
+    if (mounted && result != null)
+      setState(() {
+        _rates = result;
+        if (_savedFormat case final base?) _format = _effective(base);
+      });
+  }
+
   late bool _useSurfaceView = defaultTargetPlatform == TargetPlatform.android;
   BenchmarkPacing _pacing = BenchmarkPacing.latest;
+  int _adaptiveLeadTenths = 11;
   bool _ultraLowLatency = false;
   bool _running = false, _measuring = false, _finishing = false;
   bool _capturePending = false;
@@ -47,8 +115,12 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   Map<String, Object?>? _report, _baseline;
   late Future<List<Map<String, Object?>>> _saved = BenchmarkReports.loadSaved();
 
-  int get _duration =>
-      60 * (_minutes == 0 ? int.tryParse(_customMinutes.text) ?? 0 : _minutes);
+  bool get _cyberpunk => _workload == 'cyberpunk';
+  int get _warmup => _cyberpunk ? 0 : _warmupSeconds;
+  int get _duration => _cyberpunk
+      ? 180
+      : 60 *
+          (_minutes == 0 ? int.tryParse(_customMinutes.text) ?? 0 : _minutes);
   bool get _validDuration => _duration >= 60 && _duration <= 3600;
 
   @override
@@ -68,7 +140,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     final baseline = await BenchmarkReports.loadBaseline();
     if (mounted && !_running && _report == null) {
       setState(() {
-        _format = format;
+        _savedFormat = format;
+        _format = format == null ? null : _effective(format);
         _baseline = baseline;
       });
     }
@@ -94,14 +167,20 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   void _onPlayer() {
     if (!_running || _finishing) return;
     final player = widget.player;
-    if (player.failure case final String failure) {
+    if (player.benchmarkComplete) {
+      unawaited(_finish());
+    } else if (player.failure case final String failure) {
       unawaited(_finish(error: failure, interrupted: true));
     } else if (player.firstFrame && !_measuring) {
       _timer?.cancel();
       setState(() => _measuring = true);
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
         setState(() => _elapsedSeconds = timer.tick);
-        if (timer.tick >= _warmupSeconds + _duration) unawaited(_finish());
+        if (timer.tick >= _warmup + _duration) {
+          unawaited(_finish(
+              error: _cyberpunk ? 'Cyberpunk did not finish in time.' : null,
+              interrupted: _cyberpunk));
+        }
       });
     } else {
       setState(() {});
@@ -121,11 +200,12 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       _capturePending = false;
     });
     _timer = Timer(
-        const Duration(seconds: 45),
+        Duration(seconds: _cyberpunk ? 120 : 45),
         () => unawaited(
             _finish(error: 'The test did not receive a video frame.')));
     try {
-      final format = await widget.loadFormat();
+      final saved = await widget.loadFormat();
+      final format = _effective(saved);
       if (!mounted || generation != _generation) return;
       final ready = _useSurfaceView ? Completer<int?>() : null;
       setState(() {
@@ -140,8 +220,11 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           widget.hostUuid, format.width, format.height,
           surfaceViewId: viewId,
           pacing: _pacing,
+          adaptiveLeadTenths:
+              _pacing == BenchmarkPacing.adaptive ? _adaptiveLeadTenths : null,
           ultraLowLatency: _ultraLowLatency,
           durationSeconds: _duration,
+          rates: _rates,
           workload: _workload);
     } on Object catch (error) {
       if (mounted && generation == _generation) {
@@ -183,6 +266,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
               },
               'renderer': _useSurfaceView ? 'SurfaceView' : 'Flutter texture',
               'requestedWorkload': _workload,
+              'benchmarkRates': _rates,
               'requestedDurationSeconds': _duration,
               'schema': 2,
               'status':
@@ -261,15 +345,17 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           if (_format case final StreamFormat format)
             Text('${format.dimensions} · ${format.videoQuality}'),
           const SizedBox(height: 12),
-          Text('Duration', style: Theme.of(context).textTheme.titleSmall),
-          Wrap(spacing: 8, children: [
-            for (final minutes in [1, 3, 5, 0])
-              ChoiceChip(
-                  label: Text(minutes == 0 ? 'Other' : '$minutes min'),
-                  selected: _minutes == minutes,
-                  onSelected: (_) => setState(() => _minutes = minutes)),
-          ]),
-          if (_minutes == 0)
+          if (!_cyberpunk)
+            Text('Duration', style: Theme.of(context).textTheme.titleSmall),
+          if (!_cyberpunk)
+            Wrap(spacing: 8, children: [
+              for (final minutes in [1, 3, 5, 0])
+                ChoiceChip(
+                    label: Text(minutes == 0 ? 'Other' : '$minutes min'),
+                    selected: _minutes == minutes,
+                    onSelected: (_) => setState(() => _minutes = minutes)),
+            ]),
+          if (!_cyberpunk && _minutes == 0)
             TextField(
               controller: _customMinutes,
               keyboardType: TextInputType.number,
@@ -288,14 +374,21 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
             initialValue: _workload,
             decoration: const InputDecoration(labelText: 'Workload'),
             items: [
-              for (final value in ['steady', 'dynamic', 'extreme'])
+              for (final value in ['steady', 'dynamic', 'extreme', 'cyberpunk'])
                 DropdownMenuItem(
                     value: value, child: Text(benchmarkTitle(value))),
             ],
             onChanged: (value) {
-              if (value != null) setState(() => _workload = value);
+              if (value != null)
+                setState(() {
+                  _workload = value;
+                  if (_savedFormat case final base?) _format = _effective(base);
+                });
             },
           ),
+          if (_cyberpunk)
+            const Text(
+                'One built-in benchmark pass. Uses the game’s saved graphics settings.'),
           const SizedBox(height: 12),
           if (defaultTargetPlatform == TargetPlatform.android)
             SegmentedButton<bool>(
@@ -318,6 +411,22 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
             onSelectionChanged: (value) =>
                 setState(() => _pacing = value.single),
           ),
+          if (_pacing == BenchmarkPacing.adaptive)
+            DropdownButtonFormField<int>(
+              initialValue: _adaptiveLeadTenths,
+              decoration: const InputDecoration(
+                  labelText: 'Adaptive presentation lead'),
+              items: [
+                for (final lead in [10, 11, 12])
+                  DropdownMenuItem(
+                      value: lead,
+                      child: Text(
+                          '${(lead / 10).toStringAsFixed(1)} display periods')),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _adaptiveLeadTenths = value);
+              },
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Ultra Low Latency'),
@@ -405,8 +514,14 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           report['transport'],
           benchmarkTitle(_workload),
           benchmarkTitle(_pacing.name),
+          if (report['adaptiveLeadTenths'] case final num lead)
+            '${(lead / 10).toStringAsFixed(1)} display periods',
           report['renderer'],
         ].whereType<String>().join(' · ')),
+        if (report['requestedWorkload'] == 'cyberpunk')
+          Text(report['sceneAligned'] == true
+              ? 'Estimated scene window · ${benchmarkValue(report['gameSceneSeconds'], 's', 1)} · ${benchmarkValue(report['gameAverageFps'], 'game FPS', 1)}'
+              : 'Full stream window · Connect the PC companion to estimate the Cyberpunk scene timing.'),
         const SizedBox(height: 12),
         BenchmarkSummaryCards(report: report),
         if (report['timelineJson'] case final String json) ...[
@@ -465,11 +580,14 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
                         ? 'Connecting to the PC'
                         : warming
                             ? 'Warming up'
-                            : '${benchmarkTime(measured)} / ${benchmarkTime(_duration)} / ${benchmarkTime(_duration - measured)} remaining'),
+                            : _cyberpunk
+                                ? '${benchmarkTime(measured)} · Waiting for Cyberpunk to finish'
+                                : '${benchmarkTime(measured)} / ${benchmarkTime(_duration)} / ${benchmarkTime(_duration - measured)} remaining'),
                 const SizedBox(height: 6),
                 LinearProgressIndicator(
                   semanticsLabel: 'Benchmark progress',
-                  value: _measuring ? measured / _duration : null,
+                  value:
+                      _measuring && !_cyberpunk ? measured / _duration : null,
                 ),
                 if (_measuring && !_finishing)
                   Text(workloadPhaseHint(_workload, _elapsedSeconds, _duration),
@@ -497,10 +615,19 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
 
   @override
   Widget build(BuildContext context) {
-    final measured = (_elapsedSeconds - _warmupSeconds).clamp(0, _duration);
-    final warming = _measuring && _elapsedSeconds < _warmupSeconds;
+    final measured = (_elapsedSeconds - _warmup).clamp(0, _duration);
+    final warming = _measuring && _elapsedSeconds < _warmup;
     return Scaffold(
-      appBar: AppBar(title: const Text('Stream Benchmark')),
+      appBar: AppBar(title: const Text('Stream Benchmark'), actions: [
+        if (!_running && _report == null)
+          IconButton(
+              tooltip: 'Benchmark rates',
+              onPressed: _editRates,
+              icon: Icon(_rates.isEmpty ? Icons.tune : Icons.tune_rounded,
+                  color: _rates.isEmpty
+                      ? null
+                      : Theme.of(context).colorScheme.primary))
+      ]),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: _running

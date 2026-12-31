@@ -1677,7 +1677,7 @@ namespace platf::dxgi {
     if (complete_img(d3d_img.get(), false) == 0) {
       texture_lock_helper lock_helper(d3d_img->capture_mutex.get());
       if (lock_helper.lock()) {
-        device_ctx->CopyResource(d3d_img->capture_texture.get(), src.get());
+        dup.copy_texture(device_ctx.get(), d3d_img->capture_texture.get(), src.get());
       } else {
         BOOST_LOG(error) << "Failed to lock capture texture";
         return capture_e::error;
@@ -1688,6 +1688,7 @@ namespace platf::dxgi {
     img_out = img;
     if (img_out) {
       img_out->frame_timestamp = frame_timestamp;
+      img_out->capture_sample = dup.consumed_sample();
     }
 
     return capture_e::ok;

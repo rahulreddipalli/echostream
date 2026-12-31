@@ -102,20 +102,25 @@ bool validIPv4(String input) {
 class OriginHost {
   final String uuid, name, address, state;
   final bool saved, paired, canWake;
+  final bool? echoStreamHost;
   const OriginHost({required this.uuid, required this.name, required this.address,
-    required this.state, required this.saved, required this.paired, required this.canWake});
+    required this.state, required this.saved, required this.paired, required this.canWake,
+    this.echoStreamHost});
   factory OriginHost.fromJson(Map<String, dynamic> j) => OriginHost(
     uuid: j['uuid'] as String, name: j['name'] as String,
     address: j['address'] as String? ?? '', state: j['state'] as String? ?? 'unknown',
-    saved: j['saved'] == true, paired: j['paired'] == true, canWake: j['canWake'] == true);
+    saved: j['saved'] == true, paired: j['paired'] == true, canWake: j['canWake'] == true,
+    echoStreamHost: j['echoStreamHost'] as bool?);
   bool get online => state == 'online';
   String get connectionLabel => online ? 'Online'
     : state == 'offline' ? 'Offline' : 'Checking…';
   OriginHost get lastKnown => OriginHost(uuid: uuid, name: name, address: address,
-    state: 'unknown', saved: saved, paired: false, canWake: canWake);
+    state: 'unknown', saved: saved, paired: false, canWake: canWake,
+    echoStreamHost: echoStreamHost);
   Map<String, dynamic> toJson() => {
     'uuid': uuid, 'name': name, 'address': address, 'state': state,
     'saved': saved, 'paired': paired, 'canWake': canWake,
+    if (echoStreamHost != null) 'echoStreamHost': echoStreamHost,
   };
 }
 
@@ -156,7 +161,7 @@ class OriginSnapshot {
       uri.port < 1 || uri.port > 65535 || s.contains(RegExp(r'\s'))) {
     throw const FormatException('Enter a host name or IP, optionally with :port.');
   }
-  return (host: uri.host, port: uri.hasPort ? uri.port : 47989);
+  return (host: uri.host, port: uri.hasPort ? uri.port : 48189);
 }
 
 /// Identity reported by the embedded player while its streaming session is live.

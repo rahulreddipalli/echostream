@@ -130,6 +130,16 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendUtf8Text(JNIEnv *env, jclass claz
     (*env)->ReleaseStringUTFChars(env, text, utf8Text);
 }
 
+extern bool EchoExportReceipts(const char *path);
+JNIEXPORT jboolean JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_exportReceipts(JNIEnv *env, jclass clazz, jstring file) {
+    const char *path = (*env)->GetStringUTFChars(env, file, NULL);
+    if (!path) return JNI_FALSE;
+    bool ok = EchoExportReceipts(path);
+    (*env)->ReleaseStringUTFChars(env, file, path);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 extern void EchoSetVideoTraceEnabled(bool enabled);
 extern void EchoSetBenchmarkNetworkEnabled(bool enabled);
 extern bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,

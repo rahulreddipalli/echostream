@@ -9,6 +9,7 @@ import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.util.AtomicFile;
@@ -165,7 +166,7 @@ final class EchoEmbeddedStream {
                     files.add(summary);
                 } else if (json == null && runId != null && runId.matches("[0-9]{1,19}")) {
                     File directory = activity.getExternalFilesDir("performance");
-                    if (directory != null) for (String suffix : new String[]{".csv", "-clock.csv", "-network.csv", "-presentation.json"}) {
+                    if (directory != null) for (String suffix : new String[]{".csv", "-clock.csv", "-network.csv", "-rx.bin", "-presentation.json"}) {
                         File file = new File(directory, "android-" + runId + suffix);
                         if (file.isFile()) files.add(file);
                     }
@@ -215,9 +216,11 @@ final class EchoEmbeddedStream {
                             report = new HashMap<>();
                             JSONObject timeline = capture.optJSONObject("timeline");
                             if (timeline != null) report.put("timelineJson", timeline.toString());
+                            if (capture.has("sceneAligned")) report.put("sceneAligned", capture.optBoolean("sceneAligned"));
                             for (String key : new String[]{"presentedFps", "presentationIntervalP99", "freezeCount",
                                     "worstFreezeMs", "presentationCoverage", "workloadVersion", "workloadSeed",
-                                    "observedFreezes", "interruptionMs", "repeatedRefreshesLow", "repeatedRefreshesHigh"}) {
+                                    "observedFreezes", "interruptionMs", "repeatedRefreshesLow", "repeatedRefreshesHigh",
+                                    "gameSceneSeconds", "gameAverageFps"}) {
                                 double value = capture.optDouble(key);
                                 if (Double.isFinite(value)) report.put(key, value);
                             }
@@ -318,7 +321,7 @@ final class EchoEmbeddedStream {
         if (session != current || closed) return;
         if (current.nativeView != null) current.surface = current.nativeView.view.getHolder().getSurface();
         boolean benchmark = current.benchmark;
-        hosts.resolveEmbeddedTarget(uuid, benchmark, (target, failure) -> {
+        hosts.resolveEmbeddedTarget(uuid, benchmark, current.cyberpunkBenchmark(), (target, failure) -> {
             if (session != current || closed) {
                 if (target != null) target.status.cancelEchoRequests();
                 return;
@@ -473,7 +476,7 @@ final class EchoEmbeddedStream {
         previous.clearRefreshRateRequest();
         if (previous.trace != null && previous.benchmarkStartNs > 0) {
             long end = System.nanoTime();
-            if (previous.benchmark) end = Math.min(end,
+            if (previous.benchmark && !previous.cyberpunkBenchmark()) end = Math.min(end,
                     previous.benchmarkStartNs + TimeUnit.SECONDS.toNanos(previous.benchmarkDuration));
             previous.trace.benchmarkWindow(previous.benchmarkStartNs, end, previous.nativeView != null);
         }
@@ -484,7 +487,15 @@ final class EchoEmbeddedStream {
             try {
                 if (previous.target != null) previous.target.status.cancelEchoRequests();
                 if (previous.connection != null) previous.connection.stop();
+                if (previous.cyberpunkBenchmark() && previous.target != null) {
+                    try {
+                        previous.target.status.quitApp(previous.target.benchmarkApp.getAppUUID(), false);
+                    } catch (Exception error) {
+                        android.util.Log.w("EchoStream", "Could not confirm Cyberpunk stopped", error);
+                    }
+                }
             } finally {
+                previous.releaseWifiLock();
                 if (previous.trace != null) {
                     MoonBridge.setPerformanceTrace(null);
                     File directory = activity.getExternalFilesDir("performance");
@@ -539,15 +550,23 @@ final class EchoEmbeddedStream {
         final EchoPerformanceTrace trace;
         final boolean trace1080p60;
         final boolean benchmark;
+        final int hostHz, phoneHz, testFps, testMbps;
+
+        private int rate(Map<String, Integer> values, String key, int min, int max) {
+            Integer value = values == null ? null : values.get(key);
+            return value != null && value >= min && value <= max ? value : 0;
+        }
         final String benchmarkPacing;
         final boolean benchmarkUltraLowLatency;
         final int benchmarkDuration;
         final String benchmarkWorkload;
+        final Integer callAdaptiveLead;
         boolean addedKeepScreenOn;
         private DisplayManager displayManager;
         private float previousWindowRefreshRate;
         private float requestedRefreshRate = -1;
         private float streamFps;
+        private boolean adaptivePacing;
         private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
             @Override public void onDisplayAdded(int displayId) { updateRefreshRateRequest(); }
             @Override public void onDisplayRemoved(int displayId) { updateRefreshRateRequest(); }
@@ -561,6 +580,7 @@ final class EchoEmbeddedStream {
                 main, this::pressGameKey, this::releaseGameKey, this::toggleControllerOverlay);
         EchoHostBridge.EmbeddedTarget target;
         NvConnection connection;
+        private WifiManager.WifiLock wifiLock;
         MediaCodecDecoderRenderer decoder;
         ControllerHandler controller;
         KeyboardTranslator keyboard;
@@ -578,11 +598,18 @@ final class EchoEmbeddedStream {
             trace = traceEnabled ? new EchoPerformanceTrace() : null;
             this.trace1080p60 = trace1080p60;
             this.benchmark = benchmark;
+            Map<String, Integer> rates = benchmark ? call.argument("benchmarkRates") : null;
+            hostHz = rate(rates, "host", 24, 480);
+            phoneHz = rate(rates, "phone", 24, 480);
+            testFps = rate(rates, "fps", 24, 240);
+            testMbps = rate(rates, "mbps", 1, 150);
+            callAdaptiveLead = call.argument("benchmarkAdaptiveLead");
             benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
             Integer duration = call.argument("benchmarkDurationSeconds");
             benchmarkDuration = duration == null ? 300 : Math.max(10, Math.min(3600, duration));
             String workload = call.argument("benchmarkWorkload");
-            benchmarkWorkload = "steady".equals(workload) || "extreme".equals(workload) ? workload : "dynamic";
+            benchmarkWorkload = "steady".equals(workload) || "extreme".equals(workload) ||
+                    "cyberpunk".equals(workload) ? workload : "dynamic";
             String requestedPacing = call.argument("benchmarkPacing");
             if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing))) {
                 benchmarkPacing = requestedPacing;
@@ -615,14 +642,22 @@ final class EchoEmbeddedStream {
             }
         }
 
+        boolean cyberpunkBenchmark() {
+            return benchmark && "cyberpunk".equals(benchmarkWorkload);
+        }
+
         void start(EchoHostBridge.EmbeddedTarget target, String name) {
             this.target = target;
             SharedPreferences values = profile == null
                     ? PreferenceManager.getDefaultSharedPreferences(activity)
                     : EchoGameProfile.editor(activity, profile);
             PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity, values);
-            if (trace1080p60) prefs.fps = 60;
+            if (trace1080p60 || cyberpunkBenchmark()) prefs.fps = 60;
             if (benchmark) {
+                if (testFps > 0) prefs.fps = testFps;
+                if (testMbps > 0) prefs.bitrate = prefs.meteredBitrate = testMbps * 1000;
+                Integer lead = callAdaptiveLead;
+                if (lead != null && lead >= 10 && lead <= 12) prefs.adaptiveLeadTenths = lead;
                 prefs.enablePerfOverlay = false;
                 switch (benchmarkPacing) {
                     case "adaptive":
@@ -639,6 +674,7 @@ final class EchoEmbeddedStream {
             }
             if (trace != null) trace.configure(width, height, prefs.fps);
             streamFps = prefs.fps;
+            adaptivePacing = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
             previousWindowRefreshRate = activity.getWindow().getAttributes().preferredRefreshRate;
             displayManager = activity.getSystemService(DisplayManager.class);
             if (displayManager != null) displayManager.registerDisplayListener(displayListener, main);
@@ -659,6 +695,8 @@ final class EchoEmbeddedStream {
             if (benchmark) {
                 trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
                         benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
+                trace.setAdaptiveLead(prefs.adaptiveLeadTenths);
+                trace.setDisplayRequests(hostHz, phoneHz);
                 recordBenchmarkContext(connectivity);
             }
             decoder = new MediaCodecDecoderRenderer(activity, prefs,
@@ -673,7 +711,8 @@ final class EchoEmbeddedStream {
                 if (session != this) return;
                 firstFrame = true;
                 if (trace != null) {
-                    benchmarkStartNs = System.nanoTime() + (benchmark ? TimeUnit.SECONDS.toNanos(5) : 0);
+                    benchmarkStartNs = System.nanoTime() + (benchmark && !cyberpunkBenchmark() ?
+                            TimeUnit.SECONDS.toNanos(5) : 0);
                     if (benchmark) trace.markBenchmarkStart(benchmarkStartNs);
                 }
                 event("frame", null);
@@ -694,6 +733,7 @@ final class EchoEmbeddedStream {
             StreamConfiguration config = new StreamConfiguration.Builder()
                     .setApp(benchmark ? target.benchmarkApp : new NvApp(name, appUuid, appId, false))
                     .setEchoBenchmark(benchmark ? benchmarkWorkload : "", benchmarkDuration)
+                    .setBenchmarkDisplayHz(hostHz)
                     .setResolution(width, height)
                     .setVirtualDisplay(target.virtualDisplay && !resumeOnly)
                     .setLaunchRefreshRate(prefs.fps)
@@ -723,7 +763,34 @@ final class EchoEmbeddedStream {
             keyboard = new KeyboardTranslator(prefs);
             if (trace != null) MoonBridge.setPerformanceTrace(trace);
             if (benchmark) MoonBridge.setBenchmarkNetworkEnabled(true);
+            acquireWifiLock();
             connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx), decoder, this);
+        }
+
+        private void acquireWifiLock() {
+            if (wifiLock != null) return;
+            WifiManager wifi = activity.getApplicationContext().getSystemService(WifiManager.class);
+            if (wifi == null) return;
+            int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            try {
+                WifiManager.WifiLock lock = wifi.createWifiLock(mode, "EchoStream:Video");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+                wifiLock = lock;
+            } catch (SecurityException error) {
+                android.util.Log.w("EchoStream", "Wi-Fi lock unavailable", error);
+            }
+        }
+
+        private void releaseWifiLock() {
+            WifiManager.WifiLock lock = wifiLock;
+            wifiLock = null;
+            try {
+                if (lock != null && lock.isHeld()) lock.release();
+            } catch (SecurityException error) {
+                android.util.Log.w("EchoStream", "Could not release Wi-Fi lock", error);
+            }
         }
 
         private void recordBenchmarkContext(ConnectivityManager connectivity) {
@@ -775,16 +842,21 @@ final class EchoEmbeddedStream {
             if (display == null) return;
             Display.Mode activeMode = display.getMode();
             float supportedRate = 0;
+            float doubleRate = 0;
             for (Display.Mode mode : display.getSupportedModes()) {
                 if (mode.getPhysicalWidth() != activeMode.getPhysicalWidth() ||
                         mode.getPhysicalHeight() != activeMode.getPhysicalHeight()) continue;
                 float rate = mode.getRefreshRate();
+                if (adaptivePacing && Math.abs(rate - 2 * streamFps) <= 0.004f * streamFps) {
+                    doubleRate = Math.max(doubleRate, rate);
+                }
                 // API 34+ accepts intermediate rates even when they have no physical mode.
                 if (Build.VERSION.SDK_INT >= 34 || rate <= streamFps) {
                     supportedRate = Math.max(supportedRate, rate);
                 }
             }
-            float rate = Math.min(streamFps, supportedRate);
+            // Only change the local display request. The negotiated video FPS stays fixed.
+            float rate = phoneHz > 0 ? phoneHz : doubleRate > 0 ? doubleRate : Math.min(streamFps, supportedRate);
             if (requestedRefreshRate == rate) {
                 if (benchmark) recordBenchmarkContext(activity.getSystemService(ConnectivityManager.class));
                 return;
@@ -1123,6 +1195,25 @@ final class EchoEmbeddedStream {
             });
         }
         @Override public void connectionTerminated(int errorCode) {
+            if (cyberpunkBenchmark() && benchmarkStartNs > 0 && !network.isShutdown()) {
+                network.execute(() -> {
+                    boolean success = false;
+                    try {
+                        success = "complete".equals(target.status.getCyberpunkBenchmarkResult(
+                                target.status.getEchoServerInfo()));
+                    } catch (Exception error) {
+                        android.util.Log.w("EchoStream", "Could not verify Cyberpunk benchmark completion", error);
+                    }
+                    final boolean completed = success;
+                    main.post(() -> {
+                        if (session != this) return;
+                        if (completed) {
+                            event("benchmarkComplete", null);
+                        } else fail("Cyberpunk closed before benchmark completion could be verified.");
+                    });
+                });
+                return;
+            }
             fail(errorCode == 0 ? null : "The stream disconnected (" + errorCode + ").");
         }
         @Override public void connectionStatusUpdate(int status) {}

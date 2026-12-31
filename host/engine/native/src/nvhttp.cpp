@@ -46,6 +46,7 @@
   #include "platform/windows/echo_game.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/virtual_display.h"
+  #include <shlobj.h>
 #endif
 
 using namespace std::literals;
@@ -403,7 +404,12 @@ namespace nvhttp {
     launch_session->id = ++session_id_counter;
     if (echostream_host::managed) {
       const auto workload = get_arg(args, "echoBenchmarkWorkload", "dynamic");
-      if (workload == "steady" || workload == "extreme") launch_session->benchmark_workload = workload;
+      if (workload == "steady" || workload == "extreme" || workload == "cyberpunk") launch_session->benchmark_workload = workload;
+      const auto hz = get_arg(args, "echoBenchmarkDisplayHz", "0");
+      if (!hz.empty() && hz.size() <= 3 && hz.find_first_not_of("0123456789") == std::string::npos) {
+        const int rate = std::stoi(hz);
+        if (rate >= 24 && rate <= 480) launch_session->benchmark_display_hz = rate;
+      }
       const auto duration = get_arg(args, "echoBenchmarkDuration", "300");
       if (duration.size() <= 4 && !duration.empty() && duration.find_first_not_of("0123456789") == std::string::npos) {
         launch_session->benchmark_duration = std::clamp(std::stoi(duration), 10, 3600);
@@ -954,6 +960,34 @@ namespace nvhttp {
   static std::chrono::steady_clock::time_point pending_echo_audio_expires;
   static echostream_host::window_target echo_focus_target;
   static std::string echo_focus_owner;
+  static std::string cyberpunk_benchmark_owner;
+  static std::string cyberpunk_benchmark_result;
+  static fs::file_time_type cyberpunk_benchmark_started;
+
+  static void check_cyberpunk_result() {
+    if (cyberpunk_benchmark_owner.empty() || !cyberpunk_benchmark_result.empty()) return;
+    wchar_t documents[MAX_PATH] {};
+    if (SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, documents) != S_OK) return;
+    const auto results = fs::path {documents} / "CD Projekt Red" / "Cyberpunk 2077" / "benchmarkResults";
+    std::error_code ec;
+    for (fs::directory_iterator entry {results, ec}, finish; !ec && entry != finish; entry.increment(ec)) {
+      const auto summary = entry->path() / "summary.json";
+      std::error_code file_error;
+      if (fs::last_write_time(summary, file_error) < cyberpunk_benchmark_started || file_error ||
+          !fs::is_regular_file(entry->path() / "frames.csv", file_error)) continue;
+      if (fs::file_size(summary, file_error) > 65536 || file_error) continue;
+      try {
+        pt::ptree report;
+        pt::read_json(summary.string(), report);
+        if (report.get("RootType", ""s) == "worldBenchmarkSummary" && report.get("Data.time", 0.0) > 0) {
+          cyberpunk_benchmark_result = "complete";
+          return;
+        }
+      } catch (const std::exception &) {
+        // The exporter can still be writing the result. A later poll can retry.
+      }
+    }
+  }
 
   void reap_managed_virtual_game() {
     std::unique_lock lock {echostream_host::catalog_mutex, std::try_to_lock};
@@ -964,6 +998,7 @@ namespace nvhttp {
     if (!proc::proc.virtual_display || !echo_game ||
         echo_game->uuid != proc::proc.get_running_app_uuid()) return;
     if (!echo_game->finished() && !echo_game->startup_expired()) return;
+    check_cyberpunk_result();
     rtsp_stream::terminate_sessions();
     proc::proc.terminate();
     echo_game.reset();
@@ -1056,6 +1091,7 @@ namespace nvhttp {
     tree.put("root.appversion", VERSION);
     tree.put("root.GfeVersion", GFE_VERSION);
     if (echostream_host::managed) {
+      tree.put("root.EchostreamHost", 1);
       const auto password = std::getenv("ECHOSTREAM_PAIRING_PASSWORD");
       tree.put("root.EchostreamPasswordPairing", password && *password ? 1 : 0);
     }
@@ -1159,6 +1195,7 @@ namespace nvhttp {
         // every tracked game process exits. Clear it before reporting status.
         if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid() &&
             echo_game->finished()) {
+          check_cyberpunk_result();
           if (proc::proc.virtual_display) rtsp_stream::terminate_sessions();
           proc::proc.terminate();
           echo_game.reset();
@@ -1172,6 +1209,13 @@ namespace nvhttp {
         tree.put("root.EchostreamGameReady", current_appid > 0 &&
           echo_game_ready(proc::proc.get_running_app_uuid()) ? 1 : 0);
         auto client = get_verified_cert(request);
+        if (client && !!(client->perm & PERM::launch)) {
+          tree.put("root.EchostreamCyberpunkBenchmark", 1);
+          if (client->uuid == cyberpunk_benchmark_owner) {
+            check_cyberpunk_result();
+            tree.put("root.EchostreamCyberpunkResult", cyberpunk_benchmark_result);
+          }
+        }
         if (current_appid > 0 && client && client->uuid == echo_focus_owner &&
             !!(client->perm & PERM::launch) && rtsp_stream::session_count() > 0) {
           const auto window = echo_game_window();
@@ -1608,21 +1652,51 @@ namespace nvhttp {
           return;
         }
 #ifdef _WIN32
+        auto launch_app = *app_iter;
         if (echostream_host::managed) {
+          if (launch_app.echo_benchmark && launch_session->benchmark_workload == "cyberpunk") {
+            const auto game = std::find_if(apps.begin(), apps.end(), [](const auto &entry) {
+              return entry.steam_app_id == "1091500";
+            });
+            std::error_code ec;
+            const auto exe = game == apps.end() ? fs::path {} :
+              fs::u8path(game->echo_install_dir) / "bin" / "x64" / "Cyberpunk2077.exe";
+            if (exe.empty() || !fs::is_regular_file(exe, ec)) {
+              tree.put("root.<xmlattr>.status_code", 404);
+              tree.put("root.<xmlattr>.status_message", "Cyberpunk 2077 is missing from the Steam catalog. Install it and rescan.");
+              tree.put("root.gamesession", 0);
+              return;
+            }
+            const auto utf8 = exe.u8string();
+            launch_app.echo_executable.assign(utf8.begin(), utf8.end());
+            launch_app.echo_install_dir = game->echo_install_dir;
+            launch_app.cmd = '"' + launch_app.echo_executable + "\" --launcher-skip -benchmark";
+            launch_app.working_dir = platf::to_utf8(exe.parent_path().native());
+            cyberpunk_benchmark_owner = named_cert_p->uuid;
+            cyberpunk_benchmark_result.clear();
+            cyberpunk_benchmark_started = fs::file_time_type::clock::now();
+          } else {
+            cyberpunk_benchmark_owner.clear();
+            cyberpunk_benchmark_result.clear();
+          }
           echo_game = std::make_shared<echostream_host::game_launch>(
-            app_iter->uuid, app_iter->steam_app_id,
-            app_iter->echo_install_dir, app_iter->echo_executable);
+            launch_app.uuid, launch_app.steam_app_id,
+            launch_app.echo_install_dir, launch_app.echo_executable);
           pending_echo_audio = {};
           if (no_active_sessions && !host_audio) {
             pending_echo_audio = audio::prepare_virtual_sink(launch_session->surround_info & 0xffff);
             pending_echo_audio_expires = std::chrono::steady_clock::now() + 2min;
           }
         }
-#endif
+        auto err = proc::proc.execute(launch_app, launch_session);
+#else
         auto err = proc::proc.execute(*app_iter, launch_session);
+#endif
         if (err) {
 #ifdef _WIN32
           if (echostream_host::managed) {
+            cyberpunk_benchmark_owner.clear();
+            cyberpunk_benchmark_result.clear();
             echo_game.reset();
             pending_echo_audio = {};
           }
@@ -1848,6 +1922,19 @@ namespace nvhttp {
       };
       if (!expected.empty() && !running_uuid.empty() && expected != running_uuid) {
         reject_close(412, "The active game changed.");
+        return;
+      }
+      if (running_uuid == proc::echo_benchmark_uuid && expected == running_uuid &&
+          named_cert_p->uuid == cyberpunk_benchmark_owner) {
+        check_cyberpunk_result();
+        if (cyberpunk_benchmark_result.empty()) cyberpunk_benchmark_result = "cancelled";
+        rtsp_stream::terminate_sessions();
+        proc::proc.terminate();
+        echo_game.reset();
+        pending_echo_audio = {};
+        display_device::revert_configuration();
+        tree.put("root.cancel", 1);
+        tree.put("root.<xmlattr>.status_code", 200);
         return;
       }
       if (!running_uuid.empty()) {

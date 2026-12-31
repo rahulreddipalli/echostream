@@ -240,6 +240,7 @@ namespace platf::dxgi {
       platf::capture_e status = capture_e::ok;
       std::shared_ptr<img_t> img_out;
 
+      std::chrono::steady_clock::time_point requested_wake {}, actual_wake {};
       // Try to continue frame pacing group, snapshot() is called with zero timeout after waiting for client frame interval
       if (frame_pacing_group_start) {
         const uint32_t seconds = (uint64_t) frame_pacing_group_frames * client_frame_rate_adjusted.Denominator / client_frame_rate_adjusted.Numerator;
@@ -255,7 +256,9 @@ namespace platf::dxgi {
           frame_pacing_group_frames = 0;
           status = capture_e::timeout;
         } else {
+          requested_wake = sleep_target;
           timer->sleep_for(sleep_period);
+          actual_wake = std::chrono::steady_clock::now();
           sleep_overshoot_logger.first_point(sleep_target);
           sleep_overshoot_logger.second_point_now_and_log();
 
@@ -316,6 +319,10 @@ namespace platf::dxgi {
           }
           break;
         case platf::capture_e::ok:
+          if (img_out && img_out->capture_sample.sequence) {
+            img_out->capture_sample.target = requested_wake;
+            img_out->capture_sample.wake = actual_wake;
+          }
           if (!push_captured_image_cb(std::move(img_out), true)) {
             return capture_e::ok;
           }

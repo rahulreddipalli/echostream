@@ -51,6 +51,7 @@ namespace video {
     int encodingFramerate; // Requested display framerate
     bool input_only;
     echostream_host::window_target capture_window;
+    bool echo_benchmark = false;
   };
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type);

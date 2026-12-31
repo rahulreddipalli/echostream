@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="echo_adaptive_lead_title">Adaptive presentation lead</string>
+    <string name="echo_adaptive_lead_summary">Minimum time before the target refresh in Adaptive mode. Changes apply on the next stream.</string>
+    <string-array name="echo_adaptive_lead_labels">
+        <item>1.0 display periods</item>
+        <item>1.1 display periods</item>
+        <item>1.2 display periods</item>
+    </string-array>
+    <string-array name="echo_adaptive_lead_values" translatable="false">
+        <item>10</item>
+        <item>11</item>
+        <item>12</item>
+    </string-array>
+</resources>
