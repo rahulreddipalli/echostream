@@ -2,6 +2,8 @@
 
 The goal is smooth, low-latency game streaming without per-game tuning. Start with Windows and Android. Keep normal pairing, pinned read-only host access and existing decoders intact. Changes to pacing, capture policy and network behaviour require a separate review after the measurement milestones. Keep opt-in hardware controls out of this work.
 
+See the [Fold 5 M1 and M2 measurement checkpoint](fold5-m1-m2.md) for tested profiles, anomalies and follow-up.
+
 ## Success criteria
 
 Use callback arrival as the first causal Windows observation. On the Fold test rig the WGC SystemRelativeTime timestamp could be later than arrival. Preserve it as a separate display-grid reference.
