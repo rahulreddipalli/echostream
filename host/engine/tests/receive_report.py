@@ -230,6 +230,7 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
         "deadline_slack_at_output": signed(output, deadline),
         "deadline_slack_at_release": signed(release, deadline),
         "selected_lead": signed(release, predicted),
+        "platform_lead": signed(deadline, predicted),
         "presentation_error": signed(predicted, shown),
         "later_slots": sum(values[24].values()),
         "uniform_percent": 100 * uniform / len(gaps) if gaps else None,

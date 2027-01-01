@@ -390,7 +390,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.activity = activity;
         this.prefs = prefs;
         this.adaptiveFramePacer = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE
-                ? new AdaptiveFramePacer(prefs.adaptiveLeadTenths, prefs.fps) : null;
+                ? new AdaptiveFramePacer(prefs.adaptiveLeadTenths, prefs.fps,
+                        prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor) : null;
         this.crashListener = crashListener;
         this.consecutiveCrashCount = consecutiveCrashCount;
         this.glRenderer = glRenderer;

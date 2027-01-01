@@ -56,6 +56,7 @@ public final class EchoPerformanceTrace {
     private boolean surfaceView;
     private String benchmarkPacing;
     private int adaptiveLead;
+    private String adaptivePolicy = "floor";
 
     private int hostHz, phoneHz;
     public void setDisplayRequests(int host, int phone) {
@@ -63,8 +64,9 @@ public final class EchoPerformanceTrace {
         phoneHz = phone;
     }
 
-    public void setAdaptiveLead(int tenths) {
-        adaptiveLead = tenths;
+    public void setAdaptiveLead(int hundredths, boolean floor) {
+        adaptiveLead = hundredths;
+        adaptivePolicy = hundredths == 0 ? "immediate" : floor ? "floor" : "direct";
     }
     private boolean benchmarkUltraLowLatency;
     private volatile Boolean qtiLowLatencyHint;
@@ -380,7 +382,9 @@ public final class EchoPerformanceTrace {
                             ",ultra_low_latency=" + benchmarkUltraLowLatency +
                             ",requested_workload=" + workload + ",duration_seconds=" + durationSeconds +
                             ",requested_host_hz=" + hostHz + ",requested_phone_hz=" + phoneHz +
-                            ("adaptive".equals(benchmarkPacing) ? ",adaptive_lead_tenths=" + adaptiveLead : "") +
+                            ("adaptive".equals(benchmarkPacing) ? ",adaptive_lead_hundredths=" + adaptiveLead +
+                                    ",adaptive_lead_policy=" + adaptivePolicy +
+                                    (adaptiveLead % 10 == 0 ? ",adaptive_lead_tenths=" + adaptiveLead / 10 : "") : "") +
                             ",configured_bitrate_kbps=" + configuredBitrate +
                             ",balanced_submissions=" + balancedSubmissions.get() : "") +
                     (benchmarkPacing != null && qtiLowLatencyHint != null ?
@@ -514,7 +518,11 @@ public final class EchoPerformanceTrace {
         report.put("telemetryDrops", dropped.get());
         if (benchmarkPacing != null) {
             report.put("pacing", benchmarkPacing);
-            if ("adaptive".equals(benchmarkPacing)) report.put("adaptiveLeadTenths", adaptiveLead);
+            if ("adaptive".equals(benchmarkPacing)) {
+                report.put("adaptiveLeadHundredths", adaptiveLead);
+                report.put("adaptiveLeadPolicy", adaptivePolicy);
+                if (adaptiveLead % 10 == 0) report.put("adaptiveLeadTenths", adaptiveLead / 10);
+            }
             report.put("ultraLowLatency", benchmarkUltraLowLatency);
             if (qtiLowLatencyHint != null) report.put("qtiLowLatencyHint", qtiLowLatencyHint);
             report.put("workload", workload);

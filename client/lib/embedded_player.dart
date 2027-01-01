@@ -82,7 +82,8 @@ class EmbeddedPlayer extends ChangeNotifier {
           {int? surfaceViewId,
           BenchmarkPacing pacing = BenchmarkPacing.latest,
           bool ultraLowLatency = false,
-          int? adaptiveLeadTenths,
+          int? adaptiveLeadHundredths,
+          bool adaptiveDeadlineFloor = true,
           int durationSeconds = 300,
           Map<String, int> rates = const {},
           String workload = 'dynamic'}) =>
@@ -96,8 +97,10 @@ class EmbeddedPlayer extends ChangeNotifier {
         'benchmarkRates': rates,
         'benchmarkPacing': pacing.name,
         'benchmarkUltraLowLatency': ultraLowLatency,
-        if (adaptiveLeadTenths != null)
-          'benchmarkAdaptiveLead': adaptiveLeadTenths,
+        if (adaptiveLeadHundredths != null) ...{
+          'benchmarkAdaptiveLeadHundredths': adaptiveLeadHundredths,
+          'benchmarkDeadlineFloor': adaptiveDeadlineFloor,
+        },
         'benchmarkDurationSeconds': durationSeconds,
         'benchmarkWorkload': workload,
         if (surfaceViewId != null) 'surfaceViewId': surfaceViewId,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../lib/benchmark_reports.dart';
 import '../lib/embedded_player.dart';
 import '../lib/demo_session.dart' show StreamFormat;
 import '../lib/stream_benchmark.dart';
@@ -13,6 +14,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
   String? workloadMode;
   BenchmarkPacing? requestedPacing;
   int? requestedLead;
+  bool? requestedFloor;
   bool? requestedUltraLowLatency;
   Map<String, Object?>? presentationCapture;
   final live = ValueNotifier<Map<String, Object?>?>(null);
@@ -42,7 +44,8 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
       {int? surfaceViewId,
       BenchmarkPacing pacing = BenchmarkPacing.latest,
       bool ultraLowLatency = false,
-      int? adaptiveLeadTenths,
+      int? adaptiveLeadHundredths,
+      bool adaptiveDeadlineFloor = true,
       int durationSeconds = 300,
       Map<String, int> rates = const {},
       String workload = 'dynamic'}) async {
@@ -52,7 +55,8 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
     expect(hostUuid, 'paired-pc');
     expect((width, height), (1280, 720));
     requestedPacing = pacing;
-    requestedLead = adaptiveLeadTenths;
+    requestedLead = adaptiveLeadHundredths;
+    requestedFloor = adaptiveDeadlineFloor;
     requestedUltraLowLatency = ultraLowLatency;
     texture = 1;
     firstFrame = true;
@@ -99,6 +103,18 @@ Future<void> _open(WidgetTester tester, _BenchmarkPlayer player) async {
 }
 
 void main() {
+  test('saved reports separate lead policies and accept older tenths', () {
+    const old = {'adaptiveLeadTenths': 11};
+    const floor = {'adaptiveLeadHundredths': 50, 'adaptiveLeadPolicy': 'floor'};
+    const direct = {'adaptiveLeadHundredths': 50, 'adaptiveLeadPolicy': 'direct'};
+    expect(BenchmarkReports.differences(old, {'adaptiveLeadHundredths': 110}),
+        isEmpty);
+    expect(BenchmarkReports.differences(floor, direct),
+        ['Adaptive presentation lead']);
+    expect(BenchmarkReports.differences(old, {'adaptiveLeadHundredths': 0}),
+        ['Adaptive presentation lead']);
+  });
+
   testWidgets('Default five minute run shows matching compositor results',
       (tester) async {
     final player = _BenchmarkPlayer();
@@ -195,13 +211,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('1.1 display periods'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('1.0 display periods').last);
+    await tester.tap(find.text('0.75 display periods').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start test'));
     await tester.pump();
     expect(player.workloadMode, 'cyberpunk');
-    expect(player.overrides, {'fps': 90, 'host': 180, 'phone': 120, 'mbps': 35});
-    expect(player.requestedLead, 10);
+    expect(
+        player.overrides, {'fps': 90, 'host': 180, 'phone': 120, 'mbps': 35});
+    expect(player.requestedLead, 75);
+    expect(player.requestedFloor, isFalse);
     expect(find.text('Warming up'), findsNothing);
     await tester.pump(const Duration(seconds: 70));
     expect(player.finishes, 0);

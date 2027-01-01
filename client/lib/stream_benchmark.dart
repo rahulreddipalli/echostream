@@ -103,7 +103,25 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
 
   late bool _useSurfaceView = defaultTargetPlatform == TargetPlatform.android;
   BenchmarkPacing _pacing = BenchmarkPacing.latest;
-  int _adaptiveLeadTenths = 11;
+  static const _leads = [
+    (0, false),
+    (50, false),
+    (60, false),
+    (75, false),
+    (90, false),
+    (100, true),
+    (110, true),
+    (120, true),
+    (50, true),
+  ];
+  (int, bool) _adaptiveLead = (110, true);
+
+  String _leadLabel(int lead, bool floor) {
+    if (lead == 0) return 'Immediate release';
+    final value = (lead / 100).toStringAsFixed(lead % 10 == 0 ? 1 : 2);
+    return '$value display periods${floor && lead < 100 ? ' (deadline floor)' : ''}';
+  }
+
   bool _ultraLowLatency = false;
   bool _running = false, _measuring = false, _finishing = false;
   bool _capturePending = false;
@@ -220,8 +238,9 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           widget.hostUuid, format.width, format.height,
           surfaceViewId: viewId,
           pacing: _pacing,
-          adaptiveLeadTenths:
-              _pacing == BenchmarkPacing.adaptive ? _adaptiveLeadTenths : null,
+          adaptiveLeadHundredths:
+              _pacing == BenchmarkPacing.adaptive ? _adaptiveLead.$1 : null,
+          adaptiveDeadlineFloor: _adaptiveLead.$2,
           ultraLowLatency: _ultraLowLatency,
           durationSeconds: _duration,
           rates: _rates,
@@ -412,19 +431,18 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
                 setState(() => _pacing = value.single),
           ),
           if (_pacing == BenchmarkPacing.adaptive)
-            DropdownButtonFormField<int>(
-              initialValue: _adaptiveLeadTenths,
+            DropdownButtonFormField<(int, bool)>(
+              initialValue: _adaptiveLead,
+              isExpanded: true,
               decoration: const InputDecoration(
                   labelText: 'Adaptive presentation lead'),
               items: [
-                for (final lead in [10, 11, 12])
+                for (final lead in _leads)
                   DropdownMenuItem(
-                      value: lead,
-                      child: Text(
-                          '${(lead / 10).toStringAsFixed(1)} display periods')),
+                      value: lead, child: Text(_leadLabel(lead.$1, lead.$2))),
               ],
               onChanged: (value) {
-                if (value != null) setState(() => _adaptiveLeadTenths = value);
+                if (value != null) setState(() => _adaptiveLead = value);
               },
             ),
           SwitchListTile(
@@ -514,7 +532,9 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           report['transport'],
           benchmarkTitle(_workload),
           benchmarkTitle(_pacing.name),
-          if (report['adaptiveLeadTenths'] case final num lead)
+          if (report['adaptiveLeadHundredths'] case final num lead)
+            _leadLabel(lead.toInt(), report['adaptiveLeadPolicy'] == 'floor')
+          else if (report['adaptiveLeadTenths'] case final num lead)
             '${(lead / 10).toStringAsFixed(1)} display periods',
           report['renderer'],
         ].whereType<String>().join(' · ')),

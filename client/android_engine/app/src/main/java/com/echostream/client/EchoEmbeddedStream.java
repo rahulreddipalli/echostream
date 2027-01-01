@@ -561,6 +561,7 @@ final class EchoEmbeddedStream {
         final int benchmarkDuration;
         final String benchmarkWorkload;
         final Integer callAdaptiveLead;
+        final boolean benchmarkDeadlineFloor;
         boolean addedKeepScreenOn;
         private DisplayManager displayManager;
         private float previousWindowRefreshRate;
@@ -603,7 +604,8 @@ final class EchoEmbeddedStream {
             phoneHz = rate(rates, "phone", 24, 480);
             testFps = rate(rates, "fps", 24, 240);
             testMbps = rate(rates, "mbps", 1, 150);
-            callAdaptiveLead = call.argument("benchmarkAdaptiveLead");
+            callAdaptiveLead = call.argument("benchmarkAdaptiveLeadHundredths");
+            benchmarkDeadlineFloor = !Boolean.FALSE.equals(call.argument("benchmarkDeadlineFloor"));
             benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
             Integer duration = call.argument("benchmarkDurationSeconds");
             benchmarkDuration = duration == null ? 300 : Math.max(10, Math.min(3600, duration));
@@ -657,7 +659,11 @@ final class EchoEmbeddedStream {
                 if (testFps > 0) prefs.fps = testFps;
                 if (testMbps > 0) prefs.bitrate = prefs.meteredBitrate = testMbps * 1000;
                 Integer lead = callAdaptiveLead;
-                if (lead != null && lead >= 10 && lead <= 12) prefs.adaptiveLeadTenths = lead;
+                if (lead != null && (lead == 0 || lead == 50 || lead == 60 || lead == 75 ||
+                        lead == 90 || lead == 100 || lead == 110 || lead == 120)) {
+                    prefs.benchmarkLeadHundredths = lead;
+                    prefs.benchmarkDeadlineFloor = lead >= 100 || (lead != 0 && benchmarkDeadlineFloor);
+                }
                 prefs.enablePerfOverlay = false;
                 switch (benchmarkPacing) {
                     case "adaptive":
@@ -695,7 +701,8 @@ final class EchoEmbeddedStream {
             if (benchmark) {
                 trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
                         benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
-                trace.setAdaptiveLead(prefs.adaptiveLeadTenths);
+                trace.setAdaptiveLead(prefs.benchmarkLeadHundredths < 0 ?
+                        prefs.adaptiveLeadTenths * 10 : prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor);
                 trace.setDisplayRequests(hostHz, phoneHz);
                 recordBenchmarkContext(connectivity);
             }

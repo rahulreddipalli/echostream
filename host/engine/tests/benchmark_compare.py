@@ -64,11 +64,15 @@ def run_row(folder, data, game, host_hz):
         warnings.append("trace events lost")
     if (timing["clock_half_bound"].get("p95_ms") or float("inf")) > 1:
         warnings.append("clock half-bound exceeds 1 ms")
+    # Preserve the old tenths column (including 7.5 for a 0.75 lead).
+    hundredths = meta.get("adaptive_lead_hundredths")
+    lead = str(int(hundredths) / 10).removesuffix(".0") if hundredths else meta.get("adaptive_lead_tenths")
     row = dict(run=folder.name, issues=" | ".join(issues), warnings=" | ".join(warnings),
                workload=workload, width=meta["width"], height=meta["height"], codec=meta["codec"],
                decoder=meta["decoder"], qti_hint=meta.get("qti_low_latency_hint"),
                renderer=meta["renderer"], pacing=meta["pacing"], ull=meta["ultra_low_latency"],
-               lead=meta.get("adaptive_lead_tenths"), kbps=meta["configured_bitrate_kbps"],
+               lead=lead, lead_policy=meta.get("adaptive_lead_policy", "floor" if lead else None),
+               kbps=meta["configured_bitrate_kbps"],
                video_kbps=host.get("bitrate_kbps"), stream_fps=fps, host_hz=host_hz, phone_hz=phone,
                cap=game.get("gameFpsCap"), game_fps=game.get("gameAverageFps"),
                handoff_fps=diag["handoffs_in_scene"] / seconds,
@@ -101,7 +105,7 @@ def run_row(folder, data, game, host_hz):
             row[label + "_" + p] = dist.get(p + "_ms")
     return row
 
-PROFILE = ("workload", "decoder", "qti_hint", "width", "height", "codec", "renderer", "pacing", "ull", "lead",
+PROFILE = ("workload", "decoder", "qti_hint", "width", "height", "codec", "renderer", "pacing", "ull", "lead", "lead_policy",
            "kbps", "video_kbps", "stream_fps", "host_hz", "phone_hz", "cap")
 
 

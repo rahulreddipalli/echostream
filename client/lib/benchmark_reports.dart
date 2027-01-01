@@ -66,7 +66,16 @@ class BenchmarkReports {
 
   static List<String> differences(
       Map<String, Object?> baseline, Map<String, Object?> current) {
+    num? lead(Map<String, Object?> report) =>
+        (report['adaptiveLeadHundredths'] as num?) ??
+        ((report['adaptiveLeadTenths'] as num?) == null
+            ? null
+            : (report['adaptiveLeadTenths'] as num) * 10);
     return [
+      if (lead(baseline) != lead(current) ||
+          (baseline['adaptiveLeadPolicy'] ?? 'floor') !=
+              (current['adaptiveLeadPolicy'] ?? 'floor'))
+        'Adaptive presentation lead',
       for (final (key, label) in const [
         ('format', 'resolution or refresh request'),
         ('codec', 'codec'),
@@ -82,7 +91,6 @@ class BenchmarkReports {
         ('wifiMHz', 'Wi-Fi frequency'),
         ('ultraLowLatency', 'Ultra Low Latency'),
         ('pacing', 'frame pacing'),
-        ('adaptiveLeadTenths', 'Adaptive presentation lead'),
       ])
         if (baseline[key] != current[key]) label,
     ];

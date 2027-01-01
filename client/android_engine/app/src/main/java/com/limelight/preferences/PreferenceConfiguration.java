@@ -367,6 +367,9 @@ public class PreferenceConfiguration {
     public MoonBridge.AudioConfiguration audioConfiguration;
     public int framePacing;
     public int adaptiveLeadTenths = 11;
+    // In-memory benchmark overrides only. Never read from persisted preferences.
+    public int benchmarkLeadHundredths = -1;
+    public boolean benchmarkDeadlineFloor = true;
     public boolean absoluteMouseMode;
     public boolean enableAudioFx;
     public boolean reduceRefreshRate;

@@ -12,6 +12,52 @@ public class AdaptiveFramePacerTest {
     private static final long TIMESTAMP_LEAD = 4_000_000L;
 
     @Test
+    public void benchmarkLeadsResolveExactSlotBoundariesAcrossRates() {
+        for (int hz : new int[]{60, 90, 120, 144}) {
+            long period = 1_000_000_000L / hz;
+            for (int lead : new int[]{50, 60, 75, 90, 100, 110}) {
+                for (int offset : new int[]{0, 1}) {
+                    AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, 60, lead, lead >= 100);
+                    pacer.updateDisplay(START - period, START - 2 * period, period);
+                    pacer.updateDisplay(START, START - period + 100_000, period);
+                    long ready = START - period * lead / 100 + offset;
+                    long expected = START + period * offset;
+                    assertEquals(expected - Math.min(period / 2, TIMESTAMP_LEAD), pacer.targetFor(ready));
+                    assertEquals(expected, pacer.decisionPresentNs);
+                    assertEquals(expected - period + 100_000, pacer.decisionDeadlineNs);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void benchmarkControlEnforcesPlatformDeadlineAndUnstableFallback() {
+        for (boolean floor : new boolean[]{false, true}) {
+            AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, 60, 50, floor);
+            pacer.updateDisplay(START, START - PERIOD, PERIOD);
+            pacer.targetFor(START - PERIOD);
+            assertEquals(START + PERIOD, pacer.decisionPresentNs);
+            pacer.reset();
+            pacer.updateDisplay(START + PERIOD, START, PERIOD);
+            pacer.targetFor(START + PERIOD / 4);
+            assertEquals(START + (floor ? 2 : 1) * PERIOD, pacer.decisionPresentNs);
+        }
+    }
+
+    @Test
+    public void immediateReleaseDoesNotReserveSlots() {
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, 60, 0, false);
+        pacer.updateDisplay(START, START - PERIOD, PERIOD);
+        pacer.updateDisplay(START + PERIOD, START, PERIOD);
+        for (long ready : new long[]{START + 1, START + 2, START + PERIOD}) {
+            assertEquals(ready, pacer.targetFor(ready));
+            assertEquals(0, pacer.decisionPresentNs);
+            assertEquals(0, pacer.decisionDeadlineNs);
+            assertFalse(pacer.usedLaterSlot());
+        }
+    }
+
+    @Test
     public void cadenceRequiresAnIntegerMultiple() {
         assertEquals(2, AdaptiveFramePacer.cadenceMultiple(60, 119.88));
         assertEquals(3, AdaptiveFramePacer.cadenceMultiple(30, 90));

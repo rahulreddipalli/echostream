@@ -30,6 +30,13 @@ class ComparisonTests(unittest.TestCase):
             (trial / "wgc.txt").write_text("Benchmark WGC output=test hz=90 same_monitor=false")
             self.assertIsNone(observed_host(trial))
 
+    def test_direct_lead_and_floor_are_separate_profiles(self):
+        base = dict.fromkeys(PROFILE, "same")
+        base.update(cohort="baseline", issues="", lead="5", lead_policy="floor", latency=30)
+        current = dict(base, cohort="current", lead_policy="direct", latency=20)
+        result, = [r for r in compare([base, current]) if r["cohort"] == "current"]
+        self.assertIsNone(result["delta"])
+
     def test_same_profile_only_and_missing_baseline(self):
         base = dict.fromkeys(PROFILE, "same")
         base.update(cohort="baseline", issues="", latency=30, age=None)

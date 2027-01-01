@@ -6,7 +6,8 @@ final class AdaptiveFramePacer {
     private static final long MAX_TIMESTAMP_LEAD_NS = 4_000_000;
     private static final long QUEUE_BUDGET_MARGIN_NS = 1_000_000;
     private static final int CONSERVATIVE_LEAD_TENTHS = 12;
-    private final int leadTenths;
+    private final int leadHundredths;
+    private final boolean deadlineFloor;
     private final float streamFps;
     private int refreshesPerFrame;
 
@@ -24,9 +25,14 @@ final class AdaptiveFramePacer {
     }
 
     AdaptiveFramePacer(int leadTenths, float streamFps) {
+        this(leadTenths, streamFps, -1, true);
+    }
+
+    AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor) {
         this.streamFps = streamFps;
-        this.leadTenths = leadTenths >= 10 && leadTenths <= 12
-                ? leadTenths : CONSERVATIVE_LEAD_TENTHS;
+        int normal = leadTenths >= 10 && leadTenths <= 12 ? leadTenths : CONSERVATIVE_LEAD_TENTHS;
+        this.leadHundredths = benchmarkLead >= 0 && benchmarkLead <= 120 ? benchmarkLead : normal * 10;
+        this.deadlineFloor = floor || benchmarkLead < 0 || leadHundredths >= 100;
     }
 
     // Allow fractional display modes such as 119.88 Hz, but never round 90/60 to 2.
@@ -50,6 +56,9 @@ final class AdaptiveFramePacer {
     synchronized long targetFor(long readyNs) {
         laterSlot = false;
         decisionPresentNs = decisionDeadlineNs = 0;
+        // Use a real monotonic release timestamp even for immediate mode so
+        // SurfaceFlinger samples can still be joined to stream frames.
+        if (leadHundredths == 0) return readyNs;
         if (periodNs <= 0 || readyNs - expectedPresentNs > 4 * periodNs) {
             reset();
             periodNs = 0;
@@ -58,10 +67,13 @@ final class AdaptiveFramePacer {
 
         // Include a codec-to-surface margin in addition to the platform deadline.
         // The period-based minimum gives the compositor time to latch a codec buffer.
-        int effectiveLead = stablePeriod && deadlineNs > 0 && deadlineNs < expectedPresentNs
-                ? leadTenths : CONSERVATIVE_LEAD_TENTHS;
+        boolean reliable = stablePeriod && deadlineNs > 0 && deadlineNs < expectedPresentNs;
+        int effectiveLead = reliable ? leadHundredths : CONSERVATIVE_LEAD_TENTHS * 10;
         long platformLeadNs = deadlineNs > 0 ? Math.max(0, expectedPresentNs - deadlineNs) : 0;
-        long submitLeadNs = Math.max(platformLeadNs, periodNs * effectiveLead / 10);
+        // The experimental sub-period sweep may target a slot inside the
+        // estimated deadline. Preserve that deadline for observed miss analysis.
+        long submitLeadNs = periodNs * effectiveLead / 100;
+        if (deadlineFloor || !reliable) submitLeadNs = Math.max(platformLeadNs, submitLeadNs);
         long deltaNs = readyNs + submitLeadNs - expectedPresentNs;
         long firstSlot = deltaNs / periodNs + (deltaNs % periodNs > 0 ? 1 : 0);
         long earliestPresentNs = expectedPresentNs + firstSlot * periodNs;
