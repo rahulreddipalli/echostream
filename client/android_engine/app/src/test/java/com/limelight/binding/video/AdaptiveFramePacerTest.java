@@ -57,6 +57,74 @@ public class AdaptiveFramePacerTest {
         }
     }
 
+    private static AdaptiveFramePacer devicePacer(AdaptiveFramePacer.Policy policy, long period) {
+        AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, 60, -1, true, policy);
+        for (int i = 32; i >= 0; i--) {
+            timeline(pacer, START - i * period, period);
+        }
+        return pacer;
+    }
+
+    private static void timeline(AdaptiveFramePacer pacer, long present, long period) {
+        pacer.updateDisplay(present, present - period + 100_000, period);
+    }
+
+    @Test
+    public void smoothestWaitsOneMoreSlotAndBoundsBursts() {
+        AdaptiveFramePacer adaptive = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
+        AdaptiveFramePacer smooth = devicePacer(AdaptiveFramePacer.Policy.SMOOTHEST, PERIOD);
+        long ready = START - 2 * PERIOD;
+        assertEquals(adaptive.targetFor(ready) + PERIOD, smooth.targetFor(ready));
+        assertEquals(AdaptiveFramePacer.CADENCE_HOLD, smooth.decisionFlags);
+        for (int i = 0; i < 8; i++) smooth.targetFor(ready);
+        assertEquals(AdaptiveFramePacer.DISCARD, smooth.targetFor(ready));
+        for (int i = 1; i <= 8; i++) timeline(smooth, START + i * PERIOD, PERIOD);
+        assertTrue(smooth.targetFor(START + 7 * PERIOD) > ready);
+        assertTrue((smooth.decisionFlags & AdaptiveFramePacer.REANCHOR) != 0);
+    }
+
+    @Test
+    public void devicePolicyResetsOnRefreshChangeAndStaleTimeline() {
+        AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
+        pacer.targetFor(START - PERIOD);
+        assertEquals(0, pacer.decisionFlags);
+        timeline(pacer, START + 2 * PERIOD, 2 * PERIOD);
+        pacer.targetFor(START);
+        assertEquals(AdaptiveFramePacer.TIMING_FALLBACK, pacer.decisionFlags);
+        assertEquals(START + 12 * PERIOD, pacer.targetFor(START + 12 * PERIOD));
+        assertEquals(AdaptiveFramePacer.TIMING_FALLBACK, pacer.decisionFlags);
+    }
+
+    @Test
+    public void adaptiveRaisesTheMarginAfterMatchedLateRenders() {
+        AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
+        pacer.targetFor(START - 2 * PERIOD);
+        long initial = pacer.decisionMarginNs;
+        pacer.submitted(1);
+        pacer.rendered(1, pacer.decisionPresentNs + PERIOD);
+        timeline(pacer, START + PERIOD, PERIOD);
+        pacer.targetFor(START);
+        pacer.submitted(2);
+        pacer.rendered(2, pacer.decisionPresentNs + PERIOD);
+        timeline(pacer, START + 2 * PERIOD, PERIOD);
+        pacer.targetFor(START + PERIOD);
+        assertEquals(initial + 250_000, pacer.decisionMarginNs);
+    }
+
+    @Test
+    public void adaptiveUsesAlternatingSlotsForSixtyFpsAtNinetyHz() {
+        long period = 11_111_111L;
+        AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, period);
+        long ready = START - 2 * period;
+        int callback = 0;
+        for (int i = 0; i < 16; i++) {
+            int slot = i * 3 / 2;
+            while (callback < slot) timeline(pacer, START + ++callback * period, period);
+            assertTrue(pacer.targetFor(ready + i * 16_666_667L) > 0);
+            assertEquals(START + slot * period, pacer.decisionPresentNs);
+        }
+    }
+
     @Test
     public void cadenceRequiresAnIntegerMultiple() {
         assertEquals(2, AdaptiveFramePacer.cadenceMultiple(60, 119.88));

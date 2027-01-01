@@ -66,7 +66,7 @@ public final class EchoPerformanceTrace {
 
     public void setAdaptiveLead(int hundredths, boolean floor) {
         adaptiveLead = hundredths;
-        adaptivePolicy = hundredths == 0 ? "immediate" : floor ? "floor" : "direct";
+        adaptivePolicy = hundredths < 0 ? "device" : hundredths == 0 ? "immediate" : floor ? "floor" : "direct";
     }
     private boolean benchmarkUltraLowLatency;
     private volatile Boolean qtiLowLatencyHint;
@@ -224,7 +224,8 @@ public final class EchoPerformanceTrace {
         finally { lock.unlock(); }
     }
 
-    public void adaptiveDecision(int index, long predicted, long deadline, boolean later) {
+    public void adaptiveDecision(int index, long predicted, long deadline, boolean later,
+                                 long earliest, long margin, int flags) {
         if (benchmarkPacing == null || index >= OUTPUT_SLOTS || !begin()) return;
         try {
             long pts = outputPts.get(index);
@@ -232,6 +233,9 @@ public final class EchoPerformanceTrace {
             appendByPts(pts, 22, now, predicted);
             appendByPts(pts, 23, now, deadline);
             appendByPts(pts, 24, now, later ? 1 : 0);
+            if (earliest != 0) appendByPts(pts, 25, now, earliest);
+            if (margin != 0) appendByPts(pts, 26, now, margin);
+            if (flags != 0) appendByPts(pts, 27, now, flags);
         } finally { lock.unlock(); }
     }
 
@@ -382,9 +386,10 @@ public final class EchoPerformanceTrace {
                             ",ultra_low_latency=" + benchmarkUltraLowLatency +
                             ",requested_workload=" + workload + ",duration_seconds=" + durationSeconds +
                             ",requested_host_hz=" + hostHz + ",requested_phone_hz=" + phoneHz +
-                            ("adaptive".equals(benchmarkPacing) ? ",adaptive_lead_hundredths=" + adaptiveLead +
-                                    ",adaptive_lead_policy=" + adaptivePolicy +
-                                    (adaptiveLead % 10 == 0 ? ",adaptive_lead_tenths=" + adaptiveLead / 10 : "") : "") +
+                            ("adaptive".equals(benchmarkPacing) ? ",adaptive_lead_policy=" + adaptivePolicy +
+                                    (adaptiveLead >= 0 ? ",adaptive_lead_hundredths=" + adaptiveLead : "") +
+                                    (adaptiveLead >= 0 && adaptiveLead % 10 == 0
+                                            ? ",adaptive_lead_tenths=" + adaptiveLead / 10 : "") : "") +
                             ",configured_bitrate_kbps=" + configuredBitrate +
                             ",balanced_submissions=" + balancedSubmissions.get() : "") +
                     (benchmarkPacing != null && qtiLowLatencyHint != null ?
@@ -519,9 +524,9 @@ public final class EchoPerformanceTrace {
         if (benchmarkPacing != null) {
             report.put("pacing", benchmarkPacing);
             if ("adaptive".equals(benchmarkPacing)) {
-                report.put("adaptiveLeadHundredths", adaptiveLead);
+                if (adaptiveLead >= 0) report.put("adaptiveLeadHundredths", adaptiveLead);
                 report.put("adaptiveLeadPolicy", adaptivePolicy);
-                if (adaptiveLead % 10 == 0) report.put("adaptiveLeadTenths", adaptiveLead / 10);
+                if (adaptiveLead >= 0 && adaptiveLead % 10 == 0) report.put("adaptiveLeadTenths", adaptiveLead / 10);
             }
             report.put("ultraLowLatency", benchmarkUltraLowLatency);
             if (qtiLowLatencyHint != null) report.put("qtiLowLatencyHint", qtiLowLatencyHint);

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'models.dart';
 
-enum BenchmarkPacing { latest, balanced, adaptive }
+enum BenchmarkPacing { latest, balanced, adaptive, smoothest }
 
 class EmbeddedPlayer extends ChangeNotifier {
   static const _channel = MethodChannel('echostream/embedded_player');

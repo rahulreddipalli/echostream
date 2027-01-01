@@ -83,12 +83,12 @@
       "seekbar_bitrate_kbps",
       "video_format",
       "frame_pacing",
-      "adaptive_presentation_lead",
       "seekbar_metered_bitrate_kbps"
     ],
     "advanced": [
       "checkbox_ultra_low_latency",
-      "checkbox_prevent_packet_loss"
+      "checkbox_prevent_packet_loss",
+      "adaptive_presentation_lead"
     ],
     "game": [
       "seekbar_bitrate_kbps",
@@ -160,6 +160,10 @@
           {
             "label": "Balanced",
             "value": "balanced"
+          },
+          {
+            "label": "Adaptive",
+            "value": "adaptive"
           },
           {
             "label": "Balanced with FPS limit",

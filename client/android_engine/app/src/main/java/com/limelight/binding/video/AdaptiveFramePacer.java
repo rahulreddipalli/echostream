@@ -6,6 +6,16 @@ final class AdaptiveFramePacer {
     private static final long MAX_TIMESTAMP_LEAD_NS = 4_000_000;
     private static final long QUEUE_BUDGET_MARGIN_NS = 1_000_000;
     private static final int CONSERVATIVE_LEAD_TENTHS = 12;
+    enum Policy { FIXED, ADAPTIVE, SMOOTHEST }
+
+    static final int TIMING_FALLBACK = 1;
+    static final int CADENCE_HOLD = 2;
+    static final int REANCHOR = 4;
+    private static final int STABLE_CALLBACKS = 32;
+    private static final long MARGIN_STEP_NS = 250_000;
+    private static final int FEEDBACK_MASK = 63;
+
+    private final Policy policy;
     private final int leadHundredths;
     private final boolean deadlineFloor;
     private final float streamFps;
@@ -19,6 +29,14 @@ final class AdaptiveFramePacer {
     private boolean laterSlot;
     // Snapshot on the decoder thread, independent of the next display callback.
     long decisionPresentNs, decisionDeadlineNs;
+    long decisionEarliestNs, decisionMarginNs;
+    int decisionFlags;
+
+    private int stableCallbacks, earlyFrames, lateFeedback;
+    private long lastReadyNs, marginNs = -1, cleanSinceNs, lastFeedbackNs;
+    private double fractionalSlot;
+    private final long[] outputPts = new long[FEEDBACK_MASK + 1];
+    private final long[] outputTargets = new long[FEEDBACK_MASK + 1];
 
     AdaptiveFramePacer(int leadTenths) {
         this(leadTenths, 0);
@@ -29,6 +47,11 @@ final class AdaptiveFramePacer {
     }
 
     AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor) {
+        this(leadTenths, streamFps, benchmarkLead, floor, Policy.FIXED);
+    }
+
+    AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor, Policy policy) {
+        this.policy = policy;
         this.streamFps = streamFps;
         int normal = leadTenths >= 10 && leadTenths <= 12 ? leadTenths : CONSERVATIVE_LEAD_TENTHS;
         this.leadHundredths = benchmarkLead >= 0 && benchmarkLead <= 120 ? benchmarkLead : normal * 10;
@@ -45,6 +68,22 @@ final class AdaptiveFramePacer {
 
     // Choreographer publishes a coherent set of timing estimates for the display.
     synchronized void updateDisplay(long expectedPresentNs, long deadlineNs, long periodNs) {
+        updateDisplay(expectedPresentNs, deadlineNs, periodNs, true);
+    }
+
+    synchronized void updateDisplay(long expectedPresentNs, long deadlineNs, long periodNs,
+                                    boolean platformTimeline) {
+        long advance = expectedPresentNs - this.expectedPresentNs;
+        if (policy != Policy.FIXED) {
+            if (!platformTimeline || periodNs <= 0 || periodNs != this.periodNs ||
+                    advance <= 0 || Math.abs(advance - periodNs) > periodNs / 4 ||
+                    deadlineNs <= 0 || deadlineNs >= expectedPresentNs) {
+                if (periodNs != this.periodNs || stableCallbacks >= STABLE_CALLBACKS) reset();
+                stableCallbacks = 0;
+            } else if (stableCallbacks < STABLE_CALLBACKS) {
+                stableCallbacks++;
+            }
+        }
         stablePeriod = periodNs > 0 && periodNs == this.periodNs
                 && expectedPresentNs > this.expectedPresentNs;
         refreshesPerFrame = stablePeriod ? cadenceMultiple(streamFps, 1e9 / periodNs) : 1;
@@ -55,7 +94,9 @@ final class AdaptiveFramePacer {
 
     synchronized long targetFor(long readyNs) {
         laterSlot = false;
-        decisionPresentNs = decisionDeadlineNs = 0;
+        decisionPresentNs = decisionDeadlineNs = decisionEarliestNs = decisionMarginNs = 0;
+        decisionFlags = 0;
+        if (policy != Policy.FIXED) return deviceTarget(readyNs);
         // Use a real monotonic release timestamp even for immediate mode so
         // SurfaceFlinger samples can still be joined to stream frames.
         if (leadHundredths == 0) return readyNs;
@@ -81,6 +122,7 @@ final class AdaptiveFramePacer {
         // Carry the last assignment forward on the new timeline even if its phase shifted
         // slightly. Preserve the stream interval while it fits the existing queue budget.
         // A late frame can slide forward and an early burst can use consecutive slots.
+        decisionEarliestNs = earliestPresentNs;
         long occupiedDeltaNs = lastPresentSlotNs - expectedPresentNs;
         long occupiedSlot = Math.floorDiv(occupiedDeltaNs + periodNs / 2, periodNs);
         long slot = Math.max(firstSlot, occupiedSlot + 1);
@@ -108,6 +150,115 @@ final class AdaptiveFramePacer {
         return presentNs - timestampLeadNs;
     }
 
+    private long deviceTarget(long readyNs) {
+        if (periodNs <= 0 || readyNs - expectedPresentNs > 4 * periodNs) {
+            reset();
+            decisionFlags = TIMING_FALLBACK;
+            return readyNs;
+        }
+        long platformLead = deadlineNs > 0 ? Math.max(0, expectedPresentNs - deadlineNs) : 0;
+        boolean reliable = stableCallbacks >= STABLE_CALLBACKS;
+        long streamPeriod = streamFps > 0 ? Math.round(1e9 / streamFps) : periodNs;
+        long initialMargin = Math.min(periodNs / 4, Math.max(0, periodNs * 11 / 10 - platformLead));
+        if (marginNs < 0) marginNs = initialMargin;
+        long safeLead = reliable ? platformLead + marginNs : Math.max(platformLead, periodNs * 12 / 10);
+        long first = nextSlot(readyNs + safeLead);
+        decisionEarliestNs = first;
+        decisionMarginNs = reliable ? marginNs : safeLead - platformLead;
+        boolean smoothest = policy == Policy.SMOOTHEST;
+        long target = reliable && smoothest ? first + periodNs : first;
+        long budget = Math.max(target, readyNs + (smoothest ? 4 : 3) * periodNs - QUEUE_BUDGET_MARGIN_NS);
+        if (!reliable) decisionFlags = TIMING_FALLBACK;
+
+        if (lastReadyNs > 0 && readyNs - lastReadyNs > streamPeriod * 7 / 4) {
+            earlyFrames = 0;
+            fractionalSlot = 0;
+            // A stall can retire the old phase. Any still-pending assignment stays occupied.
+            if (lastPresentSlotNs <= readyNs) lastPresentSlotNs = 0;
+            decisionFlags |= REANCHOR;
+        }
+        lastReadyNs = readyNs;
+
+        if (lastPresentSlotNs != 0) {
+            long occupied = expectedPresentNs + Math.round((lastPresentSlotNs - expectedPresentNs) /
+                    (double) periodNs) * periodNs;
+            long nextFree = occupied + periodNs;
+            target = Math.max(target, nextFree);
+            if (reliable && streamPeriod > periodNs) {
+                int multiple = cadenceMultiple(streamFps, 1e9 / periodNs);
+                double ratio = multiple > 1 ? multiple : streamPeriod / (double) periodNs;
+                // Retain the fractional remainder for 60 fps on 90 Hz and similar ratios.
+                double spacing = Math.max(1.0, ratio) + fractionalSlot;
+                long intervals = (long) Math.floor(spacing);
+                long cadence = occupied + intervals * periodNs;
+                if (!smoothest && intervals > 1 && first <= cadence - periodNs) {
+                    earlyFrames++;
+                } else {
+                    earlyFrames = 0;
+                }
+                if (!smoothest && earlyFrames >= 8) {
+                    decisionFlags |= REANCHOR;
+                    earlyFrames = 0;
+                    fractionalSlot = 0;
+                } else if (cadence > target && cadence <= budget) {
+                    target = cadence;
+                    fractionalSlot = spacing - intervals;
+                } else {
+                    fractionalSlot = cadence == target ? spacing - intervals : 0;
+                }
+            }
+        }
+        if (target > budget) return DISCARD;
+        lastPresentSlotNs = target;
+        laterSlot = target > first;
+        if (laterSlot) decisionFlags |= CADENCE_HOLD;
+        decisionPresentNs = target;
+        decisionDeadlineNs = platformLead > 0 ? target - platformLead : 0;
+        return target - Math.min(periodNs / 2, MAX_TIMESTAMP_LEAD_NS);
+    }
+
+    private long nextSlot(long safeNs) {
+        long delta = safeNs - expectedPresentNs;
+        return expectedPresentNs + (delta / periodNs + (delta % periodNs > 0 ? 1 : 0)) * periodNs;
+    }
+
+    boolean usesRenderFeedback() {
+        return policy == Policy.ADAPTIVE;
+    }
+
+    synchronized void submitted(long ptsUs) {
+        if (!usesRenderFeedback() || (decisionFlags & TIMING_FALLBACK) != 0 ||
+                decisionPresentNs <= 0 || decisionDeadlineNs <= 0) return;
+        int index = (int) ptsUs & FEEDBACK_MASK;
+        outputPts[index] = ptsUs;
+        outputTargets[index] = decisionPresentNs;
+    }
+
+    // MediaCodec render time describes output to the surface. Use compositor
+    // presentation separately to validate whether changes actually improve motion.
+    synchronized void rendered(long ptsUs, long renderNs) {
+        int index = (int) ptsUs & FEEDBACK_MASK;
+        long target = outputTargets[index];
+        if (target <= 0 || outputPts[index] != ptsUs || stableCallbacks < STABLE_CALLBACKS ||
+                target <= lastFeedbackNs || renderNs < target - periodNs || renderNs > target + 4 * periodNs) return;
+        outputTargets[index] = 0;
+        lastFeedbackNs = target;
+        if (renderNs > target + periodNs / 2) {
+            cleanSinceNs = 0;
+            if (++lateFeedback >= 2) {
+                marginNs = Math.min(periodNs / 4, marginNs + MARGIN_STEP_NS);
+                lateFeedback = 0;
+            }
+        } else {
+            lateFeedback = 0;
+            if (cleanSinceNs == 0) cleanSinceNs = target;
+            if (target - cleanSinceNs >= 2_000_000_000L) {
+                marginNs = Math.max(0, marginNs - MARGIN_STEP_NS);
+                cleanSinceNs = target;
+            }
+        }
+    }
+
     boolean usedLaterSlot() {
         return laterSlot;
     }
@@ -115,5 +266,12 @@ final class AdaptiveFramePacer {
     synchronized void reset() {
         lastPresentSlotNs = 0;
         laterSlot = false;
+        if (policy != Policy.FIXED) {
+            stableCallbacks = earlyFrames = lateFeedback = 0;
+            fractionalSlot = 0;
+            lastReadyNs = cleanSinceNs = lastFeedbackNs = 0;
+            marginNs = -1;
+            java.util.Arrays.fill(outputTargets, 0);
+        }
     }
 }

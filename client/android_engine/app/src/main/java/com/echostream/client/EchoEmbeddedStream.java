@@ -613,7 +613,8 @@ final class EchoEmbeddedStream {
             benchmarkWorkload = "steady".equals(workload) || "extreme".equals(workload) ||
                     "cyberpunk".equals(workload) ? workload : "dynamic";
             String requestedPacing = call.argument("benchmarkPacing");
-            if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing))) {
+            if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing) ||
+                    "smoothest".equals(requestedPacing))) {
                 benchmarkPacing = requestedPacing;
             } else if (benchmark && Boolean.TRUE.equals(call.argument("balancedPacing"))) {
                 benchmarkPacing = "balanced";
@@ -668,6 +669,10 @@ final class EchoEmbeddedStream {
                 switch (benchmarkPacing) {
                     case "adaptive":
                         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
+                        prefs.adaptiveLeadAuto = prefs.benchmarkLeadHundredths < 0;
+                        break;
+                    case "smoothest":
+                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS;
                         break;
                     case "balanced":
                         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
@@ -678,6 +683,7 @@ final class EchoEmbeddedStream {
                 prefs.enableUltraLowLatency = benchmarkUltraLowLatency;
 
             }
+            prefs.deviceSmoothest = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS;
             if (trace != null) trace.configure(width, height, prefs.fps);
             streamFps = prefs.fps;
             adaptivePacing = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
@@ -701,8 +707,13 @@ final class EchoEmbeddedStream {
             if (benchmark) {
                 trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
                         benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
-                trace.setAdaptiveLead(prefs.benchmarkLeadHundredths < 0 ?
-                        prefs.adaptiveLeadTenths * 10 : prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor);
+                if ("adaptive".equals(benchmarkPacing)) {
+                    if (prefs.adaptiveLeadAuto) {
+                        trace.setAdaptiveLead(-1, true);
+                    } else {
+                        trace.setAdaptiveLead(prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor);
+                    }
+                }
                 trace.setDisplayRequests(hostHz, phoneHz);
                 recordBenchmarkContext(connectivity);
             }
@@ -710,8 +721,8 @@ final class EchoEmbeddedStream {
                     error -> fail("The video decoder stopped."), 0, metered,
                     false, false, gl, text -> event("metrics", text));
             decoder.setPerformanceTrace(trace);
-            if (benchmark && "balanced".equals(benchmarkPacing)) {
-                decoder.enableBenchmarkBalancedPacing();
+            if (prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
+                decoder.enableBalancedOutputQueue();
             }
             decoder.setRenderTarget(surface);
             decoder.setEchoFirstFrameListener(() -> main.post(() -> {

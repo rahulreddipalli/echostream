@@ -367,6 +367,8 @@ public class PreferenceConfiguration {
     public MoonBridge.AudioConfiguration audioConfiguration;
     public int framePacing;
     public int adaptiveLeadTenths = 11;
+    public boolean adaptiveLeadAuto;
+    public boolean deviceSmoothest;
     // In-memory benchmark overrides only. Never read from persisted preferences.
     public int benchmarkLeadHundredths = -1;
     public boolean benchmarkDeadlineFloor = true;
@@ -860,8 +862,10 @@ public class PreferenceConfiguration {
         config.videoFormat = getVideoFormatValue(prefs);
         config.framePacing = getFramePacingValue(prefs);
         String adaptiveLead = prefs.getString("adaptive_presentation_lead", "11");
+        config.adaptiveLeadAuto = "auto".equals(adaptiveLead);
         switch (adaptiveLead) {
             case "10": config.adaptiveLeadTenths = 10; break;
+            case "auto":
             case "11": config.adaptiveLeadTenths = 11; break;
             default: config.adaptiveLeadTenths = 12;
         }

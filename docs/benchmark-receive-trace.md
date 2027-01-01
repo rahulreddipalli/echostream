@@ -141,14 +141,14 @@ host that publishes the installed Steam game. EchoStream launches the installed
 game executable with its one-pass benchmark arguments and streams the game
 window at 60 FPS. The host checks for a new game result at exit. Use **End
 test** to close the benchmark early. An Adaptive run can override its
-presentation lead in the benchmark setup. The default is 1.1 display
-periods. Values below 1.0 can deliberately target a slot inside the
+presentation lead in the benchmark setup. It offers device-aware Auto and
+fixed leads, including the 1.1 gameplay control. Values below 1.0 can deliberately target a slot inside the
 platform deadline on a stable timeline. The separate 0.5 deadline
 control keeps the Android floor. Immediate release timestamps the buffer
 at decoder readiness and makes no slot prediction.
 
 Trace metadata stores `adaptive_lead_hundredths` (75 means 0.75) and
-`adaptive_lead_policy` (floor, direct or immediate). The legacy tenths
+`adaptive_lead_policy` (device, floor, direct or immediate). The legacy tenths
 field is included for exactly representable leads. Saved reports use
 camel case. The comparison CSV retains tenths in `lead` (7.5 means 0.75)
 and separates `lead_policy`. Older reports imply floor. In the receive
@@ -156,6 +156,14 @@ report, `platform_lead` measures predicted presentation minus latch
 deadline. Compare with `selected_lead` from release to predicted
 presentation and observed surface submission to presentation. An
 immediate run has no denominator for deadline or slot miss rates.
+
+Client stage 25 stores the earliest feasible presentation slot before
+a cadence hold. Stage 26 records nonzero pacing margins. Stage 27 marks
+a conservative fallback (bit 0), a hold (bit 1), and a cadence reset
+(bit 2). Fixed leads also report the earliest slot. Compare decoder
+output to compositor presentation when evaluating Balanced alongside
+timestamped modes. Surface submission to presentation excludes any
+time already spent in the decoded frame queue.
 
 Set Cyberpunk's Frame Generation and frame cap in the game before comparing
 runs. The workload uses saved game graphics settings. Check the generated

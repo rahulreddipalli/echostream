@@ -45,9 +45,11 @@ Classify unknown, source-limited, surplus, static and stalled states using origi
 
 ## M4 · Android presentation (phase 5)
 
-[M4.1 measurements on the Fold 5](fold5-m41.md) cover the fixed leads, immediate release and the Android deadline control. The benchmark retains 1.1 by default. Gameplay is unchanged. M4.2 remains pending.
+[M4.1 measurements on the Fold 5](fold5-m41.md) cover the fixed leads, immediate release and the Android deadline control. The sweep used 1.1 as its reference.
 
 Measure how much of each extra display period comes from the platform deadline, intentional cadence spacing, codec queue and compositor. Compare 1.1, 1.0, 0.9, 0.75, 0.6, 0.5 periods and immediate release behind benchmark switches. Evaluate a bounded dynamic safety margin only after measuring misses. Recover from bursts without accumulating latency. Test fractional refresh and variable modes, runtime refresh switches, decoder backpressure and stale timing fallback. Treat ULL as an independent decoder setting. Require consistent tail improvements without more stutter or drops.
+
+[M4.2 measurements on the Fold 5](fold5-m42.md) compare all four presets against fixed Adaptive 1.1 with ULL on. Auto and Smoothest were implemented and evaluated. Keep fixed 1.1 as the gameplay Adaptive default because Auto's lower 120 Hz surface latency came with less even cadence. Balanced was steadier than Smoothest at 120 Hz.
 
 ### Frame pacing presets
 

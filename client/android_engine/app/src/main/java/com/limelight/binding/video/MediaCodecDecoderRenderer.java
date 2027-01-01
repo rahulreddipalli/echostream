@@ -46,13 +46,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     // Latency profile: favor minimal end-to-end delay over absolute smoothness.
     // Set true to enable a 'latest-only' fast path in the render loop.
     private boolean preferLowerDelays = false;
-    private boolean benchmarkBalancedPacing;
+    private boolean useBalancedOutputQueue;
     private final AdaptiveFramePacer adaptiveFramePacer;
     private int adaptiveVsyncs;
     private long adaptiveDisplayPeriodNs;
 
-    public void enableBenchmarkBalancedPacing() {
-        benchmarkBalancedPacing = true;
+    public void enableBalancedOutputQueue() {
+        useBalancedOutputQueue = true;
     }
 
 
@@ -389,9 +389,14 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         this.context = activity;
         this.activity = activity;
         this.prefs = prefs;
-        this.adaptiveFramePacer = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE
+        this.adaptiveFramePacer = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_ADAPTIVE ||
+                prefs.deviceSmoothest
                 ? new AdaptiveFramePacer(prefs.adaptiveLeadTenths, prefs.fps,
-                        prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor) : null;
+                        prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor,
+                        prefs.deviceSmoothest ? AdaptiveFramePacer.Policy.SMOOTHEST :
+                                prefs.adaptiveLeadAuto && prefs.benchmarkLeadHundredths < 0
+                                        ? AdaptiveFramePacer.Policy.ADAPTIVE : AdaptiveFramePacer.Policy.FIXED)
+                : null;
         this.crashListener = crashListener;
         this.consecutiveCrashCount = consecutiveCrashCount;
         this.glRenderer = glRenderer;
@@ -803,17 +808,22 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             }
         }
 
-        if ((USE_FRAME_RENDER_TIME || echoFirstFrameListener != null || performanceTrace != null) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        boolean pacingFeedback = adaptiveFramePacer != null && adaptiveFramePacer.usesRenderFeedback();
+        if ((USE_FRAME_RENDER_TIME || echoFirstFrameListener != null || performanceTrace != null || pacingFeedback)
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             videoDecoder.setOnFrameRenderedListener(new MediaCodec.OnFrameRenderedListener() {
                 @Override
                 public void onFrameRendered(MediaCodec mediaCodec, long presentationTimeUs, long renderTimeNanos) {
                     if (performanceTrace != null && mediaCodec == videoDecoder) {
                         performanceTrace.rendered(presentationTimeUs, renderTimeNanos);
                     }
+                    if (pacingFeedback && mediaCodec == videoDecoder) {
+                        adaptiveFramePacer.rendered(presentationTimeUs, renderTimeNanos);
+                    }
                     Runnable callback = echoFirstFrameListener;
                     if (callback != null && mediaCodec == videoDecoder) {
                         echoFirstFrameListener = null;
-                        if (!USE_FRAME_RENDER_TIME && performanceTrace == null) {
+                        if (!USE_FRAME_RENDER_TIME && performanceTrace == null && !pacingFeedback) {
                             mediaCodec.setOnFrameRenderedListener(null, null);
                         }
                         callback.run();
@@ -1120,7 +1130,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         if (adaptiveFramePacer != null) {
             long periodNs = adaptiveDisplayPeriod();
             adaptiveFramePacer.updateDisplay(frameTimeNanos + 2 * periodNs,
-                    frameTimeNanos + periodNs / 2, periodNs);
+                    frameTimeNanos + periodNs / 2, periodNs, false);
             doCodecRecoveryIfRequired(CR_FLAG_CHOREOGRAPHER);
             Choreographer.getInstance().postFrameCallback(this);
             return;
@@ -1161,7 +1171,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                     lastRenderedFrameTimeNanos = frameTimeNanos;
                     activeWindowVideoStats.totalFramesRendered++;
-                    if (benchmarkBalancedPacing && performanceTrace != null) {
+                    if (useBalancedOutputQueue && performanceTrace != null) {
                         performanceTrace.recordBalancedSubmission();
                     }
                 } catch (IllegalStateException ignored) {
@@ -1290,7 +1300,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 long lastOutputNs = System.nanoTime();
                 while (!stopping) {
                     /* LATEST_ONLY_LOW_LATENCY */
-                    if (!preferLowerDelays && !benchmarkBalancedPacing && adaptiveFramePacer == null) {
+                    if (!preferLowerDelays && !useBalancedOutputQueue && adaptiveFramePacer == null) {
                         try {
                             android.media.MediaCodec.BufferInfo __tmpInfo = new android.media.MediaCodec.BufferInfo();
                             int __idx = dequeueTracedOutput(__tmpInfo, 0);
@@ -1365,12 +1375,15 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                                 long targetNs = adaptiveFramePacer.targetFor(System.nanoTime());
                                 if (performanceTrace != null) {
                                     performanceTrace.adaptiveDecision(lastIndex, adaptiveFramePacer.decisionPresentNs,
-                                            adaptiveFramePacer.decisionDeadlineNs, adaptiveFramePacer.usedLaterSlot());
+                                            adaptiveFramePacer.decisionDeadlineNs, adaptiveFramePacer.usedLaterSlot(),
+                                            adaptiveFramePacer.decisionEarliestNs, adaptiveFramePacer.decisionMarginNs,
+                                            adaptiveFramePacer.decisionFlags);
                                 }
                                 if (targetNs == AdaptiveFramePacer.DISCARD) {
                                     discardTracedOutput(lastIndex, 2);
                                     frameDropped = true;
                                 } else {
+                                    adaptiveFramePacer.submitted(presentationTimeUs);
                                     releaseTracedOutput(lastIndex, targetNs);
                                     activeWindowVideoStats.totalFramesRendered++;
                                     if (performanceTrace != null) {

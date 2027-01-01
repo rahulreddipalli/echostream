@@ -209,7 +209,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Adaptive'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('1.1 display periods'));
+    await tester.tap(find.text('Auto (device-aware)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('0.75 display periods').last);
     await tester.pumpAndSettle();
