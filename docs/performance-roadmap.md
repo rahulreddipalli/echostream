@@ -53,6 +53,26 @@ Measure how much of each extra display period comes from the platform deadline, 
 
 [M4.3 fullscreen trials on the Fold 5](fold5-m43.md) evaluate Adaptive Auto's revised cadence recovery against fixed 1.1 and Balanced with a 120 FPS game cap and 60 FPS video. Test fractional rates, runtime mode switches and a second device before changing the default. Host phase locking remains a separate experiment.
 
+### M4.4 and M4.5 · Diagnose before tuning
+
+[M4.4 frame-by-frame analysis](fold5-m44.md) reconstructs the 112 Auto cadence misses on the 120 Hz Fold 5. Separate preferred-slot availability, scheduler decisions and actual display errors. Track packet delivery spread and readiness against the original deadline, including the frames that recover immediately.
+
+[M4.5 host matrix](fold5-m45.md) keeps the phone at 120 Hz and video at 60 FPS. It tests game cap and host display independently where possible. These results apply to this workload and the benchmark capture path. The 120 FPS cap on a 120 Hz host supplied steadier encode timing than a 60 FPS cap and used substantially less GPU than uncapped. Keep the gameplay defaults unchanged pending review.
+
+### M4.6–M4.8 · Next experiments, pending review
+
+1. **M4.6, offline replay.** Compare fixed 1.1 and Auto with candidate policies using the same ordered readiness events and timeline. Score a full timing window, including one-slot recoveries, missed deadlines, extra waiting and fresh-frame losses. Test whether packet spread or host pickup predicts the next miss. Record actual host packet departure boundaries where feasible, preferred target before constraints, exact decision input time and independent display grid changes where traces cannot identify them. Use held-out games and runs. A replay can reject poor candidates but cannot prove compositor behaviour.
+2. **M4.7, bounded control experiment.** If justified by replay, evaluate one control at a time. Estimate recent time to complete a frame given actual bytes, packet spacing, decoder timing and deadline slack. Compare preserving cadence through an isolated miss, continuing on a new phase and a bounded margin. Keep source selection, packet scheduling and display timing independently switchable. Avoid stacking a full frame of headroom at multiple stages. Respect the selected preset, use stable fallback timing when confidence is low and keep optional overrides under Advanced. Leave feedback steering to M5.
+3. **M4.8, device validation.** Repeat fullscreen comparisons against Balanced, 1.1 and the current Auto on the Fold and Find N6. For the first Fold 1440p60/120 Hz screening, aim for at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and 59.8 fresh FPS. Reject improvements that add latency beyond repeat uncertainty, hide drops, or worsen tail stutter. These screening thresholds do not replace the overall success criteria.
+
+### Architecture and validation across rates
+
+Optimise the whole pipeline for the freshest frame that can reliably meet its presentation deadline within the selected preset's latency budget. Express time in both milliseconds and fractions of the **observed** video and display periods. Treat game production rate, Windows capture cadence, encoded stream rate and phone refresh as independent inputs. Track actual bytes per frame and available delivery time alongside the configured bitrate. Preserve user-selected quality settings. Keep hardware and title-specific measurements out of general policy constants.
+
+* Sweep low, medium and high bitrates within each device's supported range, including large frames, changes in scene complexity, link contention and CPU/GPU load. Compare at constant FPS and at similar bits per frame. Record configured, negotiated and measured rates separately. Do not infer link headroom from configured Mbps alone.
+* Include 30, 60, 90 and 120 FPS streams, 59.94/119.88 Hz variants and supported 60/90/120/144 Hz displays. Test 1:1, integer multiples, fractional ratios, slower displays and mid-stream refresh changes. For fractional ratios check both slot distribution and order over time. For slower displays measure intentional skips separately from missed feasible deadlines.
+* Exercise source-limited, surplus, static and changing sources. Measure capture freshness, encoder and network interval tails, decoded readiness, queue depth, actual presentation, sustained thermal behaviour and battery cost. Report per-stage costs alongside the full chain. Compare across sessions and devices before adopting defaults.
+
 ### Frame pacing presets
 
 Use the selected preset to set the latency and smoothness priorities. Adjust how it runs using the device's observed refresh rate, stream cadence, presentation timing reliability and decoder behavior. Fall back to a compatible policy with the same priority when timing is unreliable. Keep resolution, stream FPS and bitrate under the user's control.
