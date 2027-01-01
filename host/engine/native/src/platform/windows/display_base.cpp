@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <cmath>
+#include <cstdlib>
 #include <thread>
 
 // platform includes
@@ -28,6 +29,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
 } D3DKMT_GPU_PREFERENCE_QUERY_STATE;
 
 #include "display.h"
+#include "../../capture_schedule.h"
 #include "src/echostream_host.h"
 #include "misc.h"
 #include "src/config.h"
@@ -217,6 +219,12 @@ namespace platf::dxgi {
     DXGI_RATIONAL client_frame_rate_adjusted = adjust_client_frame_rate();
     std::optional<std::chrono::steady_clock::time_point> frame_pacing_group_start;
     uint32_t frame_pacing_group_frames = 0;
+    using schedule_t = echostream_host::capture_schedule;
+    const auto interval = std::chrono::nanoseconds(1s) * client_frame_rate_adjusted.Denominator /
+                          client_frame_rate_adjusted.Numerator;
+    // Respect any tighter encoder cap and fractional display adjustment.
+    schedule_t schedule(window_encode_millihz > 0 ?
+      (std::max)(interval, std::chrono::nanoseconds(1s) * 1000 / window_encode_millihz) : 0ns);
 
     // Keep the display awake during capture. If the display goes to sleep during
     // capture, best case is that capture stops until it powers back on. However,
@@ -241,8 +249,20 @@ namespace platf::dxgi {
       std::shared_ptr<img_t> img_out;
 
       std::chrono::steady_clock::time_point requested_wake {}, actual_wake {};
-      // Try to continue frame pacing group, snapshot() is called with zero timeout after waiting for client frame interval
-      if (frame_pacing_group_start) {
+      const auto policy = schedule.policy();
+      if (policy != schedule_t::mode::learning) {
+        frame_pacing_group_start.reset();
+        frame_pacing_group_frames = 0;
+        const auto delay = schedule.next() - std::chrono::steady_clock::now();
+        if (delay > 0ns) {
+          requested_wake = schedule.next();
+          timer->sleep_for(delay);
+          actual_wake = std::chrono::steady_clock::now();
+        }
+        // The normal blocking snapshot below returns immediately if a
+        // picture is pending, otherwise WGC signals us on arrival.
+      } else if (frame_pacing_group_start) {
+        // Legacy pacing polls with zero timeout after one client interval.
         const uint32_t seconds = (uint64_t) frame_pacing_group_frames * client_frame_rate_adjusted.Denominator / client_frame_rate_adjusted.Numerator;
         const uint32_t remainder = (uint64_t) frame_pacing_group_frames * client_frame_rate_adjusted.Denominator % client_frame_rate_adjusted.Numerator;
         const auto sleep_target = *frame_pacing_group_start +
@@ -314,6 +334,7 @@ namespace platf::dxgi {
         case platf::capture_e::interrupted:
           return status;
         case platf::capture_e::timeout:
+          schedule.reset();
           if (!push_captured_image_cb(std::move(img_out), false)) {
             return capture_e::ok;
           }
@@ -322,6 +343,11 @@ namespace platf::dxgi {
           if (img_out && img_out->capture_sample.sequence) {
             img_out->capture_sample.target = requested_wake;
             img_out->capture_sample.wake = actual_wake;
+            auto &sample = img_out->capture_sample;
+            sample.schedule = static_cast<unsigned>(policy);
+            schedule.observe(sample.sequence, sample.arrived, sample.consumed);
+          } else {
+            schedule.reset();
           }
           if (!push_captured_image_cb(std::move(img_out), true)) {
             return capture_e::ok;
@@ -711,6 +737,9 @@ namespace platf::dxgi {
     }
 
     client_frame_rate = config.framerate;
+    window_encode_millihz = echostream_host::capture_schedule::enabled(
+      config.capture_window.handle != 0, config.echo_benchmark, std::getenv("ECHOSTREAM_CAPTURE_SCHEDULE"))
+      ? config.encodingFramerate : 0;
     dxgi::output6_t output6 {};
     status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
     if (SUCCEEDED(status)) {

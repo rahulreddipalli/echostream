@@ -468,7 +468,7 @@ namespace video {
       record_at(channel, frame, stage::wgc_source, s.source, s.sequence);
     }
     record_at(channel, frame, stage::wgc_arrived, s.arrived, s.replaced);
-    record_at(channel, frame, stage::wgc_consumed, s.consumed);
+    record_at(channel, frame, stage::wgc_consumed, s.consumed, s.schedule);
     if (s.target != std::chrono::steady_clock::time_point {}) {
       record_at(channel, frame, stage::capture_wake_due, s.target);
       record_at(channel, frame, stage::capture_woke, s.wake);
@@ -2035,8 +2035,11 @@ namespace video {
           frame_timestamp = img->frame_timestamp;
           auto time_diff = *frame_timestamp - encode_frame_timestamp;
 
-          // If new frame comes in way too fast, just drop
-          if (time_diff < -frame_variation_threshold) {
+          // A scheduled window has already spent its stream interval budget.
+          // Do not reject a valid short source interval a second time, or
+          // advance the synthetic timestamp beyond that bounded credit.
+          const bool scheduled = config.capture_window.handle && img->capture_sample.schedule;
+          if (time_diff < -frame_variation_threshold && !scheduled) {
             if (img->capture_sample.sequence) stream::performance::record(channel_data, 0,
               stream::performance::stage::capture_rejected, img->capture_sample.sequence);
             continue;
@@ -2049,7 +2052,7 @@ namespace video {
           }
           stream::performance::record(channel_data, frame_nr, stream::performance::stage::conversion_returned);
 
-          if (time_diff < frame_variation_threshold) {
+          if (time_diff >= -frame_variation_threshold && time_diff < frame_variation_threshold) {
             *frame_timestamp = encode_frame_timestamp;
           } else {
             encode_frame_timestamp = *frame_timestamp;

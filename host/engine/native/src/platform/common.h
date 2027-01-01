@@ -367,7 +367,7 @@ namespace platf {
   // Captured before video.cpp adjusts the encoder timestamp. Zero sequence means untraced.
   struct capture_sample_t {
     std::chrono::steady_clock::time_point source {}, arrived {}, consumed {}, target {}, wake {};
-    std::uint32_t sequence {}, replaced {};
+    std::uint32_t sequence {}, replaced {}, schedule {};
   };
 
   struct img_t: std::enable_shared_from_this<img_t> {

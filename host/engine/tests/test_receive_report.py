@@ -21,6 +21,10 @@ class ReceiveReportTests(unittest.TestCase):
         self.assertEqual(info["source_to_present_estimate"]["mean_ms"], 30 / MS)
         self.assertEqual(info["handoff_to_present_estimate"]["mean_ms"], 20 / MS)
         self.assertEqual(info["queue_to_pickup"]["mean_ms"], 7 / MS)
+        self.assertEqual(info["capture_policies"], {"legacy_or_learning": 1})
+        rows[2]["value"] = 1
+        info = diagnostics(host, {}, rows, [], Offset(), {1: 140}, [140], [], 10, 100, 200)
+        self.assertEqual(info["capture_policies"], {"arrival": 1})
         self.assertEqual(info["wake_error"]["mean_ms"], -1 / MS)
         self.assertIsNone(info["refresh_slots"])
 

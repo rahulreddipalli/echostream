@@ -371,7 +371,10 @@ def publish_benchmark(adb, serial, output, snapshots, before, host_traces=None, 
 
 def active_benchmark(adb, serial):
     marker = f"{PHONE_TRACE_DIR}/benchmark-active"
-    result = subprocess.run([adb, "-s", serial, "shell", f"if [ -f {marker} ]; then cat {marker}; fi"],
+    # The client removes the marker during teardown. If it disappears
+    # between test and cat, finish the capture instead of losing its history.
+    command = f"if [ -f {marker} ]; then cat {marker} || [ ! -f {marker} ]; fi"
+    result = subprocess.run([adb, "-s", serial, "shell", command],
                             check=True, capture_output=True, text=True, timeout=10)
     return re.fullmatch(r"([0-9]{1,19}),(surface_view|flutter_texture)(?:,([0-9]{1,4}))?",
                         result.stdout.strip())

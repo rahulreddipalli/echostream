@@ -196,8 +196,12 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
     release_slack = [deadline[f] - release[f] for f in deadline.keys() & release.keys()]
     source_ids = [int(r["value"]) for r in host_rows if int(r["stage"]) == 18
                   and int(r["frame"]) in accepted]
+    policy_names = {0: "legacy_or_learning", 1: "arrival", 2: "surplus"}
+    policies = Counter(policy_names.get(int(r["value"]), "unknown") for r in host_rows
+                       if int(r["stage"]) == 20 and int(r["frame"]) in accepted)
     fresh = sorted(all_capture[f] for f in accepted)
     data = {
+        "capture_policies": dict(policies),
         "handoff_intervals": stats(intervals(fresh)),
         "handoff_gaps_over_1_5_periods": sum(t > period * 1.5 for t in intervals(fresh)),
         "sequence_discontinuities": sum(b != a + 1 for a, b in zip(source_ids, source_ids[1:])),

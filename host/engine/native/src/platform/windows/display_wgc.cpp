@@ -118,6 +118,7 @@ namespace platf::dxgi {
     display->output->GetDesc(&output_desc);
 
     window_target = config.capture_window;
+    track_arrivals = window_target.handle && (config.echo_benchmark || display->window_encode_millihz > 0);
     if (config.echo_benchmark && window_target.handle) {
       stats = std::make_unique<capture_stats>();
     }
@@ -221,12 +222,16 @@ namespace platf::dxgi {
       if (stats) ++stats->retrieved;
       AcquireSRWLockExclusive(&frame_lock);
       if (produced_frame) {
-        if (stats) { ++stats->overwritten; ++replaced; }
+        if (stats) ++stats->overwritten;
+        if (track_arrivals) ++replaced;
         produced_frame.Close();
       }
 
       produced_frame = frame;
-      if (stats) { ++sequence; stats->arrived = std::chrono::steady_clock::now(); }
+      if (track_arrivals) {
+        ++sequence;
+        arrival = std::chrono::steady_clock::now();
+      }
       ReleaseSRWLockExclusive(&frame_lock);
       WakeConditionVariable(&frame_present_cv);
     }
@@ -301,14 +306,14 @@ namespace platf::dxgi {
       }
     }
     if (produced_frame) {
-      if (stats) {
+      if (track_arrivals) {
         sample = {};
         sample.consumed = std::chrono::steady_clock::now();
-        sample.arrived = stats->arrived;
+        sample.arrived = arrival;
         sample.sequence = sequence;
         sample.replaced = replaced;
         replaced = 0;
-        stats->queue_time += sample.consumed - sample.arrived;
+        if (stats) stats->queue_time += sample.consumed - sample.arrived;
       }
       consumed_frame = produced_frame;
       produced_frame = nullptr;

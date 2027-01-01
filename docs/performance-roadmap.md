@@ -37,6 +37,8 @@ Open **Stream Benchmark → Benchmark rates**. Choose stream FPS, Windows virtua
 
 ## M3 · Source-aware host capture (phase 4)
 
+[Fold 5 M3 checkpoint](fold5-m3.md) · The experimental scheduler reduced queue time and sometimes amplified source jitter. Benchmark windows use M3 by default. Keep M2 for normal gameplay until the cadence regression is resolved.
+
 Classify unknown, source-limited, surplus, static and stalled states using original arrival intervals, queue age, overwrites, capture timeouts and encoder pressure. For capped sources experiment with arrival-driven pickup. For surplus sources test bounded freshest-frame selection near the encode deadline. Coordinate the early-frame reject threshold with capture. Limit waits and repeats, preserve static refresh and keyframe recovery, reset on scene or mode change. Compare age, unique frames, CPU load, encode intervals and presentation tails. Keep the existing path as fallback.
 
 ## M4 · Android presentation (phase 5)

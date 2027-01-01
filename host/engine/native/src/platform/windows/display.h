@@ -173,6 +173,7 @@ namespace platf::dxgi {
     int height_before_rotation;
 
     int client_frame_rate;
+    int window_encode_millihz {};
 
     DXGI_FORMAT capture_format;
     D3D_FEATURE_LEVEL feature_level;
@@ -346,12 +347,14 @@ namespace platf::dxgi {
       std::atomic_uint callbacks {}, retrieved {}, overwritten {};
       unsigned consumed {}, timeouts {}, empty_polls {}, copies {};
       std::chrono::nanoseconds queue_time {}, copy_time {};
-      std::chrono::steady_clock::time_point arrived {}, start = std::chrono::steady_clock::now();
+      std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
       std::int64_t previous_timestamp {}, max_gap_ticks {};
     };
     std::unique_ptr<capture_stats> stats;
     std::uint32_t sequence {}, replaced {};
+    bool track_arrivals {};
     capture_sample_t sample {};
+    std::chrono::steady_clock::time_point arrival {};
     void report_stats();
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};

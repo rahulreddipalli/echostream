@@ -29,7 +29,7 @@ namespace stream::performance {
     source_display_state,
     wgc_source,         // 18, value = WGC picture sequence within the capture instance
     wgc_arrived,        // 19, value = pending pictures overwritten before pickup
-    wgc_consumed,       // 20
+    wgc_consumed,       // 20, value = 0 learning, 1 arrival, 2 surplus
     capture_wake_due,   // 21, absent if no timed wait
     capture_woke,       // 22
     capture_rejected,   // 23, value = rejected WGC sequence, not a transmitted frame
