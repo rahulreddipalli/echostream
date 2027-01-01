@@ -49,6 +49,17 @@ Classify unknown, source-limited, surplus, static and stalled states using origi
 
 Measure how much of each extra display period comes from the platform deadline, intentional cadence spacing, codec queue and compositor. Compare 1.1, 1.0, 0.9, 0.75, 0.6, 0.5 periods and immediate release behind benchmark switches. Evaluate a bounded dynamic safety margin only after measuring misses. Recover from bursts without accumulating latency. Test fractional refresh and variable modes, runtime refresh switches, decoder backpressure and stale timing fallback. Treat ULL as an independent decoder setting. Require consistent tail improvements without more stutter or drops.
 
+### Frame pacing presets
+
+Use the selected preset to set the latency and smoothness priorities. Adjust how it runs using the device's observed refresh rate, stream cadence, presentation timing reliability and decoder behavior. Fall back to a compatible policy with the same priority when timing is unreliable. Keep resolution, stream FPS and bitrate under the user's control.
+
+* **Lowest Latency** prioritizes the newest frame and the earliest feasible refresh.
+* **Balanced** keeps the inherited display-timed queue as a stable option and a benchmark reference.
+* **Adaptive** uses measured timing to balance latency and even presentation, and releases extra wait after bursts.
+* **Smoothest** can use more bounded buffering to absorb jitter. Validate how much it improves cadence over Balanced and what that costs in latency.
+
+Keep device-aware tuning automatic by default. Put supported manual pacing overrides under **Advanced**, with an **Auto** value that follows the selected preset. Show the effective policy and any fallback in diagnostics and benchmark exports. Validate the presets at matched stream settings on the Fold 5 and Find N6 before choosing defaults.
+
 ## M5 · Clock quality and optional phase locking (phases 6–7)
 
 First design continuous low-overhead clock tracking with offset bounds, drift, RTT outlier rejection, reconnect and suspend resets. Validate against injected drift and asymmetry. Clock mapping alone never steers capture.
