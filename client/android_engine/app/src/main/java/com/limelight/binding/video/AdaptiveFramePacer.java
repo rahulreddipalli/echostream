@@ -11,6 +11,9 @@ final class AdaptiveFramePacer {
     static final int TIMING_FALLBACK = 1;
     static final int CADENCE_HOLD = 2;
     static final int REANCHOR = 4;
+    static final int CADENCE_BUDGET_LIMIT = 8;
+    static final int CADENCE_MISS = 16;
+    private static final long ADVANCE_AFTER_NS = 1_000_000_000L;
     private static final int STABLE_CALLBACKS = 32;
     private static final long MARGIN_STEP_NS = 250_000;
     private static final int FEEDBACK_MASK = 63;
@@ -32,7 +35,8 @@ final class AdaptiveFramePacer {
     long decisionEarliestNs, decisionMarginNs;
     int decisionFlags;
 
-    private int stableCallbacks, earlyFrames, lateFeedback;
+    private int stableCallbacks, lateFeedback;
+    private long earlySinceNs, lastCadenceNs;
     private long lastReadyNs, marginNs = -1, cleanSinceNs, lastFeedbackNs;
     private double fractionalSlot;
     private final long[] outputPts = new long[FEEDBACK_MASK + 1];
@@ -171,7 +175,7 @@ final class AdaptiveFramePacer {
         if (!reliable) decisionFlags = TIMING_FALLBACK;
 
         if (lastReadyNs > 0 && readyNs - lastReadyNs > streamPeriod * 7 / 4) {
-            earlyFrames = 0;
+            earlySinceNs = lastCadenceNs = 0;
             fractionalSlot = 0;
             // A stall can retire the old phase. Any still-pending assignment stays occupied.
             if (lastPresentSlotNs <= readyNs) lastPresentSlotNs = 0;
@@ -184,23 +188,16 @@ final class AdaptiveFramePacer {
                     (double) periodNs) * periodNs;
             long nextFree = occupied + periodNs;
             target = Math.max(target, nextFree);
-            if (reliable && streamPeriod > periodNs) {
+            if (reliable && streamPeriod > periodNs && !smoothest) {
+                target = adaptiveCadence(readyNs, streamPeriod, first, occupied, target, budget);
+            } else if (reliable && streamPeriod > periodNs) {
                 int multiple = cadenceMultiple(streamFps, 1e9 / periodNs);
                 double ratio = multiple > 1 ? multiple : streamPeriod / (double) periodNs;
                 // Retain the fractional remainder for 60 fps on 90 Hz and similar ratios.
                 double spacing = Math.max(1.0, ratio) + fractionalSlot;
                 long intervals = (long) Math.floor(spacing);
                 long cadence = occupied + intervals * periodNs;
-                if (!smoothest && intervals > 1 && first <= cadence - periodNs) {
-                    earlyFrames++;
-                } else {
-                    earlyFrames = 0;
-                }
-                if (!smoothest && earlyFrames >= 8) {
-                    decisionFlags |= REANCHOR;
-                    earlyFrames = 0;
-                    fractionalSlot = 0;
-                } else if (cadence > target && cadence <= budget) {
+                if (cadence > target && cadence <= budget) {
                     target = cadence;
                     fractionalSlot = spacing - intervals;
                 } else {
@@ -208,13 +205,64 @@ final class AdaptiveFramePacer {
                 }
             }
         }
-        if (target > budget) return DISCARD;
+        if (target == DISCARD || target > budget) return DISCARD;
         lastPresentSlotNs = target;
         laterSlot = target > first;
         if (laterSlot) decisionFlags |= CADENCE_HOLD;
         decisionPresentNs = target;
         decisionDeadlineNs = platformLead > 0 ? target - platformLead : 0;
         return target - Math.min(periodNs / 2, MAX_TIMESTAMP_LEAD_NS);
+    }
+
+    // Keep cadence on the display grid even when decode readiness oscillates
+    // across a slot boundary. One late picture may borrow a refresh without
+    // permanently shifting the following pictures.
+    private long adaptiveCadence(long ready, long streamPeriod, long first, long occupied,
+                                 long available, long budget) {
+        if (available > budget) return DISCARD;
+        int multiple = cadenceMultiple(streamFps, 1e9 / periodNs);
+        double ratio = multiple > 1 ? multiple : streamPeriod / (double) periodNs;
+        double spacing = ratio + fractionalSlot;
+        long intervals = (long) Math.floor(spacing + 1e-6);
+        fractionalSlot = Math.max(0, spacing - intervals);
+        long anchor = lastCadenceNs == 0 ? occupied : expectedPresentNs +
+                Math.round((lastCadenceNs - expectedPresentNs) / (double) periodNs) * periodNs;
+        long cadence = anchor + intervals * periodNs;
+        if (available > cadence) {
+            decisionFlags |= CADENCE_MISS;
+            earlySinceNs = 0;
+            // Preserve phase only for a single isolated miss with a spare slot.
+            if (multiple >= 2 && available == cadence + periodNs && anchor == occupied) {
+                lastCadenceNs = cadence;
+            } else {
+                lastCadenceNs = available;
+                decisionFlags |= REANCHOR;
+            }
+            return available;
+        }
+        if (cadence > budget) {
+            // Use the last affordable slot, even if several earlier ones are free.
+            long last = first + (budget - first) / periodNs * periodNs;
+            lastCadenceNs = Math.max(available, last);
+            earlySinceNs = 0;
+            decisionFlags |= CADENCE_BUDGET_LIMIT;
+            return lastCadenceNs;
+        }
+        // A faster source can drift a full slot ahead. Require sustained
+        // headroom at integer rates before intentionally shortening an interval.
+        if (multiple >= 2 && available <= cadence - periodNs &&
+                cadence - periodNs - ready >= decisionMarginNs + periodNs) {
+            if (earlySinceNs == 0) earlySinceNs = ready;
+            if (ready - earlySinceNs >= ADVANCE_AFTER_NS) {
+                cadence -= periodNs;
+                decisionFlags |= REANCHOR;
+                earlySinceNs = 0;
+            }
+        } else {
+            earlySinceNs = 0;
+        }
+        lastCadenceNs = cadence;
+        return cadence;
     }
 
     private long nextSlot(long safeNs) {
@@ -252,8 +300,11 @@ final class AdaptiveFramePacer {
         } else {
             lateFeedback = 0;
             if (cleanSinceNs == 0) cleanSinceNs = target;
-            if (target - cleanSinceNs >= 2_000_000_000L) {
-                marginNs = Math.max(0, marginNs - MARGIN_STEP_NS);
+            // Render callbacks can precede the compositor. Keep half the
+            // initial safety margin and require sustained clean feedback.
+            if (target - cleanSinceNs >= 4_000_000_000L) {
+                long minimum = Math.max(0, periodNs * 11 / 10 - (expectedPresentNs - deadlineNs)) / 2;
+                marginNs = Math.max(Math.min(periodNs / 8, minimum), marginNs - MARGIN_STEP_NS);
                 cleanSinceNs = target;
             }
         }
@@ -267,7 +318,8 @@ final class AdaptiveFramePacer {
         lastPresentSlotNs = 0;
         laterSlot = false;
         if (policy != Policy.FIXED) {
-            stableCallbacks = earlyFrames = lateFeedback = 0;
+            stableCallbacks = lateFeedback = 0;
+            earlySinceNs = lastCadenceNs = 0;
             fractionalSlot = 0;
             lastReadyNs = cleanSinceNs = lastFeedbackNs = 0;
             marginNs = -1;

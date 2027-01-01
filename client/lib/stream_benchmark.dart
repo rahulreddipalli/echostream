@@ -17,9 +17,11 @@ class StreamBenchmarkPage extends StatefulWidget {
       required this.hostUuid,
       required this.player,
       required this.loadFormat,
+      this.setFullscreen,
       this.hostName});
 
   final String hostUuid;
+  final Future<void> Function(bool)? setFullscreen;
   final String? hostName;
   final EmbeddedPlayer player;
   final Future<StreamFormat> Function() loadFormat;
@@ -125,6 +127,9 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   }
 
   bool _ultraLowLatency = false;
+  bool _fullscreen = true;
+  bool _showControls = false;
+  bool get _immersive => _fullscreen && widget.setFullscreen != null;
   bool _running = false, _measuring = false, _finishing = false;
   bool _capturePending = false;
   Timer? _timer, _presentationTimer;
@@ -173,6 +178,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     _presentationTimer?.cancel();
     _releaseViewWait();
     _customMinutes.dispose();
+    if (_running && _immersive) unawaited(widget.setFullscreen!(false));
     widget.player.removeListener(_onPlayer);
     if (_running && !_finishing)
       unawaited(widget.player.stop().catchError((Object _) {}));
@@ -195,7 +201,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       _timer?.cancel();
       setState(() => _measuring = true);
       _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        setState(() => _elapsedSeconds = timer.tick);
+        _elapsedSeconds = timer.tick;
+        if (!_immersive) setState(() {});
         if (timer.tick >= _warmup + _duration) {
           unawaited(_finish(
               error: _cyberpunk ? 'Cyberpunk did not finish in time.' : null,
@@ -213,6 +220,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     _presentationTimer?.cancel();
     setState(() {
       _running = true;
+      _showControls = false;
       _measuring = false;
       _elapsedSeconds = 0;
       _error = null;
@@ -224,6 +232,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
         () => unawaited(
             _finish(error: 'The test did not receive a video frame.')));
     try {
+      if (_immersive) await widget.setFullscreen!(true);
+      if (!mounted || generation != _generation) return;
       final saved = await widget.loadFormat();
       final format = _effective(saved);
       if (!mounted || generation != _generation) return;
@@ -239,6 +249,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       await widget.player.startBenchmark(
           widget.hostUuid, format.width, format.height,
           surfaceViewId: viewId,
+          fullscreen: _immersive,
           pacing: _pacing,
           adaptiveLeadHundredths:
               _pacing == BenchmarkPacing.adaptive && _adaptiveLead.$1 >= 0
@@ -270,6 +281,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
       result = await widget.player.finishBenchmark();
     } on Object {
       error ??= 'Could not finish the test.';
+    } finally {
+      if (mounted && _immersive) await widget.setFullscreen!(false);
     }
     if (!mounted) return;
     setState(() {
@@ -288,6 +301,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
                 'hdrRequested': format.hdr,
               },
               'renderer': _useSurfaceView ? 'SurfaceView' : 'Flutter texture',
+              'fullscreen': _immersive,
               'requestedWorkload': _workload,
               'benchmarkRates': _rates,
               'requestedDurationSeconds': _duration,
@@ -455,12 +469,20 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
             value: _ultraLowLatency,
             onChanged: (value) => setState(() => _ultraLowLatency = value),
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Live graphs'),
-            value: _showGraphs,
-            onChanged: (value) => setState(() => _showGraphs = value),
-          ),
+          if (widget.setFullscreen != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Fullscreen'),
+              value: _fullscreen,
+              onChanged: (value) => setState(() => _fullscreen = value),
+            ),
+          if (!_immersive)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Live graphs'),
+              value: _showGraphs,
+              onChanged: (value) => setState(() => _showGraphs = value),
+            ),
           FutureBuilder<List<Map<String, Object?>>>(
             future: _saved,
             builder: (context, snapshot) {
@@ -543,6 +565,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           else if (report['adaptiveLeadTenths'] case final num lead)
             '${(lead / 10).toStringAsFixed(1)} display periods',
           report['renderer'],
+          if (report['fullscreen'] == true) 'Fullscreen',
         ].whereType<String>().join(' · ')),
         if (report['requestedWorkload'] == 'cyberpunk')
           Text(report['sceneAligned'] == true
@@ -641,6 +664,39 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_running && _immersive) {
+      return PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) unawaited(_finish(interrupted: true));
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(fit: StackFit.expand, children: [
+            _preview(double.infinity),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _showControls = !_showControls),
+            ),
+            if (_showControls)
+              SafeArea(
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: FilledButton(
+                      onPressed: _finishing
+                          ? null
+                          : () => _finish(interrupted: true),
+                      child: const Text('End test'),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      );
+    }
     final measured = (_elapsedSeconds - _warmup).clamp(0, _duration);
     final warming = _measuring && _elapsedSeconds < _warmup;
     return Scaffold(

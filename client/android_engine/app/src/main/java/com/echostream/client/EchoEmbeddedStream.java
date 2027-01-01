@@ -562,6 +562,7 @@ final class EchoEmbeddedStream {
         final String benchmarkWorkload;
         final Integer callAdaptiveLead;
         final boolean benchmarkDeadlineFloor;
+        final boolean benchmarkFullscreen;
         boolean addedKeepScreenOn;
         private DisplayManager displayManager;
         private float previousWindowRefreshRate;
@@ -606,6 +607,7 @@ final class EchoEmbeddedStream {
             testMbps = rate(rates, "mbps", 1, 150);
             callAdaptiveLead = call.argument("benchmarkAdaptiveLeadHundredths");
             benchmarkDeadlineFloor = !Boolean.FALSE.equals(call.argument("benchmarkDeadlineFloor"));
+            benchmarkFullscreen = benchmark && Boolean.TRUE.equals(call.argument("benchmarkFullscreen"));
             benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
             Integer duration = call.argument("benchmarkDurationSeconds");
             benchmarkDuration = duration == null ? 300 : Math.max(10, Math.min(3600, duration));
@@ -814,6 +816,7 @@ final class EchoEmbeddedStream {
         private void recordBenchmarkContext(ConnectivityManager connectivity) {
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("clientDevice", Build.MODEL);
+            metadata.put("fullscreen", benchmarkFullscreen);
             if (target != null && target.pc.name != null) metadata.put("hostName", target.pc.name);
             metadata.put("requestedSurfaceHz", requestedRefreshRate);
             metadata.put("displayWidthDp", activity.getResources().getConfiguration().screenWidthDp);

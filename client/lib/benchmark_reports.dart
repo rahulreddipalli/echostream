@@ -72,6 +72,8 @@ class BenchmarkReports {
             ? null
             : (report['adaptiveLeadTenths'] as num) * 10);
     return [
+      if ((baseline['fullscreen'] ?? false) != (current['fullscreen'] ?? false))
+        'fullscreen',
       if (lead(baseline) != lead(current) ||
           (baseline['adaptiveLeadPolicy'] ?? 'floor') !=
               (current['adaptiveLeadPolicy'] ?? 'floor'))

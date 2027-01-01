@@ -51,6 +51,8 @@ Measure how much of each extra display period comes from the platform deadline, 
 
 [M4.2 measurements on the Fold 5](fold5-m42.md) compare all four presets against fixed Adaptive 1.1 with ULL on. Auto and Smoothest were implemented and evaluated. Keep fixed 1.1 as the gameplay Adaptive default because Auto's lower 120 Hz surface latency came with less even cadence. Balanced was steadier than Smoothest at 120 Hz.
 
+[M4.3 fullscreen trials on the Fold 5](fold5-m43.md) evaluate Adaptive Auto's revised cadence recovery against fixed 1.1 and Balanced with a 120 FPS game cap and 60 FPS video. Test fractional rates, runtime mode switches and a second device before changing the default. Host phase locking remains a separate experiment.
+
 ### Frame pacing presets
 
 Use the selected preset to set the latency and smoothness priorities. Adjust how it runs using the device's observed refresh rate, stream cadence, presentation timing reliability and decoder behavior. Fall back to a compatible policy with the same priority when timing is unreliable. Keep resolution, stream FPS and bitrate under the user's control.

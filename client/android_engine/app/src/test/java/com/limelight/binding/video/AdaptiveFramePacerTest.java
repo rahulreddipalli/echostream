@@ -126,6 +126,35 @@ public class AdaptiveFramePacerTest {
     }
 
     @Test
+    public void adaptiveKeepsPhaseThroughAnIsolatedLatePicture() {
+        AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
+        pacer.targetFor(START - 2 * PERIOD);
+        timeline(pacer, START + PERIOD, PERIOD);
+        timeline(pacer, START + 2 * PERIOD, PERIOD);
+        pacer.targetFor(START + PERIOD);
+        assertEquals(START + 3 * PERIOD, pacer.decisionPresentNs);
+        assertTrue((pacer.decisionFlags & AdaptiveFramePacer.CADENCE_MISS) != 0);
+        timeline(pacer, START + 3 * PERIOD, PERIOD);
+        timeline(pacer, START + 4 * PERIOD, PERIOD);
+        pacer.targetFor(START + 2 * PERIOD);
+        assertEquals(START + 4 * PERIOD, pacer.decisionPresentNs);
+    }
+
+    @Test
+    public void shortReadinessBurstsDoNotChangeAdaptivePhase() {
+        AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
+        pacer.targetFor(START - 2 * PERIOD);
+        for (int i = 1; i <= 12; i++) {
+            long due = START + 2 * i * PERIOD;
+            timeline(pacer, due - PERIOD, PERIOD);
+            timeline(pacer, due, PERIOD);
+            pacer.targetFor(due - PERIOD * 23 / 10);
+            assertEquals(due, pacer.decisionPresentNs);
+            assertEquals(AdaptiveFramePacer.CADENCE_HOLD, pacer.decisionFlags);
+        }
+    }
+
+    @Test
     public void cadenceRequiresAnIntegerMultiple() {
         assertEquals(2, AdaptiveFramePacer.cadenceMultiple(60, 119.88));
         assertEquals(3, AdaptiveFramePacer.cadenceMultiple(30, 90));

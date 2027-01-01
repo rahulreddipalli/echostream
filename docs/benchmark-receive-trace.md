@@ -160,10 +160,18 @@ immediate run has no denominator for deadline or slot miss rates.
 Client stage 25 stores the earliest feasible presentation slot before
 a cadence hold. Stage 26 records nonzero pacing margins. Stage 27 marks
 a conservative fallback (bit 0), a hold (bit 1), and a cadence reset
-(bit 2). Fixed leads also report the earliest slot. Compare decoder
+(bit 2), a cadence target beyond the latency budget (bit 3) and
+a missed cadence target (bit 4). The last two counters describe scheduling
+decisions in Adaptive Auto. Measure actual misses separately using observed
+presentation times. Fixed leads also report the earliest slot. Compare decoder
 output to compositor presentation when evaluating Balanced alongside
 timestamped modes. Surface submission to presentation excludes any
 time already spent in the decoded frame queue.
+
+Android benchmarks default to fullscreen. Tap the video to reveal End test.
+Turn Fullscreen off before starting to see the dashboard and live graphs.
+Compare like display modes. Older traces without the fullscreen field use
+the dashboard preview.
 
 Set Cyberpunk's Frame Generation and frame cap in the game before comparing
 runs. The workload uses saved game graphics settings. Check the generated

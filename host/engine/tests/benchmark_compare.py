@@ -70,7 +70,8 @@ def run_row(folder, data, game, host_hz):
     row = dict(run=folder.name, issues=" | ".join(issues), warnings=" | ".join(warnings),
                workload=workload, width=meta["width"], height=meta["height"], codec=meta["codec"],
                decoder=meta["decoder"], qti_hint=meta.get("qti_low_latency_hint"),
-               renderer=meta["renderer"], pacing=meta["pacing"], ull=meta["ultra_low_latency"],
+               renderer=meta["renderer"], fullscreen=meta.get("fullscreen", "false"),
+               pacing=meta["pacing"], ull=meta["ultra_low_latency"],
                lead=lead, lead_policy=meta.get("adaptive_lead_policy", "floor" if lead else None),
                kbps=meta["configured_bitrate_kbps"],
                video_kbps=host.get("bitrate_kbps"), stream_fps=fps, host_hz=host_hz, phone_hz=phone,
@@ -105,7 +106,7 @@ def run_row(folder, data, game, host_hz):
             row[label + "_" + p] = dist.get(p + "_ms")
     return row
 
-PROFILE = ("workload", "decoder", "qti_hint", "width", "height", "codec", "renderer", "pacing", "ull", "lead", "lead_policy",
+PROFILE = ("workload", "decoder", "qti_hint", "width", "height", "codec", "renderer", "fullscreen", "pacing", "ull", "lead", "lead_policy",
            "kbps", "video_kbps", "stream_fps", "host_hz", "phone_hz", "cap")
 
 

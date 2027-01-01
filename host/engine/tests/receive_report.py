@@ -235,6 +235,8 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
         "pacing_margin": stats(values[26].values()),
         "pacing_fallbacks": sum(bool(flags & 1) for flags in values[27].values()),
         "pacing_reanchors": sum(bool(flags & 4) for flags in values[27].values()),
+        "cadence_budget_limits": sum(bool(flags & 8) for flags in values[27].values()),
+        "cadence_misses": sum(bool(flags & 16) for flags in values[27].values()),
         "presentation_error": signed(predicted, shown),
         "later_slots": sum(values[24].values()),
         "uniform_percent": 100 * uniform / len(gaps) if gaps else None,

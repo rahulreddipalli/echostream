@@ -3664,6 +3664,7 @@ class _EchoScreenState extends State<EchoScreen>
           if (host == null || busy || _embeddedPlayer.texture != null) return;
           unawaited(Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute(
             builder: (_) => StreamBenchmarkPage(
+              setFullscreen: androidLayout ? setPlayerFullscreen : null,
               hostUuid: host, player: _embeddedPlayer,
               hostName: _selectedPc?.name,
               loadFormat: () => _effectiveEmbeddedFormat(null),

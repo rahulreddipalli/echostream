@@ -399,6 +399,7 @@ public final class EchoPerformanceTrace {
                             ",adaptive_later_slot_submissions=" + laterSlotSubmissions.get() : "") +
                     (measurementStart > 0 ? ",benchmark_start_ns=" + measurementStart +
                             ",benchmark_end_ns=" + measurementEnd +
+                            ",fullscreen=" + Boolean.TRUE.equals(context.get("fullscreen")) +
                             ",renderer=" + (surfaceView ? "surface_view" : "flutter_texture") : "") + "\n");
             output.write("time_ns,frame,stage,value\n");
             if (spooledEvents > 0) {

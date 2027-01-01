@@ -43,6 +43,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
   Future<void> startBenchmark(String hostUuid, int width, int height,
       {int? surfaceViewId,
       BenchmarkPacing pacing = BenchmarkPacing.latest,
+      bool fullscreen = false,
       bool ultraLowLatency = false,
       int? adaptiveLeadHundredths,
       bool adaptiveDeadlineFloor = true,
@@ -86,7 +87,8 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
 
 Future<StreamFormat> _format() async => const StreamFormat(1280, 720, 60, 12);
 
-Future<void> _open(WidgetTester tester, _BenchmarkPlayer player) async {
+Future<void> _open(WidgetTester tester, _BenchmarkPlayer player,
+    {Future<void> Function(bool)? fullscreen}) async {
   await tester.binding.setSurfaceSize(const Size(800, 1400));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(MaterialApp(
@@ -94,6 +96,7 @@ Future<void> _open(WidgetTester tester, _BenchmarkPlayer player) async {
     hostUuid: 'paired-pc',
     player: player,
     loadFormat: _format,
+    setFullscreen: fullscreen,
   )));
   await tester.pump();
   if (find.text('Flutter texture').evaluate().isNotEmpty) {
@@ -103,6 +106,28 @@ Future<void> _open(WidgetTester tester, _BenchmarkPlayer player) async {
 }
 
 void main() {
+  testWidgets('fullscreen leaves only the video until tapped and restores the window',
+      (tester) async {
+    final modes = <bool>[];
+    final player = _BenchmarkPlayer();
+    await _open(tester, player, fullscreen: (enabled) async {
+      modes.add(enabled);
+    });
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    await tester.pump();
+    expect(modes, [true]);
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.text('Stream Benchmark'), findsNothing);
+    expect(find.text('End test'), findsNothing);
+    await tester.tapAt(const Offset(400, 700));
+    await tester.pump();
+    await tester.tap(find.text('End test'));
+    await tester.pumpAndSettle();
+    expect(modes, [true, false]);
+    expect(find.text('Benchmark results'), findsOneWidget);
+  });
+
   test('saved reports separate lead policies and accept older tenths', () {
     const old = {'adaptiveLeadTenths': 11};
     const floor = {'adaptiveLeadHundredths': 50, 'adaptiveLeadPolicy': 'floor'};
