@@ -25,6 +25,9 @@ class ReceiveReportTests(unittest.TestCase):
         rows[2]["value"] = 1
         info = diagnostics(host, {}, rows, [], Offset(), {1: 140}, [140], [], 10, 100, 200)
         self.assertEqual(info["capture_policies"], {"arrival": 1})
+        rows[2]["value"] = 3
+        info = diagnostics(host, {}, rows, [], Offset(), {1: 140}, [140], [], 10, 100, 200)
+        self.assertEqual(info["capture_policies"], {"smoothing": 1})
         self.assertEqual(info["wake_error"]["mean_ms"], -1 / MS)
         self.assertIsNone(info["refresh_slots"])
 

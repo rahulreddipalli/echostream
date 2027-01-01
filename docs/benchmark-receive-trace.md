@@ -33,8 +33,8 @@ a future display slot. The offline offset is queue arrival minus stage 18.
 Do not add this signed offset to the causal queue duration. Stage 19 carries
 the pending overwrite count and 18 carries a capture sequence. Stage 20 records
 pickup. The stage 20 value identifies the capture scheduler. Zero is legacy or
-learning, one is arrival-driven and two is surplus. The offline diagnostics count
-these policies for accepted frames in the scene. See the [M3 checkpoint](fold5-m3.md)
+learning, one is arrival-driven, two is surplus and three is M3.1 smoothing. The offline diagnostics count
+these policies for accepted frames in the scene. See the [M3.1 checkpoint](fold5-m31.md)
 for the local override and rollout status. Stages 21 and 22 record the requested and observed capture wake.
 Stage 23 records early rejection under frame zero and is never joined as a
 transmitted frame. Android uses a separate numbering scheme.

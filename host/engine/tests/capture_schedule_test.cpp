@@ -37,14 +37,27 @@ int main() {
     // intervals. Wake on the long interval and bound the short one.
     auto arrived = now;
     for (int i = 0; i < 64; ++i) {
-      arrived += i % 2 ? period / 2 : period + period / 2;
+      arrived += i % 2 ? period - period / 2 : period + period / 2;
       const auto pickup = (std::max)(s.next(), arrived);
       assert(pickup >= now + period * 2 / 3);
-      assert(pickup - arrived <= period / 3);
+      assert(pickup - arrived <= period * 2 / 3);
+      if (i > 36) {
+        assert(s.policy() == schedule::mode::smoothing);
+        assert(std::chrono::abs(pickup - now - period) < period / 40);
+      }
       now = pickup;
       s.observe(++id, arrived, pickup);
-      assert(s.policy() == schedule::mode::arrival);
     }
+    // The delay must fully drain on a stable source without a catch-up burst.
+    for (int i = 0; i < 48; ++i) {
+      arrived += period;
+      const auto pickup = (std::max)(s.next(), arrived);
+      assert(pickup >= now + period * 2 / 3);
+      now = pickup;
+      s.observe(++id, arrived, pickup);
+    }
+    assert(s.policy() == schedule::mode::arrival);
+    assert(now - arrived < period / 20);
     feed(64, 2, period);
     assert(s.policy() == schedule::mode::surplus);
     // The first deadline retains the preceding phase. A surplus producer

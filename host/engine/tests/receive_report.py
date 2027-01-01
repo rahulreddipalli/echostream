@@ -196,7 +196,7 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
     release_slack = [deadline[f] - release[f] for f in deadline.keys() & release.keys()]
     source_ids = [int(r["value"]) for r in host_rows if int(r["stage"]) == 18
                   and int(r["frame"]) in accepted]
-    policy_names = {0: "legacy_or_learning", 1: "arrival", 2: "surplus"}
+    policy_names = {0: "legacy_or_learning", 1: "arrival", 2: "surplus", 3: "smoothing"}
     policies = Counter(policy_names.get(int(r["value"]), "unknown") for r in host_rows
                        if int(r["stage"]) == 20 and int(r["frame"]) in accepted)
     fresh = sorted(all_capture[f] for f in accepted)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <string_view>
@@ -12,7 +13,7 @@ namespace echostream_host {
   public:
     using duration = std::chrono::nanoseconds;
     using time = std::chrono::steady_clock::time_point;
-    enum class mode : unsigned { learning, arrival, surplus };
+    enum class mode : unsigned { learning, arrival, surplus, smoothing };
 
     // Roll out only in benchmarks until irregular WGC sources meet the
     // cadence gate. Allow a local host override for controlled gameplay A/B.
@@ -24,13 +25,14 @@ namespace echostream_host {
 
     explicit capture_schedule(duration interval): period(interval) {}
 
-    mode policy() const { return state; }
+    mode policy() const { return smooth_target == time {} ? state : mode::smoothing; }
     time next() const { return due; }
 
     void reset() {
       state = mode::learning;
       first_id = last_id = 0;
       due = {};
+      clear_history();
     }
 
     void observe(std::uint32_t id, time arrived, time pickup) {
@@ -44,6 +46,12 @@ namespace echostream_host {
         first_id = id;
         first_arrival = arrived;
       }
+      // Consecutive producer IDs are essential: a skipped picture would
+      // masquerade as a full period of delay in the projected phases.
+      if (id - last_id != 1) clear_history();
+      history[write_index] = arrived;
+      write_index = (write_index + 1) % history.size();
+      if (count < history.size()) ++count;
       last_arrival = arrived;
       last_pickup = pickup;
       last_id = id;
@@ -73,9 +81,70 @@ namespace echostream_host {
       }
       tick += period;
       due = (std::max)(pickup + period * 2 / 3, tick - credit);
+      if (state == mode::arrival) {
+        smooth(arrived, pickup);
+      } else {
+        clear_history();
+      }
     }
 
   private:
+    void clear_history() {
+      count = write_index = 0;
+      smooth_target = {};
+    }
+
+    void smooth(time arrived, time pickup) {
+      if (count < history.size()) return;
+
+      // Project each observation onto the current stream slot. Ignore two
+      // outliers at either end. A single step in phase is not oscillation.
+      auto projected = history;
+      unsigned edges = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto index = (write_index + i) % count;
+        projected[i] = history[index] + period * static_cast<int>(count - 1 - i);
+        if (i && std::chrono::abs(projected[i] - projected[i - 1]) > period / 5) {
+          ++edges;
+        }
+      }
+      std::sort(projected.begin(), projected.end());
+      const auto early = projected[2];
+      const auto late = projected[count - 3];
+      const auto spread = late - early;
+      const bool active = smooth_target != time {};
+      // Wider spreads point to drift or stalls. Let the source drive those.
+      if (spread > period * 3 / 4 || std::chrono::abs(arrived - late) > period) {
+        smooth_target = {};
+        return;
+      }
+      const bool irregular = edges >= (active ? 2u : 4u) &&
+                             spread >= (active ? period / 6 : period / 4);
+      if (!active && !irregular) return;
+
+      auto target = active ? smooth_target + period : due;
+      if (irregular) {
+        // Wait near the later arrival phase. Bound the phase adjustment so
+        // the retiming itself cannot introduce a one-frame hitch.
+        const auto error = late + period + period / 100 - target;
+        if (std::chrono::abs(error) > period / 40) {
+          target += std::clamp(error, -period / 10, period / 10);
+        }
+      } else {
+        target -= period / 16;
+        if (target <= (std::max)(due, arrived + period)) {
+          smooth_target = {};
+          return;
+        }
+      }
+      // Never postpone a pickup beyond 1.25 periods from the last one.
+      smooth_target = (std::min)(target, pickup + period * 5 / 4);
+      due = (std::max)(due, smooth_target);
+    }
+
+    std::array<time, 24> history {};
+    std::size_t count {}, write_index {};
+    time smooth_target {};
     duration period;
     mode state = mode::learning;
     std::uint32_t first_id {}, last_id {};
