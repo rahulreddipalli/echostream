@@ -196,7 +196,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private long lastNetDataNum;
     private LinkedBlockingQueue<Integer> outputBufferQueue = new LinkedBlockingQueue<>();
     private static final int OUTPUT_BUFFER_QUEUE_LIMIT = 2;
-    private long lastRenderedFrameTimeNanos;
+    private final BalancedFramePacer balancedPacer = new BalancedFramePacer();
     private HandlerThread choreographerHandlerThread;
     private Handler choreographerHandler;
 
@@ -1137,11 +1137,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             return;
         }
 
-        // Don't render unless a new frame is due. This prevents microstutter when streaming
-        // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
-        long actualFrameTimeDeltaNs = frameTimeNanos - lastRenderedFrameTimeNanos;
-        long expectedFrameTimeDeltaNs = 800000000 / refreshRate; // within 80% of the next frame
-        if (actualFrameTimeDeltaNs >= expectedFrameTimeDeltaNs) {
+        if (balancedPacer.isDue(frameTimeNanos, adaptiveDisplayPeriod(), refreshRate)) {
             // Render up to one frame when in frame pacing mode.
             //
             // NB: Since the queue limit is 2, we won't starve the decoder of output buffers
@@ -1170,7 +1166,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                         }
                     }
 
-                    lastRenderedFrameTimeNanos = frameTimeNanos;
+                    balancedPacer.onRendered();
                     activeWindowVideoStats.totalFramesRendered++;
                     if (useBalancedOutputQueue && performanceTrace != null) {
                         performanceTrace.recordBalancedSubmission();

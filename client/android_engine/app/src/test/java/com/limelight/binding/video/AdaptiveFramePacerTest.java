@@ -180,6 +180,38 @@ public class AdaptiveFramePacerTest {
     }
 
     @Test
+    public void oneToOneBudgetSkipsSingleMissingFramesButExpiresStaleSamples() {
+        for (int hz : new int[]{60, 90, 120}) {
+            long period = Math.round(1e9 / hz);
+            AdaptiveFramePacer pacer = new AdaptiveFramePacer(11, hz, -1, true,
+                    AdaptiveFramePacer.Policy.BUDGET_ONLY);
+            long ready = START;
+            for (int i = 0; i <= hz; i++) {
+                timeline(pacer, ready + 2 * period, period);
+                pacer.targetFor(ready + (i % 2) * 1_000_000L);
+                ready += period;
+            }
+            assertEquals(500_000L, pacer.decisionAllowanceNs);
+            timeline(pacer, ready + 2 * period, period);
+            ready += period;
+            timeline(pacer, ready + 2 * period, period);
+            pacer.targetFor(ready);
+            assertEquals(0, pacer.decisionAllowanceNs);
+            assertTrue((pacer.decisionFlags & AdaptiveFramePacer.REANCHOR) != 0);
+            ready += period;
+            timeline(pacer, ready + 2 * period, period);
+            pacer.targetFor(ready);
+            assertEquals(500_000L, pacer.decisionAllowanceNs);
+            for (int i = 1; i <= 5; i++) {
+                ready += period;
+                timeline(pacer, ready + 2 * period, period);
+                if (i == 2 || i >= 4) pacer.targetFor(ready);
+            }
+            assertEquals(0, pacer.decisionAllowanceNs);
+        }
+    }
+
+    @Test
     public void shortReadinessBurstsDoNotChangeAdaptivePhase() {
         AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
         pacer.targetFor(START - 2 * PERIOD);

@@ -66,11 +66,14 @@ def schedule(frames, refresh, fps, policy):
     spacing = multiple if multiple > 1 else max(1, stream / refresh)
     last = anchor = early = previous = None
     fraction = 0
-    # Positive readiness interval error over the preceding second only.
+    # One stream second of usable samples. C skips isolated missing inputs at 1:1.
+    keep_isolated = policy.name == "budget_only" and abs(stream - refresh) <= refresh // 500
+    last_sample = None
     errors = deque(maxlen=max(1, round(fps)))
     for f in frames:
         ready = f.ready
         grid = f.grid + round(policy.phase * refresh)
+        usable = True
         if previous is not None:
             gap = ready - previous
             if gap < 0:
@@ -80,8 +83,13 @@ def schedule(frames, refresh, fps, policy):
                 fraction = 0
                 if last is not None and last <= ready:
                     last = None
+                usable = False
+                if not keep_isolated or last_sample is None or ready - last_sample >= 3 * stream:
+                    errors.clear()
+            elif gap == 0 and policy.budget_cap:
                 errors.clear()
             else:
+                last_sample = ready
                 errors.append(max(0, gap - stream))
         previous = ready
         initial = min(refresh // 4, max(0, refresh * 11 // 10 - f.platform))
@@ -89,7 +97,7 @@ def schedule(frames, refresh, fps, policy):
         margin = f.margin if f.margin is not None else initial // 2
         margin = round(margin * policy.margin_scale)
         budget_slots = policy.budget
-        if (policy.vary_margin or policy.budget_cap) and len(errors) == errors.maxlen:
+        if usable and (policy.vary_margin or policy.budget_cap) and len(errors) == errors.maxlen:
             # Re-evaluate once per frame using only arrivals already observed.
             tail = percentile(errors, .90)
             if policy.vary_margin:

@@ -43,7 +43,7 @@ Open **Stream Benchmark → Benchmark rates**. Choose stream FPS, Windows virtua
 
 Classify unknown, source-limited, surplus, static and stalled states using original arrival intervals, queue age, overwrites, capture timeouts and encoder pressure. For capped sources experiment with arrival-driven pickup. For surplus sources test bounded freshest-frame selection near the encode deadline. Coordinate the early-frame reject threshold with capture. Limit waits and repeats, preserve static refresh and keyframe recovery, reset on scene or mode change. Compare age, unique frames, CPU load, encode intervals and presentation tails. Keep the existing path as fallback.
 
-## M4 · Android presentation (phase 5)
+## M4 · Android presentation (phase 5, complete)
 
 [M4.1 measurements on the Fold 5](fold5-m41.md) cover the fixed leads, immediate release and the Android deadline control. The sweep used 1.1 as its reference.
 
@@ -73,13 +73,15 @@ The largest timing changes appeared between host submission and phone kernel rec
 
 [48 fullscreen Cyberpunk trials](fold5-m48.md) tested C, fixed 1.1, Auto and Balanced at 20 and 50 Mbps with 60, 90 and 120 FPS streams on a 120 Hz Fold 5. Keep fixed 1.1 as the gameplay default. C led Adaptive cadence at 60 and 90 FPS, with a latency cost at 90 FPS. C did not consistently improve 120 FPS. This checkpoint covers one phone and one game.
 
-Before changing defaults, prioritise these open issues.
+### M4.9 · M4 complete
 
-1. Fix and regression-test Balanced 90 FPS on 120 Hz. The decoder sustained approximately 90 FPS but the release gate delivered only 60. Validate fractional slot ordering and actual throughput together.
-2. Isolate the 120 FPS host shortfall with a higher-rate game source and matched capture traces. Most long handoff gaps were already visible at Windows capture arrival. Measure the 1:1 scheduler separately from spare-refresh recovery.
-3. Recheck the C history reset rule and readiness distribution by rate. Test the tradeoff against packet delivery spread across supported links and other games and devices before any rollout. Preserve independent preset priorities, stable fallback and manual controls under Advanced.
+[18 scored Fold 5 Cyberpunk runs](fold5-m49.md) close Android presentation work for this milestone. Balanced now schedules fractional rates against accumulated due times. At 90 FPS on 120 Hz it improved from about 60 to 89.11 fresh FPS with 97.65% ordered cadence, just below 98%. C retains its readiness history through isolated 1:1 misses. Its positive allowance rose from 4–8% to 65–80% of decisions at 120 FPS and 50 Mbps.
 
-Initial Fold 1440p60/120 Hz screening targets remain at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and at least 59.8 fresh FPS. Reject changes that hide drops, add latency beyond repeat uncertainty or worsen tail stutter. These thresholds do not replace the overall success criteria. M5 remains pending.
+**Keep fixed 1.1 as the Adaptive gameplay default.** C improved cadence at 60 and 90 FPS but added 3.30 ms median decoder-output-to-display time at 90 FPS and showed no repeatable advantage at 120 FPS. Keep C benchmark-only. Retain the existing manual choices. These results cover one phone at one display rate and bitrate. Require wider validation before changing defaults.
+
+M4 is closed with remaining performance targets tracked across milestones. Retain the Fold 1440p60/120 Hz screening goals of ≥99.5% even cadence, ≤0.6 ms jitter, ≤17 ms median decoder-output-to-display, ≤35/45 ms median/P95 callback-to-display and ≥59.8 fresh FPS. Track ≥98% ordered cadence at 90/120 and ≥99% at 120/120 with sufficient source frames. Do not mask drops or tail stutter with averages.
+
+**Next is M5 clock quality.** Start with passive measurements at 60 FPS on 120 Hz using fixed 1.1 and Balanced as references. Validate uncertainty, drift and reset behavior before testing steering. Keep fractional cadence and 1:1 supply limits as separate controls. Carry the ~115 FPS capture limitation into host capture follow-up and packet delivery stalls into M6. No phase steering has been enabled.
 
 ### Architecture and validation across rates
 

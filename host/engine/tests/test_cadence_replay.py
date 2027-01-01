@@ -66,6 +66,16 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(variants["stay"][0], 1050*MS)
         self.assertEqual(variants["budget_only"][0], 1060*MS)
 
+    def test_one_to_one_c_history_expires_after_a_stall(self):
+        policy = next(p for p in POLICIES if p.name == "budget_only")
+        warm = [(10*i + 2*(i % 2))*MS for i in range(101)]
+        for gap, expected in [(20, 1070*MS), (30, None)]:
+            # Last buffer needs half a millisecond of allowance to fit.
+            tail = [(1000 + gap + dt)*MS for dt in (0, 12, 20, 20.5)]
+            frames = [Frame(i, int(t), int(t), 0, 9*MS, 0)
+                      for i, t in enumerate(warm + tail)]
+            self.assertEqual(list(schedule(frames, 10*MS, 100, policy))[-1][0], expected)
+
     def test_timestamp_order(self):
         frames, period = samples(60, 120)
         with self.assertRaises(ValueError):

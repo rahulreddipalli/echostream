@@ -19,15 +19,23 @@ final class AdaptiveFramePacer {
     // stream second. Reuse storage and never allocate on the decoder hot path.
     private final long[] errors, ordered;
     private int samples, cursor;
+    private long lastSampleNs;
     long decisionAllowanceNs;
 
     private long allowance(long ready, long streamPeriod) {
         if (errors == null || lastReadyNs == 0) return 0;
         long gap = ready - lastReadyNs;
         if (gap <= 0 || gap > streamPeriod * 7 / 4) {
-            samples = cursor = 0;
+            // At 1:1 a single missing input often looks like a two-period gap.
+            // Retire the cadence phase below, but exclude that interval from C's
+            // jitter estimate. Consecutive gaps must still expire stale history.
+            if (policy != Policy.BUDGET_ONLY || Math.abs(streamPeriod - periodNs) > periodNs / 500
+                    || gap <= 0 || ready - lastSampleNs >= 3 * streamPeriod) {
+                samples = cursor = 0;
+            }
             return 0;
         }
+        lastSampleNs = ready;
         errors[cursor] = Math.max(0, gap - streamPeriod);
         cursor = (cursor + 1) % errors.length;
         if (samples < errors.length) samples++;
@@ -356,6 +364,7 @@ final class AdaptiveFramePacer {
         laterSlot = false;
         if (policy != Policy.FIXED) {
             samples = cursor = 0;
+            lastSampleNs = 0;
             stableCallbacks = lateFeedback = 0;
             earlySinceNs = lastCadenceNs = 0;
             fractionalSlot = 0;
