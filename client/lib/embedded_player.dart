@@ -84,6 +84,7 @@ class EmbeddedPlayer extends ChangeNotifier {
           bool fullscreen = false,
           bool ultraLowLatency = false,
           int? adaptiveLeadHundredths,
+          String? adaptiveVariant,
           bool adaptiveDeadlineFloor = true,
           int durationSeconds = 300,
           Map<String, int> rates = const {},
@@ -99,6 +100,7 @@ class EmbeddedPlayer extends ChangeNotifier {
         'benchmarkRates': rates,
         'benchmarkPacing': pacing.name,
         'benchmarkUltraLowLatency': ultraLowLatency,
+        if (adaptiveVariant != null) 'benchmarkAdaptiveVariant': adaptiveVariant,
         if (adaptiveLeadHundredths != null) ...{
           'benchmarkAdaptiveLeadHundredths': adaptiveLeadHundredths,
           'benchmarkDeadlineFloor': adaptiveDeadlineFloor,

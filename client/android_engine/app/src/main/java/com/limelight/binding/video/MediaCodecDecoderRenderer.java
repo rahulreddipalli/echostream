@@ -395,7 +395,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                         prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor,
                         prefs.deviceSmoothest ? AdaptiveFramePacer.Policy.SMOOTHEST :
                                 prefs.adaptiveLeadAuto && prefs.benchmarkLeadHundredths < 0
-                                        ? AdaptiveFramePacer.Policy.ADAPTIVE : AdaptiveFramePacer.Policy.FIXED)
+                                        ? AdaptiveFramePacer.benchmarkPolicy(prefs.benchmarkAdaptiveVariant)
+                                        : AdaptiveFramePacer.Policy.FIXED)
                 : null;
         this.crashListener = crashListener;
         this.consecutiveCrashCount = consecutiveCrashCount;
@@ -1372,12 +1373,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                             lastDecoderPtsUs = presentationTimeUs;
 
                             if (adaptiveFramePacer != null) {
-                                long targetNs = adaptiveFramePacer.targetFor(System.nanoTime());
+                                long readyNs = System.nanoTime();
+                                long targetNs = adaptiveFramePacer.targetFor(readyNs);
                                 if (performanceTrace != null) {
                                     performanceTrace.adaptiveDecision(lastIndex, adaptiveFramePacer.decisionPresentNs,
                                             adaptiveFramePacer.decisionDeadlineNs, adaptiveFramePacer.usedLaterSlot(),
                                             adaptiveFramePacer.decisionEarliestNs, adaptiveFramePacer.decisionMarginNs,
-                                            adaptiveFramePacer.decisionFlags);
+                                            adaptiveFramePacer.decisionFlags, readyNs, adaptiveFramePacer.decisionAllowanceNs);
                                 }
                                 if (targetNs == AdaptiveFramePacer.DISCARD) {
                                     discardTracedOutput(lastIndex, 2);

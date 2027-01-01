@@ -141,6 +141,45 @@ public class AdaptiveFramePacerTest {
     }
 
     @Test
+    public void benchmarkVariantsKeepNewPhaseAndRenderFeedback() {
+        for (String variant : new String[]{"stay", "small_budget", "budget_only"}) {
+            AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.benchmarkPolicy(variant), PERIOD);
+            assertTrue(pacer.usesRenderFeedback());
+            pacer.targetFor(START - 2 * PERIOD);
+            timeline(pacer, START + PERIOD, PERIOD);
+            timeline(pacer, START + 2 * PERIOD, PERIOD);
+            pacer.targetFor(START + PERIOD);
+            assertEquals(START + 3 * PERIOD, pacer.decisionPresentNs);
+            assertTrue((pacer.decisionFlags & AdaptiveFramePacer.REANCHOR) != 0);
+            timeline(pacer, START + 3 * PERIOD, PERIOD);
+            timeline(pacer, START + 4 * PERIOD, PERIOD);
+            pacer.targetFor(START + 2 * PERIOD + 2_000_000L);
+            assertEquals(START + 5 * PERIOD, pacer.decisionPresentNs);
+        }
+        assertEquals(AdaptiveFramePacer.Policy.ADAPTIVE, AdaptiveFramePacer.benchmarkPolicy("device"));
+    }
+
+    @Test
+    public void allowanceUsesFullWindowRespectsCapsAndClearsAfterStalls() {
+        for (String variant : new String[]{"stay", "small_budget", "budget_only"}) {
+            AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.benchmarkPolicy(variant), PERIOD);
+            for (int i = 0; i <= 60; ++i) {
+                long t = START + 2 * i * PERIOD;
+                if (i > 0) {
+                    timeline(pacer, t - PERIOD, PERIOD);
+                    timeline(pacer, t, PERIOD);
+                }
+                pacer.targetFor(t - 2 * PERIOD + (i % 2) * 5_000_000L);
+                if (i < 60) assertEquals(0, pacer.decisionAllowanceNs);
+            }
+            long cap = variant.equals("stay") ? 0 : PERIOD / (variant.equals("small_budget") ? 8 : 4);
+            assertEquals(cap, pacer.decisionAllowanceNs);
+            pacer.targetFor(START + 122 * PERIOD);
+            assertEquals(0, pacer.decisionAllowanceNs);
+        }
+    }
+
+    @Test
     public void shortReadinessBurstsDoNotChangeAdaptivePhase() {
         AdaptiveFramePacer pacer = devicePacer(AdaptiveFramePacer.Policy.ADAPTIVE, PERIOD);
         pacer.targetFor(START - 2 * PERIOD);

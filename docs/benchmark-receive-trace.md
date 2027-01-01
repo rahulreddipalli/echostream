@@ -173,6 +173,13 @@ Turn Fullscreen off before starting to see the dashboard and live graphs.
 Compare like display modes. Older traces without the fullscreen field use
 the dashboard preview.
 
+M4.7 Android stage 28 stores the actual monotonic scheduler input time in
+the value column. Stage 29 records nonzero additional queue allowance in
+nanoseconds. A zero allowance emits no stage 29. The Adaptive benchmark
+policies are stay (A), small_budget (B) and budget_only (C). Compare each
+separately from device (Auto) and floor (fixed). Older traces use stage 22
+log time as an input approximation in replay.
+
 Set Cyberpunk's Frame Generation and frame cap in the game before comparing
 runs. The workload uses saved game graphics settings. Check the generated
 summary to verify the settings used during each run.

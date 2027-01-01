@@ -560,6 +560,7 @@ final class EchoEmbeddedStream {
         final boolean benchmarkUltraLowLatency;
         final int benchmarkDuration;
         final String benchmarkWorkload;
+        final String callAdaptiveVariant;
         final Integer callAdaptiveLead;
         final boolean benchmarkDeadlineFloor;
         final boolean benchmarkFullscreen;
@@ -605,6 +606,7 @@ final class EchoEmbeddedStream {
             phoneHz = rate(rates, "phone", 24, 480);
             testFps = rate(rates, "fps", 24, 240);
             testMbps = rate(rates, "mbps", 1, 150);
+            callAdaptiveVariant = call.argument("benchmarkAdaptiveVariant");
             callAdaptiveLead = call.argument("benchmarkAdaptiveLeadHundredths");
             benchmarkDeadlineFloor = !Boolean.FALSE.equals(call.argument("benchmarkDeadlineFloor"));
             benchmarkFullscreen = benchmark && Boolean.TRUE.equals(call.argument("benchmarkFullscreen"));
@@ -672,6 +674,10 @@ final class EchoEmbeddedStream {
                     case "adaptive":
                         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
                         prefs.adaptiveLeadAuto = prefs.benchmarkLeadHundredths < 0;
+                        if (prefs.adaptiveLeadAuto && ("stay".equals(callAdaptiveVariant) ||
+                                "small_budget".equals(callAdaptiveVariant) || "budget_only".equals(callAdaptiveVariant))) {
+                            prefs.benchmarkAdaptiveVariant = callAdaptiveVariant;
+                        }
                         break;
                     case "smoothest":
                         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS;
@@ -711,7 +717,7 @@ final class EchoEmbeddedStream {
                         benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
                 if ("adaptive".equals(benchmarkPacing)) {
                     if (prefs.adaptiveLeadAuto) {
-                        trace.setAdaptiveLead(-1, true);
+                        trace.setAdaptiveVariant(prefs.benchmarkAdaptiveVariant);
                     } else {
                         trace.setAdaptiveLead(prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor);
                     }

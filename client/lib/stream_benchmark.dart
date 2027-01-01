@@ -105,21 +105,30 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
 
   late bool _useSurfaceView = defaultTargetPlatform == TargetPlatform.android;
   BenchmarkPacing _pacing = BenchmarkPacing.latest;
+  static const _variants = {
+    -2: ('stay', 'A · Keep new phase'),
+    -3: ('small_budget', 'B · Up to 1/8 refresh'),
+    -4: ('budget_only', 'C · Up to 1/4 refresh'),
+  };
   static const _leads = [
     (-1, true),
+    (110, true),
+    (-2, true),
+    (-3, true),
+    (-4, true),
     (0, false),
     (50, false),
     (60, false),
     (75, false),
     (90, false),
     (100, true),
-    (110, true),
     (120, true),
     (50, true),
   ];
   (int, bool) _adaptiveLead = (-1, true);
 
   String _leadLabel(int lead, bool floor) {
+    if (_variants[lead] case final variant?) return variant.$2;
     if (lead == -1) return 'Auto (device-aware)';
     if (lead == 0) return 'Immediate release';
     final value = (lead / 100).toStringAsFixed(lead % 10 == 0 ? 1 : 2);
@@ -255,6 +264,9 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
               _pacing == BenchmarkPacing.adaptive && _adaptiveLead.$1 >= 0
                   ? _adaptiveLead.$1
                   : null,
+          adaptiveVariant: _pacing == BenchmarkPacing.adaptive
+              ? _variants[_adaptiveLead.$1]?.$1
+              : null,
           adaptiveDeadlineFloor: _adaptiveLead.$2,
           ultraLowLatency: _ultraLowLatency,
           durationSeconds: _duration,
@@ -558,6 +570,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           report['transport'],
           benchmarkTitle(_workload),
           benchmarkTitle(_pacing.name),
+          for (final variant in _variants.values)
+            if (report['adaptiveLeadPolicy'] == variant.$1) variant.$2,
           if (report['adaptiveLeadPolicy'] == 'device')
             _leadLabel(-1, true)
           else if (report['adaptiveLeadHundredths'] case final num lead)

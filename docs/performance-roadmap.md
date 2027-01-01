@@ -65,10 +65,15 @@ Measure how much of each extra display period comes from the platform deadline, 
 
 The largest timing changes appeared between host submission and phone kernel receipt. The prior frame's spread proved weak as an advance warning. Seek actual transmit timing and compare packet trains across sizes and network conditions before attributing the variation to Wi-Fi. Capture the exact scheduler input timestamp, unconstrained target, timeline resets and codec feedback before relying on small replay differences.
 
-### M4.7–M4.8 · Pending review
+### M4.7 · Benchmark variants measured
 
-1. **M4.7, bounded control experiment.** Evaluate staying on the revised phase first, then the ⅛ and ¼ refresh allowances separately against Auto and fixed 1.1. Confirm actual compositor timing and discard counts. Require new traces from another game and a matching N6 build. Estimate recent time to complete a frame given actual bytes, packet spacing, decoder timing and deadline slack. Compare preserving cadence through an isolated miss, continuing on a new phase and a bounded margin. Keep source selection, packet scheduling and display timing independently switchable. Avoid stacking a full frame of headroom at multiple stages. Respect the selected preset, use stable fallback timing when confidence is low and keep optional overrides under Advanced. Leave feedback steering to M5.
-2. **M4.8, device validation.** Repeat fullscreen comparisons against Balanced, 1.1 and the current Auto on the Fold and Find N6. For the first Fold 1440p60/120 Hz screening, aim for at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and 59.8 fresh FPS. Reject improvements that add latency beyond repeat uncertainty, hide drops, or worsen tail stutter. These screening thresholds do not replace the overall success criteria.
+[Fold 5 fullscreen measurements](fold5-m47.md) cover 24 Cyberpunk runs. Benchmark-only A keeps the new phase, B adds up to ⅛ refresh of dynamic allowance and C up to ¼. C reached 99.23% even presentation at 120 Hz versus 98.48% for fixed 1.1 and 99.73% for Balanced. C spent 0.59 ms longer after decode than fixed and 18.21 ms less than Balanced. At 60 Hz all six policies exceeded 99.9% even presentation. Keep fixed 1.1 in gameplay. C remains experimental.
+
+### M4.8 · Pending review
+
+Validate C against Balanced, fixed 1.1 and current Auto on more games and a matching Find N6 build. Investigate host pickup variation independently. Keep source selection, packet scheduling and display timing independently switchable. Avoid stacking a full frame of headroom at multiple stages. Respect the selected preset, use stable fallback timing when confidence is low and keep optional overrides under Advanced. Leave feedback steering to M5.
+
+Repeat fullscreen comparisons against Balanced, 1.1 and the current Auto on the Fold and Find N6. For the first Fold 1440p60/120 Hz screening, aim for at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and 59.8 fresh FPS. Reject improvements that add latency beyond repeat uncertainty, hide drops, or worsen tail stutter. These screening thresholds do not replace the overall success criteria.
 
 ### Architecture and validation across rates
 

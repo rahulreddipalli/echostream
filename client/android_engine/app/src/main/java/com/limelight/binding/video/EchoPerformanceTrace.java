@@ -64,6 +64,11 @@ public final class EchoPerformanceTrace {
         phoneHz = phone;
     }
 
+    public void setAdaptiveVariant(String variant) {
+        adaptiveLead = -1;
+        adaptivePolicy = variant;
+    }
+
     public void setAdaptiveLead(int hundredths, boolean floor) {
         adaptiveLead = hundredths;
         adaptivePolicy = hundredths < 0 ? "device" : hundredths == 0 ? "immediate" : floor ? "floor" : "direct";
@@ -225,7 +230,7 @@ public final class EchoPerformanceTrace {
     }
 
     public void adaptiveDecision(int index, long predicted, long deadline, boolean later,
-                                 long earliest, long margin, int flags) {
+                                 long earliest, long margin, int flags, long readyNs, long allowanceNs) {
         if (benchmarkPacing == null || index >= OUTPUT_SLOTS || !begin()) return;
         try {
             long pts = outputPts.get(index);
@@ -236,6 +241,8 @@ public final class EchoPerformanceTrace {
             if (earliest != 0) appendByPts(pts, 25, now, earliest);
             if (margin != 0) appendByPts(pts, 26, now, margin);
             if (flags != 0) appendByPts(pts, 27, now, flags);
+            appendByPts(pts, 28, now, readyNs);
+            if (allowanceNs > 0) appendByPts(pts, 29, now, allowanceNs);
         } finally { lock.unlock(); }
     }
 

@@ -6,7 +6,37 @@ final class AdaptiveFramePacer {
     private static final long MAX_TIMESTAMP_LEAD_NS = 4_000_000;
     private static final long QUEUE_BUDGET_MARGIN_NS = 1_000_000;
     private static final int CONSERVATIVE_LEAD_TENTHS = 12;
-    enum Policy { FIXED, ADAPTIVE, SMOOTHEST }
+    enum Policy { FIXED, ADAPTIVE, SMOOTHEST, STAY, SMALL_BUDGET, BUDGET_ONLY }
+
+    static Policy benchmarkPolicy(String variant) {
+        if ("stay".equals(variant)) return Policy.STAY;
+        if ("small_budget".equals(variant)) return Policy.SMALL_BUDGET;
+        if ("budget_only".equals(variant)) return Policy.BUDGET_ONLY;
+        return Policy.ADAPTIVE;
+    }
+
+    // Match offline replay: P90 positive readiness interval excess over one
+    // stream second. Reuse storage and never allocate on the decoder hot path.
+    private final long[] errors, ordered;
+    private int samples, cursor;
+    long decisionAllowanceNs;
+
+    private long allowance(long ready, long streamPeriod) {
+        if (errors == null || lastReadyNs == 0) return 0;
+        long gap = ready - lastReadyNs;
+        if (gap <= 0 || gap > streamPeriod * 7 / 4) {
+            samples = cursor = 0;
+            return 0;
+        }
+        errors[cursor] = Math.max(0, gap - streamPeriod);
+        cursor = (cursor + 1) % errors.length;
+        if (samples < errors.length) samples++;
+        if (samples < errors.length) return 0;
+        System.arraycopy(errors, 0, ordered, 0, samples);
+        java.util.Arrays.sort(ordered);
+        long p90 = ordered[(9 * samples - 1) / 10];
+        return Math.min(periodNs / (policy == Policy.SMALL_BUDGET ? 8 : 4), p90 / 2);
+    }
 
     static final int TIMING_FALLBACK = 1;
     static final int CADENCE_HOLD = 2;
@@ -56,6 +86,9 @@ final class AdaptiveFramePacer {
 
     AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor, Policy policy) {
         this.policy = policy;
+        int window = Math.max(1, Math.min(1000, Math.round(streamFps)));
+        errors = policy == Policy.SMALL_BUDGET || policy == Policy.BUDGET_ONLY ? new long[window] : null;
+        ordered = errors == null ? null : new long[window];
         this.streamFps = streamFps;
         int normal = leadTenths >= 10 && leadTenths <= 12 ? leadTenths : CONSERVATIVE_LEAD_TENTHS;
         this.leadHundredths = benchmarkLead >= 0 && benchmarkLead <= 120 ? benchmarkLead : normal * 10;
@@ -99,6 +132,7 @@ final class AdaptiveFramePacer {
     synchronized long targetFor(long readyNs) {
         laterSlot = false;
         decisionPresentNs = decisionDeadlineNs = decisionEarliestNs = decisionMarginNs = 0;
+        decisionAllowanceNs = 0;
         decisionFlags = 0;
         if (policy != Policy.FIXED) return deviceTarget(readyNs);
         // Use a real monotonic release timestamp even for immediate mode so
@@ -171,7 +205,9 @@ final class AdaptiveFramePacer {
         decisionMarginNs = reliable ? marginNs : safeLead - platformLead;
         boolean smoothest = policy == Policy.SMOOTHEST;
         long target = reliable && smoothest ? first + periodNs : first;
-        long budget = Math.max(target, readyNs + (smoothest ? 4 : 3) * periodNs - QUEUE_BUDGET_MARGIN_NS);
+        decisionAllowanceNs = allowance(readyNs, streamPeriod);
+        long budget = Math.max(target, readyNs + (smoothest ? 4 : 3) * periodNs
+                + decisionAllowanceNs - QUEUE_BUDGET_MARGIN_NS);
         if (!reliable) decisionFlags = TIMING_FALLBACK;
 
         if (lastReadyNs > 0 && readyNs - lastReadyNs > streamPeriod * 7 / 4) {
@@ -232,7 +268,8 @@ final class AdaptiveFramePacer {
             decisionFlags |= CADENCE_MISS;
             earlySinceNs = 0;
             // Preserve phase only for a single isolated miss with a spare slot.
-            if (multiple >= 2 && available == cadence + periodNs && anchor == occupied) {
+            if (policy == Policy.ADAPTIVE && multiple >= 2 &&
+                    available == cadence + periodNs && anchor == occupied) {
                 lastCadenceNs = cadence;
             } else {
                 lastCadenceNs = available;
@@ -271,7 +308,7 @@ final class AdaptiveFramePacer {
     }
 
     boolean usesRenderFeedback() {
-        return policy == Policy.ADAPTIVE;
+        return policy != Policy.FIXED && policy != Policy.SMOOTHEST;
     }
 
     synchronized void submitted(long ptsUs) {
@@ -318,6 +355,7 @@ final class AdaptiveFramePacer {
         lastPresentSlotNs = 0;
         laterSlot = false;
         if (policy != Policy.FIXED) {
+            samples = cursor = 0;
             stableCallbacks = lateFeedback = 0;
             earlySinceNs = lastCadenceNs = 0;
             fractionalSlot = 0;

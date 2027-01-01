@@ -136,22 +136,25 @@ def analyze(folder):
     warmup = []
     frames = []
     misses = set()
-    auto = meta.get("adaptive_lead_policy") == "device"
+    lead = meta.get("adaptive_lead_policy")
+    auto = lead in ("device", "stay", "small_budget", "budget_only")
+    reference_name = "auto" if lead == "device" else lead if auto else "fixed"
     for number, e in events.items():
         if not {5, 22, 23, 25} <= e.keys():
             continue
-        ready, target = e[22]
+        logged, target = e[22]
+        ready = e[28][1] if 28 in e else logged
         deadline, grid = e[23][1], e[25][1]
         if not 0 < deadline < target or grid <= 0:
             continue
         flags = e.get(27, (0, 0))[1]
-        if ready >= begin and flags & 16:
+        if logged >= begin and flags & 16:
             misses.add(number)
-        if ready >= begin and 6 in e:
+        if logged >= begin and 6 in e:
             recorded[number] = target
         sample = Frame(number, e[5][0], ready, grid, target-deadline,
                        e.get(26, (0, 0))[1] if auto else None, bool(flags & 1))
-        (warmup if ready < begin else frames).append(sample)
+        (warmup if logged < begin else frames).append(sample)
     warmup.sort(key=lambda f: f.ready)
     frames.sort(key=lambda f: f.ready)
     info = dict(group=folder.parent.name, run=folder.name, fps=fps, hz=1e9/refresh,
@@ -176,9 +179,9 @@ def analyze(folder):
         if not auto and meta.get("adaptive_lead_hundredths") != "110":
             raise ValueError("Reference must be Adaptive Auto or fixed 1.1")
         for policy in POLICIES:
-            reference = policy.name == ("auto" if auto else "fixed")
+            reference = policy.name == reference_name
             result = score(frames, refresh, fps, policy, recorded if reference else None, warmup)
-            replay.append(dict(**info, observed_misses=len(misses),
+            replay.append(dict(**info, reference_policy=reference_name, observed_misses=len(misses),
                                outputs=sum(5 in e and e[5][0] >= begin for e in events.values()),
                                recorded_releases=len(recorded), **result))
     return replay, diagnostics

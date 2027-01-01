@@ -370,6 +370,7 @@ public class PreferenceConfiguration {
     public boolean adaptiveLeadAuto;
     public boolean deviceSmoothest;
     // In-memory benchmark overrides only. Never read from persisted preferences.
+    public String benchmarkAdaptiveVariant = "device";
     public int benchmarkLeadHundredths = -1;
     public boolean benchmarkDeadlineFloor = true;
     public boolean absoluteMouseMode;

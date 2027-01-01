@@ -13,6 +13,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
   Map<String, int>? overrides;
   String? workloadMode;
   BenchmarkPacing? requestedPacing;
+  String? requestedVariant;
   int? requestedLead;
   bool? requestedFloor;
   bool? requestedUltraLowLatency;
@@ -46,6 +47,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
       bool fullscreen = false,
       bool ultraLowLatency = false,
       int? adaptiveLeadHundredths,
+      String? adaptiveVariant,
       bool adaptiveDeadlineFloor = true,
       int durationSeconds = 300,
       Map<String, int> rates = const {},
@@ -56,6 +58,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
     expect(hostUuid, 'paired-pc');
     expect((width, height), (1280, 720));
     requestedPacing = pacing;
+    requestedVariant = adaptiveVariant;
     requestedLead = adaptiveLeadHundredths;
     requestedFloor = adaptiveDeadlineFloor;
     requestedUltraLowLatency = ultraLowLatency;
@@ -106,6 +109,29 @@ Future<void> _open(WidgetTester tester, _BenchmarkPlayer player,
 }
 
 void main() {
+  for (final variant in {
+    'A · Keep new phase': 'stay',
+    'B · Up to 1/8 refresh': 'small_budget',
+    'C · Up to 1/4 refresh': 'budget_only',
+  }.entries) {
+    testWidgets('Adaptive benchmark passes ${variant.value}', (tester) async {
+      final player = _BenchmarkPlayer();
+      await _open(tester, player);
+      await tester.tap(find.text('Adaptive'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Auto (device-aware)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(variant.key).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start test'));
+      await tester.pump();
+      expect(player.requestedVariant, variant.value);
+      expect(player.requestedLead, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      player.dispose();
+    });
+  }
+
   testWidgets('fullscreen leaves only the video until tapped and restores the window',
       (tester) async {
     final modes = <bool>[];
