@@ -106,11 +106,13 @@ Keep device-aware tuning automatic by default. Put supported manual pacing overr
 
 First design continuous low-overhead clock tracking with offset bounds, drift, RTT outlier rejection, reconnect and suspend resets. Validate against injected drift and asymmetry. Clock mapping alone never steers capture.
 
-### Wired control before M5
+### Wired control before M5 · complete
+
+[18 Ethernet runs matched to M4.9 Wi-Fi](fold5-m49e.md) reduced P95 frame spacing changes from first host submission to receive completion by 64–65% at each rate. Fixed 1.1 at 60 FPS reached 99.28% cadence and 29.39 ms capture-to-display P50. Completed-frame-to-display P50 remained around 20 ms. Keep 1.1 and use both links for passive clock validation. The 90/120 fractional cadence and 120 FPS host supply limits persist. M5 has not started.
 
 Optimise for variable Wi-Fi and use direct Ethernet as the control. Base timing decisions on observed delivery and deadline reliability. Keep the fast path on stable links. Separate persistent phase error and clock drift from transient delivery spikes. Measure recovery after a burst before adding extra queue time.
 
-Repeat the [M4.9 matrix](fold5-m49.md) on the Fold 5 over direct Ethernet before enabling steering. Preserve all 18 trials in the original order, including the extra 60 FPS pair. Match the game cap, 120 Hz displays, fullscreen 1440p HEVC SDR, 50 Mbps, frame generation off, ULL on and M3.1 capture. Verify the paired host address, interface byte counters and actual rates. Keep ADB traffic light and defer trace exports until after each scene. Record USB versus TCP debugging, power state and thermals as possible confounders.
+For replication, repeat the [M4.9 matrix](fold5-m49.md) on the Fold 5 over direct Ethernet before enabling steering. Preserve all 18 trials in the original order, including the extra 60 FPS pair. Match the game cap, 120 Hz displays, fullscreen 1440p HEVC SDR, 50 Mbps, frame generation off, ULL on and M3.1 capture. Verify the paired host address, interface byte counters and actual rates. Keep ADB traffic light and defer trace exports until after each scene. Record USB versus TCP debugging, power state and thermals as possible confounders.
 
 Compare run distributions against all Wi-Fi trials. Keep best individual runs as references only. Report host supply, packet span, first packet to display, complete frame to display, decoder output to display, surface submission to display, cadence, gaps and clock uncertainty. Use the same-clock phone measurements to separate network delivery from downstream costs. A historical comparison cannot isolate network effects fully. Repeat matched Wi-Fi controls if the difference drives a policy change.
 
