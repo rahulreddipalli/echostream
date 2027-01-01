@@ -106,6 +106,33 @@ Keep device-aware tuning automatic by default. Put supported manual pacing overr
 
 First design continuous low-overhead clock tracking with offset bounds, drift, RTT outlier rejection, reconnect and suspend resets. Validate against injected drift and asymmetry. Clock mapping alone never steers capture.
 
+### Wired control before M5
+
+Optimise for variable Wi-Fi and use direct Ethernet as the control. Base timing decisions on observed delivery and deadline reliability. Keep the fast path on stable links. Separate persistent phase error and clock drift from transient delivery spikes. Measure recovery after a burst before adding extra queue time.
+
+Repeat the [M4.9 matrix](fold5-m49.md) on the Fold 5 over direct Ethernet before enabling steering. Preserve all 18 trials in the original order, including the extra 60 FPS pair. Match the game cap, 120 Hz displays, fullscreen 1440p HEVC SDR, 50 Mbps, frame generation off, ULL on and M3.1 capture. Verify the paired host address, interface byte counters and actual rates. Keep ADB traffic light and defer trace exports until after each scene. Record USB versus TCP debugging, power state and thermals as possible confounders.
+
+Compare run distributions against all Wi-Fi trials. Keep best individual runs as references only. Report host supply, packet span, first packet to display, complete frame to display, decoder output to display, surface submission to display, cadence, gaps and clock uncertainty. Use the same-clock phone measurements to separate network delivery from downstream costs. A historical comparison cannot isolate network effects fully. Repeat matched Wi-Fi controls if the difference drives a policy change.
+
+### Fullscreen refresh selection · reference for M5
+
+Test whether a phone running at the stream FPS (1:1) can keep its even cadence while approaching the latency of an exact higher multiple (2:1 or 4:1). Fullscreen does not guarantee a physical mode switch. Log requested and observed refresh, compositor intervals and mode changes. Keep game FPS, host Hz, stream FPS and phone Hz separate.
+
+In [M4.7](fold5-m47.md), Fold 5 fullscreen Adaptive 1.1 at 1440p60 HEVC, 50 Mbps, ULL on and a 120 Hz host gave these two-run means. The benchmark used M3.1 capture. Retest the gameplay capture path before changing defaults.
+
+|Phone Hz|Even intervals|Jitter ms|Decoder output to display P50 ms|Capture to display P50 / P95 ms|
+|---:|---:|---:|---:|---:|
+|60|99.97%|0.57|35.16|52.04 / 63.39|
+|120|98.48%|1.26|16.28|34.09 / 43.36|
+
+* Start with steering off. Alternate matched 60/60 and 60/120 trials (stream FPS / phone Hz), then repeat with steering on only after simulation passes. Compare fixed 1.1 and Balanced separately. Vary bitrate and source headroom. Measure source age, deadline misses, fresh FPS, cadence, jitter, P50/P95/P99 latency, long gaps, power and heat. A later capture of an older frame can mislead a latency comparison.
+* Treat preset preferences as hypotheses. For Adaptive and Lowest Latency test integer multiples first. For Balanced and Smoothest test 1:1 first. Compare 30/60 and 30/120, native 90/90 on Find N6, and 120/120 with sufficient source supply. On Fold 5 compare Auto, a 90 Hz request, 96 and 120 Hz for 90 FPS. Neither 96 nor 120 divides evenly by 90. Score interval order and worst holds. Preserve manual overrides and never silently change video FPS.
+* Proposed first gate for the clock tracker is a P95 offset half-bound below 1 ms with validated coverage under injected drift and asymmetric delay. Reject uncertain samples and verify fallback on sleep, reconnect and mode changes. Report time spent eligible for steering.
+* For Fold 1440p60 aim for ≥99.5% even cadence and ≥59.8 fresh FPS with median output-to-display latency within 1 ms of the matched unsteered 120 Hz Adaptive baseline. Require repeatable results without worse tail latency, stutter or stale frames. Keep ≥99.9% cadence as the longer-term goal. The same latency at 60 Hz is a stretch goal because compositor delay may persist.
+* If 1:1 meets both goals, prefer it where measured power or smoothness improves. If only 2:1 succeeds, retain that option for latency-sensitive presets. If neither benefits or timing is unreliable, keep the unsteered policy. Record upstream delivery stalls separately for M6.
+
+### Phase-locking research and experiment
+
 Research references for a later experiment include Nightjar fa7dd971e314117f919f97c419dad04dee2efe16 (protocol/core/src/phase_lock.rs and MediaCodecVsyncPacer.java) and Rubylight 0b1d086d7706dfe2c945cc5fa46335be6c244f94 (rust/core/media-policy/src/phase_sync.rs and rust/host/stream/src/stream/client_refresh.rs). Recheck those revisions before implementation.
 
 * Measure pre-pacer readiness relative to the earliest feasible Android deadline. Estimate circular P10 and spread over 500 ms with at least ten observations. Send at most every 250 ms, reset after one second stale. Prototype a negotiated 16-byte v1 feedback message (candidate 0x5530, check collisions) on encrypted stream control only. Preserve compatibility when unsupported.

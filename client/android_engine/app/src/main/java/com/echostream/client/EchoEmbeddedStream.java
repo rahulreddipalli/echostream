@@ -711,7 +711,7 @@ final class EchoEmbeddedStream {
             String gl = GlPreferences.readPreferences(activity).glRenderer;
             MediaCodecHelper.initialize(activity, gl);
             ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
-            boolean metered = connectivity.isActiveNetworkMetered();
+            boolean metered = EchoNetwork.isMetered(connectivity);
             if (benchmark) {
                 trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
                         benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
@@ -840,6 +840,7 @@ final class EchoEmbeddedStream {
             }
             try {
                 NetworkCapabilities caps = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+                if (caps == null) caps = EchoNetwork.localEthernet(connectivity);
                 if (caps != null) {
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                         metadata.put("transport", "Wi-Fi");

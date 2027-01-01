@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.net.ConnectivityManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -82,8 +83,9 @@ final class EchoHostBridge {
 
     private void startIfNeeded() {
         if (requested && foreground) {
-            android.net.ConnectivityManager network = activity.getSystemService(android.net.ConnectivityManager.class);
-            if (network != null && network.getActiveNetwork() == null) {
+            ConnectivityManager network = activity.getSystemService(ConnectivityManager.class);
+            if (network != null && network.getActiveNetwork() == null &&
+                    EchoNetwork.localEthernet(network) == null) {
                 stopPolling();
                 discoveryError = "No network connection";
                 return;

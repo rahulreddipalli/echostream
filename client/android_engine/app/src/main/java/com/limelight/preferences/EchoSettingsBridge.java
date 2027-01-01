@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
+import com.echostream.client.EchoNetwork;
 import com.limelight.EditProfileActivity;
 import java.util.Objects;
 import androidx.fragment.app.FragmentActivity;
@@ -486,7 +487,7 @@ public final class EchoSettingsBridge {
                     launchQuality.put("encoding", encoding);
                     launchQuality.put("hdr", quality.enableHdr);
                     ConnectivityManager network = activity.getSystemService(ConnectivityManager.class);
-                    boolean metered = network != null && network.isActiveNetworkMetered();
+                    boolean metered = EchoNetwork.isMetered(network);
                     launchQuality.put("bitrate", metered ? quality.meteredBitrate : quality.bitrate);
                     result.success(launchQuality); return true;
                 case "settingsSnapshot":
