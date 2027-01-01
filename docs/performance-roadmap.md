@@ -69,11 +69,17 @@ The largest timing changes appeared between host submission and phone kernel rec
 
 [Fold 5 fullscreen measurements](fold5-m47.md) cover 24 Cyberpunk runs. Benchmark-only A keeps the new phase, B adds up to ⅛ refresh of dynamic allowance and C up to ¼. C reached 99.23% even presentation at 120 Hz versus 98.48% for fixed 1.1 and 99.73% for Balanced. C spent 0.59 ms longer after decode than fixed and 18.21 ms less than Balanced. At 60 Hz all six policies exceeded 99.9% even presentation. Keep fixed 1.1 in gameplay. C remains experimental.
 
-### M4.8 · Pending review
+### M4.8 · Fold 5 matrix complete
 
-Validate C against Balanced, fixed 1.1 and current Auto on more games and a matching Find N6 build. Investigate host pickup variation independently. Keep source selection, packet scheduling and display timing independently switchable. Avoid stacking a full frame of headroom at multiple stages. Respect the selected preset, use stable fallback timing when confidence is low and keep optional overrides under Advanced. Leave feedback steering to M5.
+[48 fullscreen Cyberpunk trials](fold5-m48.md) tested C, fixed 1.1, Auto and Balanced at 20 and 50 Mbps with 60, 90 and 120 FPS streams on a 120 Hz Fold 5. Keep fixed 1.1 as the gameplay default. C led Adaptive cadence at 60 and 90 FPS, with a latency cost at 90 FPS. C did not consistently improve 120 FPS. This checkpoint covers one phone and one game.
 
-Repeat fullscreen comparisons against Balanced, 1.1 and the current Auto on the Fold and Find N6. For the first Fold 1440p60/120 Hz screening, aim for at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and 59.8 fresh FPS. Reject improvements that add latency beyond repeat uncertainty, hide drops, or worsen tail stutter. These screening thresholds do not replace the overall success criteria.
+Before changing defaults, prioritise these open issues.
+
+1. Fix and regression-test Balanced 90 FPS on 120 Hz. The decoder sustained approximately 90 FPS but the release gate delivered only 60. Validate fractional slot ordering and actual throughput together.
+2. Isolate the 120 FPS host shortfall with a higher-rate game source and matched capture traces. Most long handoff gaps were already visible at Windows capture arrival. Measure the 1:1 scheduler separately from spare-refresh recovery.
+3. Recheck the C history reset rule and readiness distribution by rate. Test the tradeoff against packet delivery spread across supported links and other games and devices before any rollout. Preserve independent preset priorities, stable fallback and manual controls under Advanced.
+
+Initial Fold 1440p60/120 Hz screening targets remain at least 99.5% even cadence, at most 0.6 ms jitter, 17 ms median decoder-output-to-display, 35/45 ms median/P95 callback-to-display and at least 59.8 fresh FPS. Reject changes that hide drops, add latency beyond repeat uncertainty or worsen tail stutter. These thresholds do not replace the overall success criteria. M5 remains pending.
 
 ### Architecture and validation across rates
 
