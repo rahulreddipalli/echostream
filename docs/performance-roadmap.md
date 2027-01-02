@@ -2,13 +2,15 @@
 
 Make a normal game launch smooth, responsive and dependable at the player's chosen resolution, FPS, bitrate, codec, HDR and pacing preference. Adapt to the existing game, host, display and connection. No game cap, lower graphics or per-title engineering is a condition of success. Keep pairing, pinned read-only management, existing decoders and opt-in hardware boundaries intact.
 
-**Local review · 2 January 2027 · `engine-performance` based on `2d1b8ba`.** The [coupled capture and delivery experiment](m3-m6-coupled.md) found no general win for bypassing encoder rejection. Prioritise uncapped gameplay with measured supply and matched wired and wireless paths. Local experiments do not change the frozen trial count.
+**Hardware checkpoint · 2 January 2027 · `engine-performance` at `4e2fa90`.** [All 16 uncapped Fold 5 controls](fold5-uncapped.md) completed on the updated host and client. Every trial confirmed a single video ingress interface. At 120 FPS the game averaged 203.35 FPS, WGC retrieved 117.43 Hz and bitstream output reached 114.55 FPS. Acquisition and early rejection both deserve attention. Three delivery-side gaps clustered in one wireless run. All capture samples reported background focus. Repeat with confirmed foreground and isolate selection from rejection before changing gameplay. This is a separate cohort from M4.10.
+
+**Earlier local review based on `2d1b8ba`.** The [coupled capture and delivery experiment](m3-m6-coupled.md) found no general win for bypassing encoder rejection. Prioritise uncapped gameplay with measured supply and matched wired and wireless paths. Local experiments do not change the frozen trial count.
 
 **Earlier checkpoint at `39de925`.** M1/M2 tooling operates. M3.1 remains experimental. M4.1–M4.9E diagnostics are complete. **M4.10 is in progress, 43/54 capped Fold trials**. The integration build is not reproducible from this checkout alone. No active M5 or adaptive M6 policy has earned deployment.
 
 [Current code and measurements](performance-audit.md) · [Primary research and competitor pins](performance-research.md) · [Evidence matrix, budgets and preset eligibility](performance-policy.md) · [Run cards and mandatory promotion gate](performance-acceptance.md) · [Interim trials](fold5-m410.md)
 
-**Workload identity.** The [benchmark comparison guide](benchmark-receive-trace.md#separate-gameplay-workloads-before-comparing-variants) now separates reported graphics settings and has an optional uncapped screen. All 79 archived trials are capped controls. A zero clamp alone cannot identify pressure, surplus or game-side limiters.
+**Workload identity.** The [benchmark comparison guide](benchmark-receive-trace.md#separate-gameplay-workloads-before-comparing-variants) separates reported graphics settings and has an optional uncapped screen. The 79 earlier trials are capped controls. The 16 later runs report −1 with the limiter disabled. Preserve manual profile labels because game summaries omit several graphics settings. A disabled limiter alone cannot identify pressure, surplus or external limits.
 
 **Uncapped workload controls.** [WGC minimum update request and evidence](m3-wgc-supply.md#a-control-that-matters-for-uncapped-play) vary with stream FPS. Source now reads the property back once in benchmark window setup and separates unlike comparison profiles. Historical values are unknown. Paired B1/B2 work must keep the capture configuration fixed within each pair.
 
