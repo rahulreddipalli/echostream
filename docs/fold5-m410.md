@@ -1,5 +1,7 @@
 # M4.10 · Fold 5 Cyberpunk results at the overnight pause
 
+**Follow-up · 2 January 2027.** The [separate background comparison](fold5-m410-bridge.md) covers the remaining settings on the frozen binaries without changing this foreground checkpoint. Separate [uncapped supply tests](fold5-uncapped.md), [capture comparison](fold5-m32c.md) and [link checks](fold5-m612.md) are now available. The text below preserves the status at the pause.
+
 **43 of 54 scored runs complete.** Ethernet is complete with 27 runs. Wi-Fi has 16 runs including its three old-build controls. All 11 outstanding runs are Wi-Fi repeats. This checkpoint covers the capped game tests. The separate uncapped and lighter graphics comparisons are still pending.
 
 [All 43 trials](fold5-m410.csv) · [All 62 gaps of at least 50 ms](fold5-m410-gaps.csv) · [Test plan](performance-roadmap.md) · [Earlier Ethernet control](fold5-m49e.md)

@@ -1,0 +1,4 @@
+trial,start_s,gap_ms,slots,screen,step,delivery_exposed,missing_callback,callback_peak_ms,ready_peak_ms,request_peak_ms,returned_peak_ms,first_peak_ms,last_peak_ms,read_peak_ms,complete_peak_ms,output_peak_ms
+17-ultra-D-F-wired,49.122,24.9951,3,callback,1,0,0,16.3955,16.9298,16.9362,16.9391,16.91914,17.08828,17.0188,17.01896,19.30411
+18-ultra-D-F-wired,45.7888,24.99031,3,callback,1,0,0,16.055,17.1216,17.1204,17.1191,17.30086,17.20417,17.21792,17.21688,17.96901
+18-ultra-D-F-wired,46.38864,24.99323,3,callback,1,0,0,24.6733,24.9828,25.0189,25.0388,24.99326,24.80214,24.79151,24.79125,22.4901

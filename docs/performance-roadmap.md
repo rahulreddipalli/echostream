@@ -2,6 +2,8 @@
 
 Make a normal game launch smooth, responsive and dependable at the player's chosen resolution, FPS, bitrate, codec, HDR and pacing preference. Adapt to the existing game, host, display and connection. No game cap, lower graphics or per-title engineering is a condition of success. Keep pairing, pinned read-only management, existing decoders and opt-in hardware boundaries intact.
 
+**Current reference · 2 January 2027.** [Decision register from M1 onward](performance-decisions.md) · [M6.1–2 Fold 5 evidence](fold5-m612.md). Completed a 16-run uncapped observer comparison, three extra Ethernet controls and 128 controlled packet tests. Retain M3.1 and fixed Adaptive 1.1 for research. Keep the gameplay defaults. Wi-Fi had 176 additional full-period delivery stretches versus 43 wired. Only 54 of the 176 were led by growth within a picture. Measure actual socket overflow and the first packet separately from the rest before testing a bounded sender change. A general delay or quality reduction is unsupported.
+
 **M3.2c · 2 January 2027.** [All 24 uncapped Fold 5 trials, simulations and decision](fold5-m32c.md). Prioritise severe stalls, cadence, jitter, worst-second consistency and latency tails at the chosen stream rate. Use matched fresh FPS to guard against trading away useful pictures. Keep M3.1 as the leading live candidate. The confidence experiment reduced simulated variable-supply risk but did not establish an improvement over M3.1 in live delivery. Keep M2 as the gameplay default. Foreground remains unverified.
 
 **M3.2a/b · 2 January 2027.** [20 uncapped Ethernet trials and a trace-loss repeat](fold5-capture-factorial.md) separated pickup from early rejection. M3.1 delivered 116.79 fresh FPS versus M2's 113.95, with 97.54% versus 95.04% one-slot cadence and 24.86 versus 26.53 ms median capture-availability to compositor presentation. First-packet latency increased and every run remained background.
@@ -50,7 +52,7 @@ Make a normal game launch smooth, responsive and dependable at the player's chos
 
 **Recovery age.** The [relative-age replay](m6-recovery-age.md) found little extra time to first update after completion, but over one extra stream period to confirm a fresh sequence. All compressed M4.10 incidents were clustered in one trial without a quiet prior reference. Only 1/24 Adaptive first updates admitted a guarded replacement while preserving the next observed identity. [Later slots](m6-recovery-slots.md) had potential with future information, but a one-output hold missed its replication target. Preserve release timing and return to upstream delivery.
 
-1. **Now** — preserve the exact M4.10 build and controls, reconcile the remaining 11 wireless repeats and prove benchmark/live equivalence. Start B1/B2 uncapped and live B4 work on a separate frozen baseline as soon as parity permits. Do not wait for a new lead sweep.
+1. **Now** — preserve the M4.10 controls and verify foreground and live parity. Retain the separate uncapped B1/B2 evidence. Before M6.3 add an opt-in effective socket size and drop counter, compare the same settings at 60 FPS, and capture B4 interaction and recovery at the selected quality. Keep the live player unchanged while testing hypotheses.
 2. **In parallel** — M1/M2 measurement gaps, M6.1–2 stall localization, M5.1–2 passive clock and local slack, M7 format/quality verification, M8 optical calibration and lifecycle safety. These need no active steering. Check observer cost before combining instruments.
 3. **Then** — use the first avoidable divergence to choose among M3 selection, M4 release and M6 delivery. Isolate one actuator per experiment. Test interactions only after individual effects, with neutral, A, B and A+B controls. M5 steering competes with these options and may be rejected.
 4. **Release** — M9 promotes only validated conditions. Close a hypothesis with evidence of delivery or documented rejection. Track completed diagnostics separately from production readiness. Reopen assumptions if the branch, devices or evidence change.
@@ -201,6 +203,8 @@ Compare run distributions against all Wi-Fi trials. Keep best individual runs as
 
 ## M4.10 · Gameplay integration and production parity
 
+**Later rig check.** [New profile regression test](../client/android_engine/app/src/test/java/com/limelight/preferences/EchoGameplayParityTest.java) verified ordinary and gameplay-mode benchmark inheritance, stale override isolation, fallback and switching titles without changing storage. [Background Wi-Fi comparison](fold5-m410-bridge.md) uses the original binaries in a separate block. Matching foreground and end-to-end player parity remain open. The 43 earlier trials remain frozen. Keep fixed 1.1 as reference and preserve C for controlled research.
+
 **In progress.** [Interim results](fold5-m410.md) supersede the planned matrix. [Current code](performance-audit.md) still diverges on title settings, benchmark overrides, capture and renderer eligibility. [Artemis routing and independent platform studies](performance-research.md) reinforce the need to inspect effective behaviour. Keep timing algorithms fixed. Follow the [run sheet](performance-acceptance.md) before changing policy. If the local build is recovered, diff it first and preserve existing work.
 
 ### What the evidence supports
@@ -291,6 +295,8 @@ In [M4.7](fold5-m47.md), Fold 5 fullscreen Adaptive 1.1 at 1440p60 HEVC, 50 Mbps
 * Begin with one fixed-rate client and a surplus source. Simulate a 1.5 ms margin, 50% gain, 0.25 ms maximum correction per step, 1% trim ceiling and three-second timeout. Evaluate discrete 2× capture opportunities separately from irregular sources. Test 63/64 interval thresholds with 30/120-frame hysteresis. Disable steering when source-limited, uncertain, stale or unstable. Reset on client, display and rate changes. Compare against M3/M4 separately and combined.
 
 ## M6 · Network resilience
+
+**M6.1–2 · Diagnostic implementation and first device screen complete.** [Results, limits and reproduction](fold5-m612.md). The send observer recorded no intra-frame pacing opportunity at 1440p120, 50 Mbps configured. The 116.64 ms freeze was already visible at kernel receipt with all originals accounted for. A later Ethernet shift did not follow timestamp auditing. Synthetic drain losses localized to the separate probe socket on repeat. Do not transfer its buffer setting to gameplay. Recheck actual receive headroom, larger frames, pre-first-packet variation and long outages separately. No new packet scheduling policy selected.
 
 **M6.1 observer control.** [Clock request screen](m6-probe-exposure.md) found a successful request start just before 1/14 M4.9 and 0/4 new M4.10 wireless delivery interruptions. No replicated excess. Retain observer-off controls because failed requests, local spooling and dashboard costs remain unresolved.
 
