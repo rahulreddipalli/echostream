@@ -6,7 +6,106 @@ from pathlib import Path
 import re
 from statistics import median
 
+import game_profile
 from receive_report import report
+
+
+# Keep request identity even when two different hints yield the same final Hz.
+# Session transitions are outcomes, so preserve them without selecting on them.
+REQUEST_FIELDS = ("requested_host_hz", "requested_phone_hz", "requested_phone_highest",
+                  "configured_rate_token", "requested_surface_hz", "phone_rate_selection",
+                  "phone_rate_fallback", "surface_rate_hint", "capture_request", "capture_override",
+                  "metered_bitrate_selected", "launch_transport", "network_hint", "network_hint_source",
+                  "video_ingress_status", "video_ingress_transport")
+
+
+def ingress_counts(meta, issues, warnings):
+    fields = ("video_socket_reads", "video_socket_bytes", "video_ingress_reads",
+              "video_ingress_bytes", "video_ingress_truncated", "video_ingress_changes")
+    counts = {name: int(meta[name]) if name in meta else None for name in fields}
+    status, route = meta.get("video_ingress_status"), meta.get("video_ingress_transport")
+    if status == "single":
+        reads, size, known, known_size, truncated, changes = counts.values()
+        if (not reads or reads < 0 or size is None or size < reads or reads != known or
+                size != known_size or truncated != 0 or changes != 0 or
+                route not in ("Wi-Fi", "Ethernet", "Cellular")):
+            issues.append("inconsistent video ingress coverage")
+        elif meta.get("launch_transport") in ("Wi-Fi", "Ethernet", "Cellular",) and route != meta["launch_transport"]:
+            warnings.append("video and launch interfaces differed")
+    elif route:
+        issues.append("unconfirmed video interface assignment")
+    elif status:
+        warnings.append("no single confirmed video ingress class")
+    return counts
+
+
+def session_evidence(meta, issues, warnings):
+    cleanup = meta.get("benchmark_cleanup")
+    if cleanup and cleanup not in ("closed", "already_idle"):
+        warnings.append("benchmark cleanup " + cleanup)
+    if meta.get("native_renderer") and meta["native_renderer"] != meta.get("renderer"):
+        issues.append("native renderer mismatch")
+    if meta.get("phone_rate_fallback") == "true":
+        warnings.append("phone request fell back")
+    if meta.get("surface_rate_hint") in ("failed", "invalid_surface", "unattempted"):
+        warnings.append("video surface hint unavailable")
+    changes = meta.get("display_or_rate_changes")
+    if changes is not None and int(changes) > 0:
+        warnings.append("display or rate changed since startup")
+    hint_changes = meta.get("network_hint_changes")
+    if hint_changes is not None and int(hint_changes) > 0:
+        warnings.append("Android network hint changed since startup")
+    if meta.get("launch_hint_conflict_seen") == "true":
+        warnings.append("launch socket and network hint disagreed")
+    if meta.get("network_hint") in ("VPN", "Multiple", "Unknown"):
+        warnings.append("ambiguous Android network hint")
+    return {key: meta.get(key) for key in REQUEST_FIELDS} | ingress_counts(meta, issues, warnings) | {
+        "network_hint_changes": int(hint_changes) if hint_changes is not None else None,
+        "launch_hint_conflict_seen": meta.get("launch_hint_conflict_seen"),
+        "launch_hint_conflict": meta.get("launch_hint_conflict"),
+        "display_or_rate_changes": int(changes) if changes is not None else None,
+        "reported_refresh_hz": meta.get("reported_refresh_hz"),
+        "native_renderer": meta.get("native_renderer"),
+        "benchmark_cleanup": cleanup,
+    }
+
+
+WGC_FIELDS = ("wgc_interval_state", "wgc_config_fps", "wgc_pool",
+              "wgc_requested_100ns", "wgc_reported_100ns")
+
+
+def capture_interval(folder, issues, warnings):
+    """Versioned WGC setup evidence. Do not assume the requested rate was applied."""
+    result = dict.fromkeys(WGC_FIELDS)
+    path = folder / "wgc.txt"
+    if not path.is_file():
+        return result
+    lines = path.read_text(encoding="utf-8").splitlines()
+    entries = [line.partition("Benchmark WGC interval_v=")[2] for line in lines
+               if "Benchmark WGC interval_v=" in line]
+    if not entries:
+        return result
+    if len(entries)!=1 or sum("Benchmark WGC output=" in line for line in lines)>1:
+        issues.append("ambiguous WGC setup")
+        return result
+    match = re.fullmatch(r"1 fps=([1-9][0-9]{0,5}) pool=([1-9][0-9]{0,2}) "
+                         r"state=(reported|query_failed|unavailable|set_failed|read_failed) "
+                         r"requested_100ns=(-1|[0-9]{1,18}) reported_100ns=(-1|[0-9]{1,18})",entries[0])
+    if not match:
+        issues.append("malformed WGC setup")
+        return result
+    fps,pool,state,request,reported = match.groups()
+    request,reported = int(request),int(reported)
+    if ((state in ("query_failed","unavailable")) != (request == -1)
+            or request == 0 or (state == "reported") != (reported >= 0)):
+        issues.append("inconsistent WGC setup")
+        return result
+    if state!="reported":
+        warnings.append("WGC update interval unverified")
+    elif request!=reported:
+        warnings.append("WGC update interval differs from request")
+    return dict(zip(WGC_FIELDS,(state,int(fps),int(pool),request if request>=0 else None,
+                               reported if reported>=0 else None)))
 
 
 def observed_host(folder):
@@ -30,6 +129,8 @@ def run_row(folder, data, game, host_hz):
     workload = meta["requested_workload"]
     seconds = (int(meta["benchmark_end_ns"]) - int(meta["benchmark_start_ns"])) / 1e9
     issues, warnings = [], []
+    evidence = session_evidence(meta, issues, warnings)
+    evidence.update(capture_interval(folder,issues,warnings))
     if host and (host.get("workload") != workload or
                  any(host.get(k) != meta[k] for k in ("width", "height"))):
         issues.append("host workload or resolution mismatch")
@@ -46,12 +147,17 @@ def run_row(folder, data, game, host_hz):
     if host and abs(float(host["framerate"]) - fps) > fps * .004:
         issues.append("stream FPS mismatch")
     if workload == "cyberpunk":
+        evidence.update(game_profile.evidence(folder,game,issues,warnings))
         if not game or game.get("capturePrerollSeconds", 0) < 1 or game.get("resultAfterCaptureSeconds", 1) > 0:
             issues.append("incomplete scene")
-        if game.get("gameFrameGenerationType") != 0:
+        if not game_profile.numeric(game.get("gameFrameGenerationType")) or game["gameFrameGenerationType"] != 0:
             issues.append("frame generation unverified or active")
-        if game.get("gameFpsCap") and game["gameAverageFps"] < game["gameFpsCap"] * .9975:
+        if (game_profile.numeric(game.get("gameFpsCap")) and game["gameFpsCap"]>0
+                and game_profile.numeric(game.get("gameAverageFps"))
+                and game["gameAverageFps"] < game["gameFpsCap"] * .9975):
             warnings.append("source below cap")
+    else:
+        evidence.update(dict.fromkeys(game_profile.COLUMNS))
     if diag["wgc_timestamp_after_arrival"]:
         warnings.append("WGC timestamp can follow callback")
     if not diag["source_samples_in_scene"]:
@@ -71,11 +177,14 @@ def run_row(folder, data, game, host_hz):
                workload=workload, width=meta["width"], height=meta["height"], codec=meta["codec"],
                decoder=meta["decoder"], qti_hint=meta.get("qti_low_latency_hint"),
                renderer=meta["renderer"], fullscreen=meta.get("fullscreen", "false"),
+               capture_policy=meta.get("capture_policy"), transport=meta.get("transport"),
+               transport_source=meta.get("transport_source"), settings_mode=meta.get("settings_mode"),
                pacing=meta["pacing"], ull=meta["ultra_low_latency"],
                lead=lead, lead_policy=meta.get("adaptive_lead_policy", "floor" if lead else None),
                kbps=meta["configured_bitrate_kbps"],
                video_kbps=host.get("bitrate_kbps"), stream_fps=fps, host_hz=host_hz, phone_hz=phone,
-               cap=game.get("gameFpsCap"), game_fps=game.get("gameAverageFps"),
+               cap=game.get("gameFpsCap") if game_profile.numeric(game.get("gameFpsCap")) else None,
+               game_fps=game.get("gameAverageFps"),
                handoff_fps=diag["handoffs_in_scene"] / seconds,
                handoff_jitter=diag["handoff_intervals"].get("stddev_ms"),
                handoff_gaps=diag["handoff_gaps_over_1_5_periods"],
@@ -104,17 +213,18 @@ def run_row(folder, data, game, host_hz):
     ):
         for p in ("p50", "p95", "p99"):
             row[label + "_" + p] = dist.get(p + "_ms")
-    return row
+    return row | evidence
 
 PROFILE = ("workload", "decoder", "qti_hint", "width", "height", "codec", "renderer", "fullscreen", "pacing", "ull", "lead", "lead_policy",
-           "kbps", "video_kbps", "stream_fps", "host_hz", "phone_hz", "cap")
+           "kbps", "video_kbps", "stream_fps", "host_hz", "phone_hz", "cap",
+           "capture_policy", "transport", "transport_source", "settings_mode") + REQUEST_FIELDS + WGC_FIELDS + game_profile.COLUMNS
 
 
 def compare(rows):
     groups = {}
     for row in rows:
         if not row["issues"]:
-            key = tuple(row[k] for k in PROFILE)
+            key = tuple(row.get(k) if k in REQUEST_FIELDS + WGC_FIELDS + game_profile.COLUMNS else row[k] for k in PROFILE)
             groups.setdefault(key, {}).setdefault(row["cohort"], []).append(row)
     for key, cohorts in groups.items():
         for name, records in cohorts.items():
@@ -144,6 +254,9 @@ def main():
     parser.add_argument("runs", nargs="+", type=Path, help="one directory per run")
     parser.add_argument("--baseline", nargs="+", type=Path, default=[])
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--uncapped-screen", action="store_true",
+                        help="Require reported zero Cyberpunk clamp, VSync off and graphics evidence. "
+                             "Does not establish GPU pressure, surplus or lack of external limiters.")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     rows, seen, failures = [], set(), []
@@ -155,8 +268,14 @@ def main():
                 if run_id in seen:
                     raise ValueError("duplicate run")
                 games = list(folder.glob("*-game.json"))
+                if games:
+                    trace, = folder.glob("*-android-[0-9]*[0-9].csv")
+                    if len(games)!=1 or games[0].stem != trace.stem+"-game":
+                        raise ValueError("mixed game evidence")
                 game = json.loads(games[0].read_text(encoding="utf-8")) if len(games) == 1 else {}
                 row = run_row(folder, data, game, observed_host(folder))
+                if args.uncapped_screen:
+                    row["issues"] = " | ".join(filter(None,[row["issues"],*game_profile.uncapped_issues(row)]))
                 seen.add(run_id)
                 rows.append({"cohort": cohort, **row})
                 print(cohort, folder.name, row["issues"] or "included", flush=True)

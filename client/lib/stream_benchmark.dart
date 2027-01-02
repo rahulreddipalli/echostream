@@ -18,7 +18,14 @@ class StreamBenchmarkPage extends StatefulWidget {
       required this.player,
       required this.loadFormat,
       this.setFullscreen,
+      this.gameProfiles = const {},
+      this.loadProfileFormat,
+      this.loadProfileSettings,
       this.hostName});
+
+  final Map<String, String> gameProfiles;
+  final Future<StreamFormat> Function(String?)? loadProfileFormat;
+  final Future<Map<String, Object?>> Function(String?)? loadProfileSettings;
 
   final String hostUuid;
   final Future<void> Function(bool)? setFullscreen;
@@ -35,17 +42,49 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   final _customMinutes = TextEditingController(text: '10');
   int _minutes = 5;
   String _workload = 'dynamic';
+  String _mode = 'custom';
+  bool _customSurface = defaultTargetPlatform == TargetPlatform.android;
+  String _capture = 'source';
+  String _profile = '';
+  bool get _gameplay => _mode == 'gameplay';
+  String? get _selectedProfile =>
+      _gameplay && _profile.isNotEmpty ? _profile : null;
+  int _loadId = 0;
+  Map<String, Object?>? _profileSettings;
+
+  Future<StreamFormat> _readFormat() =>
+      _gameplay && widget.loadProfileFormat != null
+          ? widget.loadProfileFormat!(_selectedProfile)
+          : widget.loadFormat();
+
+  void _selectSettings(String mode, String profile) {
+    setState(() {
+      if (!_gameplay) _customSurface = _useSurfaceView;
+      _mode = mode;
+      if (!_gameplay) _useSurfaceView = _customSurface;
+      _profile = profile;
+      _profileSettings = null;
+      _savedFormat = _format = null;
+      if (_mode == 'custom' && !_customLeads.contains(_adaptiveLead.$1)) {
+        _adaptiveLead = (110, true);
+      }
+    });
+    unawaited(_loadSetup());
+  }
+
   bool _showGraphs = true;
   Map<String, int> _rates = {};
   StreamFormat? _savedFormat;
 
-  StreamFormat _effective(StreamFormat base) => StreamFormat(
-      base.width,
-      base.height,
-      _rates['fps'] ?? (_cyberpunk ? 60 : base.fps),
-      _rates['mbps'] ?? base.bitrateMbps,
-      encoding: base.encoding,
-      hdr: base.hdr);
+  StreamFormat _effective(StreamFormat base) => _gameplay
+      ? base
+      : StreamFormat(
+          base.width,
+          base.height,
+          _rates['fps'] ?? (_cyberpunk ? 60 : base.fps),
+          _rates['mbps'] ?? base.bitrateMbps,
+          encoding: base.encoding,
+          hdr: base.hdr);
 
   Future<void> _editRates() async {
     final draft = {..._rates};
@@ -110,6 +149,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     -3: ('small_budget', 'B · Up to 1/8 refresh'),
     -4: ('budget_only', 'C · Up to 1/4 refresh'),
   };
+  static const _customLeads = {-1, 100, 110, 120, -4};
   static const _leads = [
     (-1, true),
     (110, true),
@@ -138,7 +178,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   bool _ultraLowLatency = false;
   bool _fullscreen = true;
   bool _showControls = false;
-  bool get _immersive => _fullscreen && widget.setFullscreen != null;
+  bool get _immersive =>
+      (_gameplay || _fullscreen) && widget.setFullscreen != null;
   bool _running = false, _measuring = false, _finishing = false;
   bool _capturePending = false;
   Timer? _timer, _presentationTimer;
@@ -165,19 +206,26 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
   }
 
   Future<void> _loadSetup() async {
+    final loadId = ++_loadId;
     StreamFormat? format;
+    Map<String, Object?>? profile;
     try {
-      format = await widget.loadFormat();
+      format = await _readFormat();
+      if (_gameplay)
+        profile = await widget.loadProfileSettings?.call(_selectedProfile);
     } on Object {
       // The start action will report settings errors with the benchmark context.
     }
-    final baseline = await BenchmarkReports.loadBaseline();
-    if (mounted && !_running && _report == null) {
+    if (mounted && loadId == _loadId && !_running && _report == null) {
       setState(() {
+        _profileSettings = profile;
         _savedFormat = format;
         _format = format == null ? null : _effective(format);
-        _baseline = baseline;
       });
+    }
+    final baseline = await BenchmarkReports.loadBaseline();
+    if (mounted && loadId == _loadId && !_running && _report == null) {
+      setState(() => _baseline = baseline);
     }
   }
 
@@ -243,7 +291,11 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     try {
       if (_immersive) await widget.setFullscreen!(true);
       if (!mounted || generation != _generation) return;
-      final saved = await widget.loadFormat();
+      final saved = await _readFormat();
+      if (_gameplay) {
+        _useSurfaceView = defaultTargetPlatform == TargetPlatform.android &&
+            await widget.player.supportsLiveSurface();
+      }
       final format = _effective(saved);
       if (!mounted || generation != _generation) return;
       final ready = _useSurfaceView ? Completer<int?>() : null;
@@ -270,7 +322,10 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           adaptiveDeadlineFloor: _adaptiveLead.$2,
           ultraLowLatency: _ultraLowLatency,
           durationSeconds: _duration,
-          rates: _rates,
+          rates: _gameplay ? const {} : _rates,
+          settingsMode: _mode,
+          capture: _capture,
+          profile: _selectedProfile,
           workload: _workload);
     } on Object catch (error) {
       if (mounted && generation == _generation) {
@@ -315,16 +370,18 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
               'renderer': _useSurfaceView ? 'SurfaceView' : 'Flutter texture',
               'fullscreen': _immersive,
               'requestedWorkload': _workload,
-              'benchmarkRates': _rates,
+              'benchmarkRates': _gameplay ? <String, int>{} : _rates,
+              'settingsMode': _mode,
               'requestedDurationSeconds': _duration,
               'schema': 2,
               'status':
                   interrupted || error != null ? 'Interrupted' : 'Completed',
             };
-      _capturePending = _report?['presentationRunId'] is String;
+      _capturePending = _report?['presentationRunId'] is String &&
+          _report?['frameTracePublished'] != false;
       _error = error ?? (result == null ? 'No results were collected.' : null);
     });
-    if (_report?['presentationRunId'] case final String runId) {
+    if (_report?['presentationRunId'] case final String runId when _capturePending) {
       unawaited(_loadPresentation(runId, 60 + _duration ~/ 6));
     }
   }
@@ -386,6 +443,26 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     );
   }
 
+  String _profileSummary(Map<String, Object?> s) {
+    final lead = switch (s['adaptive']) {
+      'budget_only' => 'C',
+      'device' => 'Device-aware',
+      final String value =>
+        ((int.tryParse(value) ?? 11) / 10).toStringAsFixed(1),
+      _ => '1.1',
+    };
+    return [
+      benchmarkTitle(s['pacing']?.toString() ?? 'latest'),
+      if (s['pacing'] == 'adaptive') lead,
+      if (s['pacing'] == 'adaptive' && s['adaptiveLeadNotice'] is String)
+        s['adaptiveLeadNotice'] as String,
+      s['capture'] == 'source' ? 'M3.1' : 'M2',
+      s['ull'] == true ? 'ULL on' : 'ULL off',
+      "Host ${s['hostHz']}",
+      "Phone ${s['phoneHz']}",
+    ].join(' · ');
+  }
+
   Widget _setup() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -394,6 +471,43 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           if (_format case final StreamFormat format)
             Text('${format.dimensions} · ${format.videoQuality}'),
           const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _mode,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Stream settings'),
+            items: const [
+              DropdownMenuItem(
+                  value: 'gameplay', child: Text('Use gameplay settings')),
+              DropdownMenuItem(value: 'custom', child: Text('Custom')),
+              DropdownMenuItem(
+                  value: 'experimental', child: Text('Experimental')),
+            ],
+            onChanged: (mode) {
+              if (mode != null) _selectSettings(mode, _profile);
+            },
+          ),
+          if (_gameplay) ...[
+            DropdownButtonFormField<String>(
+              initialValue: _profile,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Settings profile'),
+              items: [
+                const DropdownMenuItem(
+                    value: '', child: Text('Global settings')),
+                for (final game in widget.gameProfiles.entries)
+                  DropdownMenuItem(
+                      value: game.key,
+                      child: Text(game.value, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (profile) {
+                if (profile != null) _selectSettings(_mode, profile);
+              },
+            ),
+            if (_profileSettings case final settings?)
+              Text(_profileSummary(settings)),
+            const Text(
+                'Uses fullscreen gameplay rendering. The profile changes stream settings only.'),
+          ],
           if (!_cyberpunk)
             Text('Duration', style: Theme.of(context).textTheme.titleSmall),
           if (!_cyberpunk)
@@ -439,55 +553,74 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
             const Text(
                 'One built-in benchmark pass. Uses the game’s saved graphics settings.'),
           const SizedBox(height: 12),
-          if (defaultTargetPlatform == TargetPlatform.android)
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Flutter texture')),
-                ButtonSegment(value: true, label: Text('SurfaceView')),
-              ],
-              selected: {_useSurfaceView},
-              onSelectionChanged: (value) =>
-                  setState(() => _useSurfaceView = value.single),
-            ),
-          const SizedBox(height: 8),
-          SegmentedButton<BenchmarkPacing>(
-            segments: [
-              for (final pace in BenchmarkPacing.values)
-                ButtonSegment(
-                    value: pace, label: Text(benchmarkTitle(pace.name))),
-            ],
-            selected: {_pacing},
-            onSelectionChanged: (value) =>
-                setState(() => _pacing = value.single),
-          ),
-          if (_pacing == BenchmarkPacing.adaptive)
-            DropdownButtonFormField<(int, bool)>(
-              initialValue: _adaptiveLead,
+          if (!_gameplay) ...[
+            DropdownButtonFormField<String>(
+              initialValue: _capture,
               isExpanded: true,
-              decoration: const InputDecoration(
-                  labelText: 'Adaptive presentation lead'),
-              items: [
-                for (final lead in _leads)
-                  DropdownMenuItem(
-                      value: lead, child: Text(_leadLabel(lead.$1, lead.$2))),
+              decoration: const InputDecoration(labelText: 'Host capture'),
+              items: const [
+                DropdownMenuItem(value: 'legacy', child: Text('Standard (M2)')),
+                DropdownMenuItem(
+                    value: 'source', child: Text('Source-aware (M3.1)')),
               ],
               onChanged: (value) {
-                if (value != null) setState(() => _adaptiveLead = value);
+                if (value != null) setState(() => _capture = value);
               },
             ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Ultra Low Latency'),
-            value: _ultraLowLatency,
-            onChanged: (value) => setState(() => _ultraLowLatency = value),
-          ),
-          if (widget.setFullscreen != null)
+            if (defaultTargetPlatform == TargetPlatform.android)
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Flutter texture')),
+                  ButtonSegment(value: true, label: Text('SurfaceView')),
+                ],
+                selected: {_useSurfaceView},
+                onSelectionChanged: (value) =>
+                    setState(() => _useSurfaceView = value.single),
+              ),
+            const SizedBox(height: 8),
+            SegmentedButton<BenchmarkPacing>(
+              segments: [
+                for (final pace in BenchmarkPacing.values)
+                  ButtonSegment(
+                      value: pace, label: Text(benchmarkTitle(pace.name))),
+              ],
+              selected: {_pacing},
+              onSelectionChanged: (value) =>
+                  setState(() => _pacing = value.single),
+            ),
+            if (_pacing == BenchmarkPacing.adaptive)
+              DropdownButtonFormField<(int, bool)>(
+                key: ValueKey(_mode),
+                initialValue: _adaptiveLead,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                    labelText: 'Adaptive presentation lead'),
+                items: [
+                  for (final lead in _leads)
+                    if (_mode == 'experimental' ||
+                        _customLeads.contains(lead.$1))
+                      DropdownMenuItem(
+                          value: lead,
+                          child: Text(_leadLabel(lead.$1, lead.$2))),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _adaptiveLead = value);
+                },
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Fullscreen'),
-              value: _fullscreen,
-              onChanged: (value) => setState(() => _fullscreen = value),
+              title: const Text('Ultra Low Latency'),
+              value: _ultraLowLatency,
+              onChanged: (value) => setState(() => _ultraLowLatency = value),
             ),
+            if (widget.setFullscreen != null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Fullscreen'),
+                value: _fullscreen,
+                onChanged: (value) => setState(() => _fullscreen = value),
+              ),
+          ],
           if (!_immersive)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -561,15 +694,41 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
             style: Theme.of(context).textTheme.headlineSmall),
         Text(
             '${report['status']} · ${benchmarkTime((report['measuredSeconds'] as num?)?.round() ?? seconds)}'),
+        if (report['benchmarkCleanup'] == 'unconfirmed')
+          const Text('Could not confirm Cyberpunk closed. Check the PC before repeating the test.')
+        else if (report['benchmarkCleanup'] == 'different_app')
+          const Text('A different game is active. EchoStream left it running.'),
+        if (report['frameSummaryStatus'] == 'unavailable')
+          const Text('Frame measurements are unavailable for this run.')
+        else if (report['frameTracePublished'] == false)
+          const Text('The frame summary is available, but the raw trace could not be saved.'),
+        if (report['receiptTraceWritten'] == false)
+          const Text('The packet trace could not be saved.'),
+        if (report['cleanupFailures'] case final List failures when failures.isNotEmpty)
+          Text('Incomplete cleanup · ${failures.join(', ')}'),
         if (report['format'] != null)
           Text(
-              '${report['format']} · ${benchmarkCodec(report['codec'], report['codecRequest'].toString())} · ${report['bitrateMbps']} Mbps'),
+              'Setup · ${report['format']} · ${report['bitrateMbps']} Mbps'),
+        if (report['configuredBitrateKbps'] case final num kbps)
+          Text([
+            'Client configuration',
+            if (report['configuredFps'] case final num fps)
+              benchmarkValue(fps, 'FPS', 3),
+            benchmarkValue(kbps / 1000, 'Mbps', 3),
+          ].join(' · ')),
         Text([
+          benchmarkCodec(
+              report['codec'], report['codecRequest']?.toString() ?? 'Auto'),
           report['hostName'],
           report['clientDevice'],
-          report['transport'],
+          if (report['launchTransport'] case final String launch)
+            '$launch launch'
+          else if (report['networkHint'] case final String hint)
+            '$hint hint'
+          else
+            report['transport'],
           benchmarkTitle(_workload),
-          benchmarkTitle(_pacing.name),
+          benchmarkTitle(report['pacing']?.toString() ?? _pacing.name),
           for (final variant in _variants.values)
             if (report['adaptiveLeadPolicy'] == variant.$1) variant.$2,
           if (report['adaptiveLeadPolicy'] == 'device')
@@ -592,7 +751,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
           BenchmarkTimeline(
               key: ValueKey(report['presentationRunId']), json: json),
           BenchmarkPipeline(json: json),
-        ] else
+        ] else if (report['frameTracePublished'] != false)
           Text(_capturePending
               ? 'Waiting for the combined benchmark capture…'
               : 'Compositor and host graphs require the companion.'),
@@ -613,7 +772,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
               onPressed: () => _export(false),
               child: const Text('Export summary')),
           OutlinedButton(
-              onPressed: report['presentationRunId'] is String
+              onPressed: report['presentationRunId'] is String &&
+                      report['frameTracePublished'] != false
                   ? () => _export(true)
                   : null,
               child: const Text('Export raw traces')),
@@ -699,9 +859,8 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: FilledButton(
-                      onPressed: _finishing
-                          ? null
-                          : () => _finish(interrupted: true),
+                      onPressed:
+                          _finishing ? null : () => _finish(interrupted: true),
                       child: const Text('End test'),
                     ),
                   ),
@@ -715,7 +874,7 @@ class _StreamBenchmarkPageState extends State<StreamBenchmarkPage> {
     final warming = _measuring && _elapsedSeconds < _warmup;
     return Scaffold(
       appBar: AppBar(title: const Text('Stream Benchmark'), actions: [
-        if (!_running && _report == null)
+        if (!_running && _report == null && !_gameplay)
           IconButton(
               tooltip: 'Benchmark rates',
               onPressed: _editRates,

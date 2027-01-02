@@ -59,6 +59,30 @@
             android:title="@string/title_frame_pacing"
             app:iconSpaceReserved="false" />
         <ListPreference
+            android:defaultValue="auto"
+            android:entries="@array/echo_capture_policy_labels"
+            android:entryValues="@array/echo_capture_policy_values"
+            android:key="echo_capture_policy"
+            android:summary="@string/echo_capture_policy_summary"
+            android:title="@string/echo_capture_policy_title"
+            app:iconSpaceReserved="false" />
+        <ListPreference
+            android:defaultValue="auto"
+            android:entries="@array/echo_host_refresh_labels"
+            android:entryValues="@array/echo_host_refresh_values"
+            android:key="echo_host_refresh"
+            android:summary="@string/echo_host_refresh_summary"
+            android:title="@string/echo_host_refresh_title"
+            app:iconSpaceReserved="false" />
+        <ListPreference
+            android:defaultValue="auto"
+            android:entries="@array/echo_phone_refresh_labels"
+            android:entryValues="@array/echo_phone_refresh_values"
+            android:key="echo_phone_refresh"
+            android:summary="@string/echo_phone_refresh_summary"
+            android:title="@string/echo_phone_refresh_title"
+            app:iconSpaceReserved="false" />
+        <ListPreference
             android:defaultValue="11"
             android:entries="@array/echo_adaptive_lead_labels"
             android:entryValues="@array/echo_adaptive_lead_values"

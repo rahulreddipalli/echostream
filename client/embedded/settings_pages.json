@@ -12,12 +12,16 @@
     "advanced": [
       "checkbox_full_range",
       "checkbox_use_virtual_display",
-      "checkbox_enable_fullexdisplay"
+      "checkbox_enable_fullexdisplay",
+      "echo_host_refresh",
+      "echo_phone_refresh"
     ],
     "game": [
       "list_resolution",
       "list_fps",
-      "checkbox_enable_hdr"
+      "checkbox_enable_hdr",
+      "echo_host_refresh",
+      "echo_phone_refresh"
     ],
     "hidden": [
       "checkbox_auto_invert_video_resolution",
@@ -88,14 +92,17 @@
     "advanced": [
       "checkbox_ultra_low_latency",
       "checkbox_prevent_packet_loss",
-      "adaptive_presentation_lead"
+      "adaptive_presentation_lead",
+      "echo_capture_policy"
     ],
     "game": [
       "seekbar_bitrate_kbps",
       "video_format",
       "frame_pacing",
       "seekbar_metered_bitrate_kbps",
-      "checkbox_ultra_low_latency"
+      "checkbox_ultra_low_latency",
+      "adaptive_presentation_lead",
+      "echo_capture_policy"
     ],
     "hidden": [
       "edit_diy_bitrate",

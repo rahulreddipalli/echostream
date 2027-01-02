@@ -146,6 +146,12 @@ public final class EchoSettingsBridge {
                 row.put("kind", "choice");
                 row.put("value", "list_fps".equals(key)
                     ? f.getPrefs().getString(key, "60") : list.getValue());
+                if (EchoSessionOptions.ADAPTIVE_LEAD_KEY.equals(key)) {
+                    Object saved = f.getPrefs().getAll().get(key);
+                    row.put("value", EchoSessionOptions.gameplayLead(saved));
+                    String notice = EchoSessionOptions.leadNotice(saved);
+                    if (notice != null) row.put("summary", notice);
+                }
                 if ("list_resolution".equals(key))
                     row.put("configured", PreferenceManager.getDefaultSharedPreferences(activity).contains(key));
                 List<Map<String,Object>> options = new ArrayList<>();
@@ -485,6 +491,17 @@ public final class EchoSettingsBridge {
                         default: break;
                     }
                     launchQuality.put("encoding", encoding);
+                    launchQuality.put("pacing", EchoSessionOptions.pacing(quality.framePacing));
+                    launchQuality.put("adaptive", quality.adaptiveLeadAuto
+                            ? quality.benchmarkAdaptiveVariant : String.valueOf(quality.adaptiveLeadTenths));
+                    if (quality.adaptiveLeadNotice != null) {
+                        launchQuality.put("adaptiveLeadNotice", quality.adaptiveLeadNotice);
+                    }
+                    launchQuality.put("ull", quality.enableUltraLowLatency);
+                    launchQuality.put("capture", EchoSessionOptions.capture(
+                            launchPrefs.getString("echo_capture_policy", "auto"), false));
+                    launchQuality.put("hostHz", launchPrefs.getString("echo_host_refresh", "auto"));
+                    launchQuality.put("phoneHz", launchPrefs.getString("echo_phone_refresh", "auto"));
                     launchQuality.put("hdr", quality.enableHdr);
                     ConnectivityManager network = activity.getSystemService(ConnectivityManager.class);
                     boolean metered = EchoNetwork.isMetered(network);

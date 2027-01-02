@@ -15,12 +15,14 @@ namespace echostream_host {
     using time = std::chrono::steady_clock::time_point;
     enum class mode : unsigned { learning, arrival, surplus, smoothing };
 
-    // Roll out only in benchmarks until irregular WGC sources meet the
-    // cadence gate. Allow a local host override for controlled gameplay A/B.
-    static bool enabled(bool window, bool benchmark, const char *override_value) {
+    // A local override wins over a negotiated per-session request. Older
+    // clients retain their existing benchmark and gameplay defaults.
+    static bool enabled(bool window, bool benchmark, const char *override_value,
+                        std::string_view request = {}) {
       if (!window) return false;
-      if (!override_value || !*override_value) return benchmark;
-      return std::string_view(override_value) == "source";
+      if (override_value && *override_value) return std::string_view(override_value) == "source";
+      if (request == "legacy" || request == "source") return request == "source";
+      return benchmark;
     }
 
     explicit capture_schedule(duration interval): period(interval) {}

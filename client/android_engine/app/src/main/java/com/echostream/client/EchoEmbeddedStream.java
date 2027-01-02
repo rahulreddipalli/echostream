@@ -26,6 +26,7 @@ import android.view.WindowManager;
 import androidx.preference.PreferenceManager;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.audio.AndroidAudioRenderer;
+import com.limelight.binding.audio.EchoAudioEvidence;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
@@ -40,6 +41,8 @@ import com.limelight.preferences.EchoGameProfile;
 import com.limelight.preferences.EchoRumbleMode;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.EchoBenchmarkOptions;
+import com.limelight.preferences.EchoSessionOptions;
 
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodCall;
@@ -81,6 +84,7 @@ final class EchoEmbeddedStream {
     private final Map<Integer, BenchmarkSurface> benchmarkSurfaces = new HashMap<>();
     private Session session;
     private boolean stopping;
+    private boolean nativeStopFailed;
     private boolean closed;
     private String completedBenchmarkRunId;
     private Map<String, Object> completedBenchmarkReport;
@@ -277,6 +281,10 @@ final class EchoEmbeddedStream {
         Integer appId = call.argument("appId");
         Integer width = call.argument("width");
         Integer height = call.argument("height");
+        if (nativeStopFailed) {
+            result.error("native_stop", "Restart EchoStream before streaming again.", null);
+            return;
+        }
         if (closed || stopping || session != null) {
             result.error("embedded_busy", "Wait for the previous stream to close.", null);
             return;
@@ -287,7 +295,19 @@ final class EchoEmbeddedStream {
             result.error("embedded_target", "This game or stream size is unavailable.", null);
             return;
         }
-        boolean benchmark = Boolean.TRUE.equals(call.argument("benchmark"));
+        Object rawBenchmark = call.argument("benchmark");
+        if (rawBenchmark != null && !(rawBenchmark instanceof Boolean)) {
+            result.error("benchmark_options", "Invalid benchmark request.", null);
+            return;
+        }
+        boolean benchmark = Boolean.TRUE.equals(rawBenchmark);
+        final EchoBenchmarkOptions options;
+        try {
+            options = new EchoBenchmarkOptions(benchmark, (Map<?, ?>) call.arguments);
+        } catch (IllegalArgumentException invalid) {
+            result.error("benchmark_options", invalid.getMessage(), null);
+            return;
+        }
         Integer viewId = call.argument("surfaceViewId");
         BenchmarkSurface nativeView = viewId == null ? null : benchmarkSurfaces.get(viewId);
         if (viewId != null && (nativeView == null || (!benchmark && android.os.Build.VERSION.SDK_INT < 34))) {
@@ -298,7 +318,7 @@ final class EchoEmbeddedStream {
         boolean trace1080p60 = !benchmark && traceEnabled &&
                 activity.getIntent().getBooleanExtra("echo.trace1080p60", false);
         Session current = new Session(call, appId, trace1080p60 ? 1920 : width,
-                trace1080p60 ? 1080 : height, traceEnabled, trace1080p60, benchmark, nativeView);
+                trace1080p60 ? 1080 : height, traceEnabled, trace1080p60, benchmark, nativeView, options);
         int keepScreenOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         if (benchmark && (activity.getWindow().getAttributes().flags & keepScreenOn) == 0) {
             activity.getWindow().addFlags(keepScreenOn);
@@ -351,7 +371,7 @@ final class EchoEmbeddedStream {
         try {
             output = marker.startWrite();
             String renderer = current.nativeView != null ? "surface_view" : "flutter_texture";
-            output.write((current.trace.runId() + "," + renderer + "," + current.benchmarkDuration)
+            output.write((current.trace.runId() + "," + renderer + "," + current.options.duration)
                     .getBytes(StandardCharsets.UTF_8));
             marker.finishWrite(output);
         } catch (IOException error) {
@@ -473,69 +493,82 @@ final class EchoEmbeddedStream {
         }
         stopping = true;
         if (previous.nativeView != null) previous.nativeView.ready = null;
-        previous.clearRefreshRateRequest();
+        EchoCleanupSteps steps = new EchoCleanupSteps();
+        steps.run("refresh", previous::clearRefreshRateRequest);
         if (previous.trace != null && previous.benchmarkStartNs > 0) {
             long end = System.nanoTime();
             if (previous.benchmark && !previous.cyberpunkBenchmark()) end = Math.min(end,
-                    previous.benchmarkStartNs + TimeUnit.SECONDS.toNanos(previous.benchmarkDuration));
+                    previous.benchmarkStartNs + TimeUnit.SECONDS.toNanos(previous.options.duration));
             previous.trace.benchmarkWindow(previous.benchmarkStartNs, end, previous.nativeView != null);
         }
-        if (previous.traceClock != null) previous.traceClock.shutdownNow();
-        previous.releaseInput();
-        if (previous.controller != null) previous.controller.destroy();
+        if (previous.traceClock != null) steps.run("trace_clock", previous.traceClock::shutdownNow);
+        steps.run("input", previous::releaseInput);
+        if (previous.controller != null) steps.run("controller", previous.controller::destroy);
         cleanup.execute(() -> {
-            try {
-                if (previous.target != null) previous.target.status.cancelEchoRequests();
-                if (previous.connection != null) previous.connection.stop();
+            if (previous.target != null) steps.run("status", previous.target.status::cancelEchoRequests);
+            boolean stopped = previous.connection == null || steps.run("connection", previous.connection::stop);
+            steps.run("wifi_lock", previous::releaseWifiLock);
+            // Never read or free native receive state if the join failed.
+            if (stopped && previous.trace != null) {
                 if (previous.cyberpunkBenchmark() && previous.target != null) {
-                    try {
-                        previous.target.status.quitApp(previous.target.benchmarkApp.getAppUUID(), false);
-                    } catch (Exception error) {
-                        android.util.Log.w("EchoStream", "Could not confirm Cyberpunk stopped", error);
+                    String outcome = EchoBenchmarkCleanup.finish(
+                            previous.connection != null && previous.connection.didAttemptEchoBenchmarkLaunch(),
+                            previous.target.status::getEchoServerInfo,
+                            uuid -> previous.target.status.quitApp(uuid, false));
+                    previous.trace.addCompletedContext(java.util.Collections.singletonMap("benchmarkCleanup", outcome));
+                    if ("unconfirmed".equals(outcome) || "different_app".equals(outcome)) {
+                        android.util.Log.w("EchoStream", "Cyberpunk cleanup " + outcome);
                     }
                 }
-            } finally {
-                previous.releaseWifiLock();
-                if (previous.trace != null) {
-                    MoonBridge.setPerformanceTrace(null);
+                if (previous.ingressRequested) steps.run("ingress", () ->
+                        previous.trace.addCompletedContext(EchoIngressReport.summarize(MoonBridge.readBenchmarkIngress())));
+                if (previous.stampAuditRequested) steps.run("stamps", () ->
+                        previous.trace.addCompletedContext(EchoStampReport.summarize(MoonBridge.readStampAudit())));
+                if (previous.audioEvidence != null) steps.run("audio_evidence", () ->
+                        previous.trace.addCompletedContext(previous.audioEvidence.summary()));
+                if (previous.benchmark) steps.run("submit_path", () ->
+                        previous.trace.recordSubmitAttempts(MoonBridge.readSubmitAttempts()));
+                if (previous.benchmark) steps.run("recovery_path", () ->
+                        previous.trace.recordRecovery(MoonBridge.readBenchmarkRecovery()));
+                steps.run("trace_detach", () -> MoonBridge.setPerformanceTrace(null));
+                steps.run("trace_write", () -> {
                     File directory = activity.getExternalFilesDir("performance");
-                    if (directory != null) {
-                        try {
-                            previous.trace.write(directory);
-                        } catch (IOException error) {
-                            android.util.Log.w("EchoPerformance", "Could not write stream trace", error);
-                        }
-                    }
-                }
-                Map<String, Object> report;
-                try {
-                    report = previous.benchmark && previous.benchmarkStartNs > 0
-                            ? previous.trace.benchmarkReport(previous.benchmarkStartNs) : null;
-                } finally {
-                    if (previous.benchmark) {
-                        MoonBridge.setBenchmarkNetworkEnabled(false);
-                        AtomicFile marker = benchmarkMarker();
-                        if (marker != null) marker.delete();
-                    }
-                }
-                main.post(() -> {
-                    if (previous.texture != null) {
-                        previous.surface.release();
-                        previous.texture.release();
-                    }
-                    if (previous.addedKeepScreenOn) {
-                        activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    }
-                    stopping = false;
-                    completedBenchmarkRunId = report == null ? null : (String) report.get("presentationRunId");
-                    completedBenchmarkReport = report;
-                    if (result != null) result.success(report);
-                    if (awaitingBenchmarkStop != null) {
-                        awaitingBenchmarkStop.success(report);
-                        awaitingBenchmarkStop = null;
-                    }
+                    if (directory == null) throw new IOException("Trace storage unavailable");
+                    previous.trace.write(directory);
                 });
             }
+            Map<String, Object> report = stopped && previous.benchmark && previous.benchmarkStartNs > 0
+                    ? steps.report(previous.trace.runId(), () ->
+                            previous.trace.benchmarkReport(previous.benchmarkStartNs)) : null;
+            if (previous.benchmark) {
+                if (stopped) steps.run("network_counters", () -> MoonBridge.setBenchmarkNetworkEnabled(false));
+                steps.run("marker", () -> {
+                    AtomicFile marker = benchmarkMarker();
+                    if (marker != null) marker.delete();
+                });
+            }
+            main.post(() -> {
+                if (stopped && previous.texture != null) {
+                    steps.run("surface", previous.surface::release);
+                    steps.run("texture", previous.texture::release);
+                }
+                if (previous.addedKeepScreenOn) steps.run("window", () ->
+                        activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+                stopping = false;
+                nativeStopFailed = !stopped;
+                steps.annotate(report);
+                completedBenchmarkRunId = report == null ? null : (String) report.get("presentationRunId");
+                completedBenchmarkReport = report;
+                MethodChannel.Result waiting = awaitingBenchmarkStop;
+                awaitingBenchmarkStop = null;
+                for (MethodChannel.Result reply : new MethodChannel.Result[]{result, waiting}) {
+                    if (reply != null) steps.run("reply", () -> {
+                        if (stopped) reply.success(report);
+                        else reply.error("native_stop", "Restart EchoStream before streaming again.", null);
+                    });
+                }
+                if (!steps.failures.isEmpty()) android.util.Log.w("EchoStream", "Cleanup failures " + steps.failures);
+            });
         });
     }
 
@@ -550,24 +583,27 @@ final class EchoEmbeddedStream {
         final EchoPerformanceTrace trace;
         final boolean trace1080p60;
         final boolean benchmark;
-        final int hostHz, phoneHz, testFps, testMbps;
+        final EchoBenchmarkOptions options;
+        int hostHz, phoneHz;
+        boolean highestPhone;
+        String capturePolicy;
+        volatile String diagnostics = "";
+        String effectivePacing, effectiveLead, adaptiveLeadNotice;
+        boolean effectiveUll;
+        int requestedKbps;
+        private Boolean meteredBitrateSelected;
+        private boolean ingressRequested;
+        private boolean stampAuditRequested;
+        private EchoAudioEvidence audioEvidence;
+        private final EchoTransportEvidence transportEvidence = new EchoTransportEvidence();
 
-        private int rate(Map<String, Integer> values, String key, int min, int max) {
-            Integer value = values == null ? null : values.get(key);
-            return value != null && value >= min && value <= max ? value : 0;
-        }
-        final String benchmarkPacing;
-        final boolean benchmarkUltraLowLatency;
-        final int benchmarkDuration;
-        final String benchmarkWorkload;
-        final String callAdaptiveVariant;
-        final Integer callAdaptiveLead;
-        final boolean benchmarkDeadlineFloor;
-        final boolean benchmarkFullscreen;
         boolean addedKeepScreenOn;
         private DisplayManager displayManager;
         private float previousWindowRefreshRate;
         private float requestedRefreshRate = -1;
+        private EchoDisplayRequest displayRequest;
+        private final EchoDisplayRequest.History displayHistory = new EchoDisplayRequest.History();
+        private String surfaceHint = "unattempted";
         private float streamFps;
         private boolean adaptivePacing;
         private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
@@ -597,34 +633,14 @@ final class EchoEmbeddedStream {
         volatile String failure;
 
         Session(MethodCall call, int appId, int width, int height,
-                boolean traceEnabled, boolean trace1080p60, boolean benchmark, BenchmarkSurface nativeView) {
+                boolean traceEnabled, boolean trace1080p60, boolean benchmark, BenchmarkSurface nativeView,
+                EchoBenchmarkOptions options) {
             trace = traceEnabled ? new EchoPerformanceTrace() : null;
             this.trace1080p60 = trace1080p60;
             this.benchmark = benchmark;
-            Map<String, Integer> rates = benchmark ? call.argument("benchmarkRates") : null;
-            hostHz = rate(rates, "host", 24, 480);
-            phoneHz = rate(rates, "phone", 24, 480);
-            testFps = rate(rates, "fps", 24, 240);
-            testMbps = rate(rates, "mbps", 1, 150);
-            callAdaptiveVariant = call.argument("benchmarkAdaptiveVariant");
-            callAdaptiveLead = call.argument("benchmarkAdaptiveLeadHundredths");
-            benchmarkDeadlineFloor = !Boolean.FALSE.equals(call.argument("benchmarkDeadlineFloor"));
-            benchmarkFullscreen = benchmark && Boolean.TRUE.equals(call.argument("benchmarkFullscreen"));
-            benchmarkUltraLowLatency = benchmark && Boolean.TRUE.equals(call.argument("benchmarkUltraLowLatency"));
-            Integer duration = call.argument("benchmarkDurationSeconds");
-            benchmarkDuration = duration == null ? 300 : Math.max(10, Math.min(3600, duration));
-            String workload = call.argument("benchmarkWorkload");
-            benchmarkWorkload = "steady".equals(workload) || "extreme".equals(workload) ||
-                    "cyberpunk".equals(workload) ? workload : "dynamic";
-            String requestedPacing = call.argument("benchmarkPacing");
-            if (benchmark && ("balanced".equals(requestedPacing) || "adaptive".equals(requestedPacing) ||
-                    "smoothest".equals(requestedPacing))) {
-                benchmarkPacing = requestedPacing;
-            } else if (benchmark && Boolean.TRUE.equals(call.argument("balancedPacing"))) {
-                benchmarkPacing = "balanced";
-            } else {
-                benchmarkPacing = "latest";
-            }
+            this.options = options;
+            hostHz = options.hostHz;
+            phoneHz = options.phoneHz;
             this.nativeView = nativeView;
             this.appId = appId;
             this.width = width;
@@ -650,7 +666,7 @@ final class EchoEmbeddedStream {
         }
 
         boolean cyberpunkBenchmark() {
-            return benchmark && "cyberpunk".equals(benchmarkWorkload);
+            return benchmark && "cyberpunk".equals(options.workload);
         }
 
         void start(EchoHostBridge.EmbeddedTarget target, String name) {
@@ -659,38 +675,23 @@ final class EchoEmbeddedStream {
                     ? PreferenceManager.getDefaultSharedPreferences(activity)
                     : EchoGameProfile.editor(activity, profile);
             PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(activity, values);
-            if (trace1080p60 || cyberpunkBenchmark()) prefs.fps = 60;
-            if (benchmark) {
-                if (testFps > 0) prefs.fps = testFps;
-                if (testMbps > 0) prefs.bitrate = prefs.meteredBitrate = testMbps * 1000;
-                Integer lead = callAdaptiveLead;
-                if (lead != null && (lead == 0 || lead == 50 || lead == 60 || lead == 75 ||
-                        lead == 90 || lead == 100 || lead == 110 || lead == 120)) {
-                    prefs.benchmarkLeadHundredths = lead;
-                    prefs.benchmarkDeadlineFloor = lead >= 100 || (lead != 0 && benchmarkDeadlineFloor);
-                }
-                prefs.enablePerfOverlay = false;
-                switch (benchmarkPacing) {
-                    case "adaptive":
-                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_ADAPTIVE;
-                        prefs.adaptiveLeadAuto = prefs.benchmarkLeadHundredths < 0;
-                        if (prefs.adaptiveLeadAuto && ("stay".equals(callAdaptiveVariant) ||
-                                "small_budget".equals(callAdaptiveVariant) || "budget_only".equals(callAdaptiveVariant))) {
-                            prefs.benchmarkAdaptiveVariant = callAdaptiveVariant;
-                        }
-                        break;
-                    case "smoothest":
-                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS;
-                        break;
-                    case "balanced":
-                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
-                        break;
-                    default:
-                        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
-                }
-                prefs.enableUltraLowLatency = benchmarkUltraLowLatency;
-
+            if (trace1080p60) prefs.fps = 60;
+            options.apply(prefs);
+            if (benchmark) prefs.enablePerfOverlay = false;
+            capturePolicy = EchoSessionOptions.capture(options.overrides ? options.capture :
+                    values.getString("echo_capture_policy", "auto"), options.overrides);
+            if (!options.overrides) {
+                hostHz = EchoSessionOptions.displayHz(values.getString("echo_host_refresh", "auto"), prefs.fps);
+                String phoneOption = values.getString("echo_phone_refresh", "auto");
+                highestPhone = "highest".equals(phoneOption);
+                phoneHz = EchoSessionOptions.displayHz(phoneOption, prefs.fps);
             }
+            effectivePacing = EchoSessionOptions.pacing(prefs.framePacing);
+            effectiveUll = prefs.enableUltraLowLatency;
+            int lead = prefs.benchmarkLeadHundredths >= 0 ? prefs.benchmarkLeadHundredths : prefs.adaptiveLeadTenths * 10;
+            effectiveLead = prefs.adaptiveLeadAuto ? prefs.benchmarkAdaptiveVariant : String.valueOf(lead / 100f);
+            adaptiveLeadNotice = !options.overrides && "adaptive".equals(effectivePacing)
+                    ? prefs.adaptiveLeadNotice : null;
             prefs.deviceSmoothest = prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS;
             if (trace != null) trace.configure(width, height, prefs.fps);
             streamFps = prefs.fps;
@@ -712,22 +713,24 @@ final class EchoEmbeddedStream {
             MediaCodecHelper.initialize(activity, gl);
             ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
             boolean metered = EchoNetwork.isMetered(connectivity);
+            meteredBitrateSelected = metered;
+            requestedKbps = metered ? prefs.meteredBitrate : prefs.bitrate;
             if (benchmark) {
-                trace.setBenchmarkOptions(benchmarkPacing, benchmarkUltraLowLatency,
-                        benchmarkWorkload, benchmarkDuration, metered ? prefs.meteredBitrate : prefs.bitrate);
-                if ("adaptive".equals(benchmarkPacing)) {
+                trace.setBenchmarkOptions(effectivePacing, effectiveUll,
+                        options.workload, options.duration, requestedKbps);
+                if ("adaptive".equals(effectivePacing)) {
                     if (prefs.adaptiveLeadAuto) {
                         trace.setAdaptiveVariant(prefs.benchmarkAdaptiveVariant);
                     } else {
-                        trace.setAdaptiveLead(prefs.benchmarkLeadHundredths, prefs.benchmarkDeadlineFloor);
+                        trace.setAdaptiveLead(lead, prefs.benchmarkLeadHundredths < 0 || prefs.benchmarkDeadlineFloor);
                     }
                 }
                 trace.setDisplayRequests(hostHz, phoneHz);
-                recordBenchmarkContext(connectivity);
+                recordSessionContext(connectivity);
             }
             decoder = new MediaCodecDecoderRenderer(activity, prefs,
                     error -> fail("The video decoder stopped."), 0, metered,
-                    false, false, gl, text -> event("metrics", text));
+                    false, false, gl, text -> event("metrics", text == null ? null : text + "\n" + diagnostics));
             decoder.setPerformanceTrace(trace);
             if (prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED) {
                 decoder.enableBalancedOutputQueue();
@@ -758,13 +761,14 @@ final class EchoEmbeddedStream {
                 codecs |= MoonBridge.VIDEO_FORMAT_AV1_MAIN8;
             StreamConfiguration config = new StreamConfiguration.Builder()
                     .setApp(benchmark ? target.benchmarkApp : new NvApp(name, appUuid, appId, false))
-                    .setEchoBenchmark(benchmark ? benchmarkWorkload : "", benchmarkDuration)
+                    .setEchoBenchmark(benchmark ? options.workload : "", options.duration)
                     .setBenchmarkDisplayHz(hostHz)
+                    .setEchoCapture(capturePolicy)
                     .setResolution(width, height)
                     .setVirtualDisplay(target.virtualDisplay && !resumeOnly)
                     .setLaunchRefreshRate(prefs.fps)
                     .setRefreshRate(prefs.fps)
-                    .setBitrate(metered ? prefs.meteredBitrate : prefs.bitrate)
+                    .setBitrate(requestedKbps)
                     .setEnableSops(prefs.enableSops)
                     .enableLocalAudioPlayback(prefs.playHostAudio)
                     .setMaxPacketSize(1392)
@@ -778,6 +782,7 @@ final class EchoEmbeddedStream {
                     .setColorSpace(decoder.getPreferredColorSpace())
                     .setColorRange(decoder.getPreferredColorRange())
                     .build();
+            if (trace != null) trace.setConfiguredRateToken(config.getRefreshRate());
             connection = new NvConnection(activity.getApplicationContext(), target.pc.activeAddress,
                     target.pc.httpsPort, target.uniqueId, config,
                     PlatformBinding.getCryptoProvider(activity, target.pc.uuid), target.pc.serverCert);
@@ -788,9 +793,18 @@ final class EchoEmbeddedStream {
             controller.setEchoRumbleMode(EchoRumbleMode.read(values));
             keyboard = new KeyboardTranslator(prefs);
             if (trace != null) MoonBridge.setPerformanceTrace(trace);
-            if (benchmark) MoonBridge.setBenchmarkNetworkEnabled(true);
+            if (benchmark) {
+                MoonBridge.setBenchmarkNetworkEnabled(true);
+                ingressRequested = activity.getIntent().getBooleanExtra("echo.benchmarkIngress", false);
+                if (ingressRequested) MoonBridge.enableBenchmarkIngress();
+                stampAuditRequested = activity.getIntent().getBooleanExtra("echo.benchmarkStampAudit", false);
+                if (stampAuditRequested) MoonBridge.enableStampAudit();
+                if (trace != null && activity.getIntent().getBooleanExtra("echo.benchmarkAudio", false)) {
+                    audioEvidence = new EchoAudioEvidence();
+                }
+            }
             acquireWifiLock();
-            connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx), decoder, this);
+            connection.start(new AndroidAudioRenderer(activity, prefs.enableAudioFx, audioEvidence), decoder, this);
         }
 
         private void acquireWifiLock() {
@@ -819,36 +833,57 @@ final class EchoEmbeddedStream {
             }
         }
 
-        private void recordBenchmarkContext(ConnectivityManager connectivity) {
+        private void recordSessionContext(ConnectivityManager connectivity) {
             Map<String, Object> metadata = new HashMap<>();
             metadata.put("clientDevice", Build.MODEL);
-            metadata.put("fullscreen", benchmarkFullscreen);
+            metadata.put("settingsMode", options.mode);
+            if (adaptiveLeadNotice != null) metadata.put("adaptiveLeadNotice", adaptiveLeadNotice);
+            metadata.put("requestedHostHz", hostHz);
+            metadata.put("requestedPhoneHz", phoneHz);
+            metadata.put("requestedPhoneHighest", highestPhone);
+            if (displayRequest != null) displayRequest.describe(metadata);
+            metadata.put("surfaceRateHint", surfaceHint);
+            metadata.put("nativeRenderer", nativeView == null ? "flutter_texture" : "surface_view");
+            metadata.put("profileScope", profile == null ? "global" : "game");
+            metadata.put("captureRequest", capturePolicy);
+            if (connection != null && connected) {
+                metadata.put("capturePolicy", connection.echoCapture());
+                metadata.put("captureOverride", connection.echoCaptureOverride());
+                metadata.put("sessionOptionsSupported", connection.hasEchoSessionOptions());
+            }
+            metadata.put("fullscreen", options.fullscreen);
             if (target != null && target.pc.name != null) metadata.put("hostName", target.pc.name);
             metadata.put("requestedSurfaceHz", requestedRefreshRate);
             metadata.put("displayWidthDp", activity.getResources().getConfiguration().screenWidthDp);
             Display display = activity.getWindow().getDecorView().getDisplay();
             if (display != null) {
                 metadata.put("displayId", display.getDisplayId());
-                metadata.put("reportedRefreshHz", display.getRefreshRate());
+                float reportedHz = display.getRefreshRate();
+                displayHistory.observe(display.getDisplayId(), reportedHz, metadata);
                 java.util.List<Float> refreshRates = new java.util.ArrayList<>();
                 for (Display.Mode mode : display.getSupportedModes()) {
                     if (!refreshRates.contains(mode.getRefreshRate())) refreshRates.add(mode.getRefreshRate());
                 }
                 metadata.put("supportedDisplayHz", refreshRates);
                 if (Build.VERSION.SDK_INT >= 36) metadata.put("arrSupported", display.hasArrSupport());
-                trace.displayRefresh(display.getRefreshRate());
+                if (trace != null) trace.displayRefresh(reportedHz);
             }
+            String hint = "Unknown";
             try {
-                NetworkCapabilities caps = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
-                if (caps == null) caps = EchoNetwork.localEthernet(connectivity);
+                NetworkCapabilities caps = connectivity == null ? null :
+                        connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+                if (caps == null && connectivity != null) {
+                    caps = EchoNetwork.localEthernet(connectivity);
+                    if (caps != null) metadata.put("networkHintSource", "local_ethernet");
+                } else if (caps != null) {
+                    metadata.put("networkHintSource", "active_network");
+                }
                 if (caps != null) {
-                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                        metadata.put("transport", "Wi-Fi");
-                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
-                        metadata.put("transport", "Ethernet");
-                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                        metadata.put("transport", "Cellular");
-                    }
+                    hint = EchoTransportEvidence.classify(
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
                     if (Build.VERSION.SDK_INT >= 29 && caps.getTransportInfo() instanceof WifiInfo) {
                         WifiInfo wifi = (WifiInfo) caps.getTransportInfo();
                         if (wifi.getFrequency() > 0) metadata.put("wifiMHz", wifi.getFrequency());
@@ -860,7 +895,22 @@ final class EchoEmbeddedStream {
             } catch (SecurityException ignored) {
                 // Network context is optional.
             }
-            trace.setContext(metadata);
+            transportEvidence.describe(metadata, hint, connected && connection != null
+                    ? connection.echoLaunchInterface() : null, meteredBitrateSelected);
+            if (trace != null) trace.setContext(metadata);
+            if (connected && connection != null) {
+                String accepted = connection.echoCapture();
+                String capture = "source".equals(accepted) ? "M3.1" : "legacy".equals(accepted) ? "M2" : "unconfirmed";
+                diagnostics = effectivePacing + ("adaptive".equals(effectivePacing) ? " " + effectiveLead : "") +
+                        (adaptiveLeadNotice != null ? " (fallback)" : "") +
+                        " / " + capture + (connection.echoCaptureOverride() ? " (host override)" :
+                        !capturePolicy.equals(accepted) ? " (requested " + capturePolicy + ")" : "") +
+                        " / " + (nativeView == null ? "Texture" : "SurfaceView") +
+                        " / " + metadata.get("reportedRefreshHz") + " Hz / " + metadata.get("transport") +
+                        (metadata.containsKey("launchTransport") ? " launch" : " hint") +
+                        " / " + requestedKbps + " kbps / ULL requested " + effectiveUll +
+                        (hostHz > 0 ? " / host request " + hostHz + " Hz" : "");
+            }
         }
 
         private void updateRefreshRateRequest() {
@@ -869,30 +919,23 @@ final class EchoEmbeddedStream {
             Display display = window.getDecorView().getDisplay();
             if (display == null) return;
             Display.Mode activeMode = display.getMode();
-            float supportedRate = 0;
-            float doubleRate = 0;
+            displayRequest = new EchoDisplayRequest(activeMode.getPhysicalWidth(),
+                    activeMode.getPhysicalHeight(), streamFps, adaptivePacing,
+                    phoneHz, highestPhone, Build.VERSION.SDK_INT >= 34);
             for (Display.Mode mode : display.getSupportedModes()) {
-                if (mode.getPhysicalWidth() != activeMode.getPhysicalWidth() ||
-                        mode.getPhysicalHeight() != activeMode.getPhysicalHeight()) continue;
-                float rate = mode.getRefreshRate();
-                if (adaptivePacing && Math.abs(rate - 2 * streamFps) <= 0.004f * streamFps) {
-                    doubleRate = Math.max(doubleRate, rate);
-                }
-                // API 34+ accepts intermediate rates even when they have no physical mode.
-                if (Build.VERSION.SDK_INT >= 34 || rate <= streamFps) {
-                    supportedRate = Math.max(supportedRate, rate);
-                }
+                displayRequest.consider(mode.getPhysicalWidth(), mode.getPhysicalHeight(),
+                        mode.getRefreshRate());
             }
             // Only change the local display request. The negotiated video FPS stays fixed.
-            float rate = phoneHz > 0 ? phoneHz : doubleRate > 0 ? doubleRate : Math.min(streamFps, supportedRate);
+            float rate = displayRequest.selectedHz();
             if (requestedRefreshRate == rate) {
-                if (benchmark) recordBenchmarkContext(activity.getSystemService(ConnectivityManager.class));
+                if (benchmark || connected) recordSessionContext(activity.getSystemService(ConnectivityManager.class));
                 return;
             }
             requestedRefreshRate = rate;
             setWindowRefreshRate(rate == 0 ? previousWindowRefreshRate : rate);
-            setVideoSurfaceFrameRate(rate);
-            if (benchmark) recordBenchmarkContext(activity.getSystemService(ConnectivityManager.class));
+            surfaceHint = setVideoSurfaceFrameRate(rate);
+            if (benchmark || connected) recordSessionContext(activity.getSystemService(ConnectivityManager.class));
         }
 
         private void clearRefreshRateRequest() {
@@ -912,9 +955,11 @@ final class EchoEmbeddedStream {
             }
         }
 
-        private void setVideoSurfaceFrameRate(float rate) {
+        private String setVideoSurfaceFrameRate(float rate) {
             // Only the direct video surface participates in display composition.
-            if (Build.VERSION.SDK_INT < 30 || nativeView == null || !surface.isValid()) return;
+            if (nativeView == null) return "texture";
+            if (Build.VERSION.SDK_INT < 30) return "unsupported";
+            if (!surface.isValid()) return "invalid_surface";
             try {
                 if (Build.VERSION.SDK_INT >= 31) {
                     surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
@@ -922,9 +967,11 @@ final class EchoEmbeddedStream {
                 } else {
                     surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
                 }
+                return rate > 0 ? "submitted" : "cleared";
             } catch (IllegalArgumentException | IllegalStateException error) {
                 // The surface can close between isValid() and the request.
                 android.util.Log.w("EchoEmbeddedStream", "Could not request video refresh rate", error);
+                return "failed";
             }
         }
 
@@ -1168,6 +1215,7 @@ final class EchoEmbeddedStream {
                 if (session != this) return;
                 controller.announceEchoControllers();
                 connected = true;
+                recordSessionContext(activity.getSystemService(ConnectivityManager.class));
                 if (ControllerHandler.getAttachedControllerMask(activity, false) == 0) {
                     controller.announceEchoVirtualController();
                     resetVirtualPad();

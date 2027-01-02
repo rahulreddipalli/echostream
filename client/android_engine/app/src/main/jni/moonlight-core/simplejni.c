@@ -1,4 +1,6 @@
 #include <Limelight.h>
+#include "EchoIngress.h"
+#include "EchoStampAudit.h"
 
 #include <jni.h>
 #include <android/log.h>
@@ -142,6 +144,12 @@ Java_com_limelight_nvstream_jni_MoonBridge_exportReceipts(JNIEnv *env, jclass cl
 
 extern void EchoSetVideoTraceEnabled(bool enabled);
 extern void EchoSetBenchmarkNetworkEnabled(bool enabled);
+extern void EchoEnableBenchmarkIngress(void);
+extern EchoIngress* EchoBenchmarkIngress(void);
+extern void EchoEnableStampAudit(void);
+extern EchoStampAudit* EchoBenchmarkStampAudit(void);
+extern bool EchoReadSubmitAttempts(uint64_t counts[2]);
+extern bool EchoReadBenchmarkRecovery(uint64_t counts[7]);
 extern bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,
                                      uint32_t firstFrame, uint32_t endFrame, uint32_t counts[4]);
 
@@ -153,6 +161,65 @@ Java_com_limelight_nvstream_jni_MoonBridge_setVideoTraceEnabled(JNIEnv *env, jcl
 JNIEXPORT void JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_setBenchmarkNetworkEnabled(JNIEnv *env, jclass clazz, jboolean enabled) {
     EchoSetBenchmarkNetworkEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_enableStampAudit(JNIEnv *env, jclass clazz) {
+    EchoEnableStampAudit();
+}
+
+// After receiver join. Never export the clock anchor or a wall timestamp.
+JNIEXPORT jlongArray JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_readBenchmarkRecovery(JNIEnv *env, jclass clazz) {
+    uint64_t counts[7];
+    if (!EchoReadBenchmarkRecovery(counts)) return NULL;
+    jlong values[7];
+    for (int i = 0; i < 7; i++) values[i] = (jlong)counts[i];
+    jlongArray result = (*env)->NewLongArray(env, 7);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, 7, values);
+    return result;
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_readSubmitAttempts(JNIEnv *env, jclass clazz) {
+    uint64_t counts[2];
+    if (!EchoReadSubmitAttempts(counts)) return NULL;
+    jlong values[] = {(jlong)counts[0], (jlong)counts[1]};
+    jlongArray result = (*env)->NewLongArray(env, 2);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, 2, values);
+    return result;
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_readStampAudit(JNIEnv *env, jclass clazz) {
+    const EchoStampAudit* a = EchoBenchmarkStampAudit();
+    if (!a) return NULL;
+    jlong values[] = {(jlong)a->samples, (jlong)a->invalid, (jlong)a->pairs, (jlong)a->resets,
+                      (jlong)a->rawTies, (jlong)a->rawBack, (jlong)a->mappedBack, (jlong)a->tieBack,
+                      (jlong)a->outside, (jlong)a->maxWidth, (jlong)a->maxBack};
+    jsize count = (jsize)(sizeof(values) / sizeof(values[0]));
+    jlongArray result = (*env)->NewLongArray(env, count);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_enableBenchmarkIngress(JNIEnv *env, jclass clazz) {
+    EchoEnableBenchmarkIngress();
+}
+
+// Only after the video receive thread has been joined. The transient index
+// is resolved on the Android side and never written to either report.
+JNIEXPORT jlongArray JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_readBenchmarkIngress(JNIEnv *env, jclass clazz) {
+    const EchoIngress* c = EchoBenchmarkIngress();
+    if (!c) return NULL;
+    jlong values[] = {c->packetInfo, (jlong)c->datagrams, (jlong)c->payloadBytes,
+            (jlong)c->identified, (jlong)c->identifiedBytes, (jlong)c->truncated,
+            (jlong)c->transitions, echoSingleIngress(c)};
+    jlongArray result = (*env)->NewLongArray(env, 8);
+    if (result) (*env)->SetLongArrayRegion(env, result, 0, 8, values);
+    return result;
 }
 
 JNIEXPORT jintArray JNICALL

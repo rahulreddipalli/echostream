@@ -43,7 +43,7 @@ def packet_frames(path, begin, end):
         if not data or any(not 0 < k <= r for r, k, _ in data):
             continue
         stamps = sorted(k for r, k, _ in data)
-        frames[f] = dict(first=stamps[0], last=stamps[-1], count=len(data),
+        frames[f] = dict(first=stamps[0], last=stamps[-1], done=done, count=len(data),
                          rtp_kb=sum(n for _, _, n in data) / 1000,
                          spread=(stamps[-1] - stamps[0]) / MS,
                          largest_gap=max((b-a for a, b in zip(stamps, stamps[1:])), default=0) / MS,

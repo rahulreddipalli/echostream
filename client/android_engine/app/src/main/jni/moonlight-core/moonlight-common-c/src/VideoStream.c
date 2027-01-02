@@ -83,13 +83,30 @@ static void VideoPingThreadProc(void* context) {
 
 #if defined(__ANDROID__) && defined(SO_TIMESTAMPNS)
 #include <time.h>
+#include <netinet/in.h>
+#include "EchoPacketInfo.h"
+
+static bool enablePacketInfo(void) {
+    const int enabled = 1;
+    if (RemoteAddr.ss_family == AF_INET)
+        return setsockopt(rtpSocket, IPPROTO_IP, IP_PKTINFO, &enabled, sizeof(enabled)) == 0;
+    if (RemoteAddr.ss_family == AF_INET6)
+        return setsockopt(rtpSocket, IPPROTO_IPV6, IPV6_RECVPKTINFO, &enabled, sizeof(enabled)) == 0;
+    return false;
+}
+
 // Keep socket timeouts and error semantics. Kernel stamps use CLOCK_REALTIME,
 // so estimate their monotonic time locally and reject implausible offsets.
-static int receiveStamped(char *payload, int size, uint64_t *kernel) {
-    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(struct timespec))]; } control;
+static int receiveStamped(char *payload, int size, uint64_t *kernel, EchoIngress* observer,
+                          EchoStampAudit* audit) {
+    union {
+        struct cmsghdr align;
+        char data[CMSG_SPACE(sizeof(struct timespec)) + CMSG_SPACE(sizeof(struct in6_pktinfo))];
+    } control;
     struct iovec vec = {payload, (size_t)size};
     struct msghdr msg = {.msg_iov = &vec, .msg_iovlen = 1,
-                         .msg_control = control.data, .msg_controllen = sizeof(control.data)};
+                         .msg_control = control.data, .msg_controllen = observer ?
+                                 sizeof(control.data) : CMSG_SPACE(sizeof(struct timespec))};
     int result;
     do {
         result = (int)recvmsg(rtpSocket, &msg, 0);
@@ -107,7 +124,17 @@ static int receiveStamped(char *payload, int size, uint64_t *kernel) {
         int64_t age = ((int64_t)wall.tv_sec - stamp.tv_sec) * 1000000000LL + wall.tv_nsec - stamp.tv_nsec;
         if (age >= 0 && age < 10000000000LL && after - before < 50000)
             *kernel = before + (after - before) / 2 - age;
+        if (audit && !(msg.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
+            echoAuditStamp(audit, echoAuditNs(stamp.tv_sec, stamp.tv_nsec),
+                           echoAuditNs(wall.tv_sec, wall.tv_nsec), before, after, *kernel);
+            audit = NULL;
+        }
         break;
+    }
+    if (audit) echoAuditStamp(audit, 0, 0, 0, 0, 0);
+    if (observer) {
+        bool truncated = (msg.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) != 0;
+        echoObserveIngress(observer, (uint32_t)result, truncated ? 0 : ingressIndex(&msg), truncated);
     }
     return result;
 }
@@ -158,6 +185,9 @@ static void VideoReceiveThreadProc(void* context) {
     int enable = 1;
     const bool stamped = bench && !useSelect &&
         setsockopt(rtpSocket, SOL_SOCKET, SO_TIMESTAMPNS, &enable, sizeof(enable)) == 0;
+    EchoIngress* observer = stamped ? EchoBenchmarkIngress() : NULL;
+    EchoStampAudit* audit = stamped ? EchoBenchmarkStampAudit() : NULL;
+    if (observer && !(observer->packetInfo = enablePacketInfo())) observer = NULL;
 #endif
     waitingForVideoMs = 0;
     while (!PltIsThreadInterrupted(&receiveThread)) {
@@ -175,7 +205,7 @@ static void VideoReceiveThreadProc(void* context) {
         uint64_t start = bench ? EchoVideoTraceNowNs() : 0, kernel = 0;
         char *payload = encrypted ? encryptedBuffer : buffer;
 #if defined(__ANDROID__) && defined(SO_TIMESTAMPNS)
-        if (stamped) err = receiveStamped(payload, receiveSize, &kernel);
+        if (stamped) err = receiveStamped(payload, receiveSize, &kernel, observer, audit);
         else
 #endif
             err = recvUdpSocket(rtpSocket, payload, receiveSize, useSelect);

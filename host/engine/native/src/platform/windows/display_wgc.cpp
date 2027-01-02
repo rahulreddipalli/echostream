@@ -167,8 +167,9 @@ namespace platf::dxgi {
       display->capture_format = DXGI_FORMAT_B8G8R8A8_UNORM;
     }
 
+    constexpr int capture_buffers = 2;
     try {
-      frame_pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(uwp_device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(display->capture_format), 2, item.Size());
+      frame_pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(uwp_device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(display->capture_format), capture_buffers, item.Size());
       capture_session = frame_pool.CreateCaptureSession(item);
       frame_pool.FrameArrived({this, &wgc_capture_t::on_frame_arrived});
     } catch (winrt::hresult_error &e) {
@@ -184,16 +185,38 @@ namespace platf::dxgi {
     } catch (winrt::hresult_error &e) {
       BOOST_LOG(warning) << "Screen capture may not be fully supported on this device for this release of Windows: failed to disable border around capture area: [0x"sv << util::hex(e.code()).to_string_view() << ']';
     }
+    const char *interval_state = "query_failed";
+    std::int64_t requested_ticks = -1;
+    std::int64_t reported_ticks = -1;
     try {
       if (winrt::ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"MinUpdateInterval")) {
-        capture_session.MinUpdateInterval(winrt::TimeSpan{ 10000000 / (config.framerate * 2) });
+        interval_state = "set_failed";
+        requested_ticks = 10000000 / (config.framerate * 2);
+        capture_session.MinUpdateInterval(winrt::TimeSpan{requested_ticks});
+        // Diagnostic only. Read once before StartCapture. A property value
+        // does not establish how many distinct pictures the pool will supply.
+        if (stats) {
+          interval_state = "read_failed";
+          try {
+            reported_ticks = capture_session.MinUpdateInterval().count();
+            interval_state = "reported";
+          } catch (const winrt::hresult_error &) {
+            // Preserve the successfully configured session.
+          }
+        }
       }
       else {
+        interval_state = "unavailable";
         BOOST_LOG(warning) << "Can't set MinUpdateInterval";
       }
     }
     catch (winrt::hresult_error &e) {
       BOOST_LOG(warning) << "Screen capture may not be fully supported on this device for this release of Windows: failed to set MinUpdateInterval: [0x"sv << util::hex(e.code()).to_string_view() << ']';
+    }
+    if (stats) {
+      BOOST_LOG(info) << "Benchmark WGC interval_v=1 fps=" << config.framerate
+                      << " pool=" << capture_buffers << " state=" << interval_state
+                      << " requested_100ns=" << requested_ticks << " reported_100ns=" << reported_ticks;
     }
     try {
       capture_session.StartCapture();

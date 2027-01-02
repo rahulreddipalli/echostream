@@ -119,6 +119,14 @@ static atomic_bool echoTraceEnabled;
 #define ECHO_BENCH_FRAME_LIMIT (1u << 19)
 static struct {
     uint32_t highestOriginal;
+    bool ingressEnabled;
+    EchoIngress ingress;
+    bool stampAuditEnabled;
+    EchoStampAudit stampAudit;
+    uint64_t submitAttempts[2];
+    bool recoveryInitialized, strictIdr, lastDeferred;
+    uint32_t lastPrediction;
+    uint64_t predictions[2], completedPredictions[2];
     atomic_bool uncertainSequence;
     atomic_uchar originals[ECHO_BENCH_PACKET_LIMIT / 8];
     atomic_uchar originalData[ECHO_BENCH_PACKET_LIMIT / 8];
@@ -143,6 +151,74 @@ static uint32_t receipts, omitted;
 static uint64_t readStart, readEnd, kernelTime;
 
 bool EchoBenchmarkReceiving(void) { return echoBenchmarkNetwork != NULL; }
+
+void EchoBenchmarkRecoveryInit(bool strictIdr) {
+    if (!echoBenchmarkNetwork) return;
+    echoBenchmarkNetwork->strictIdr = strictIdr;
+    echoBenchmarkNetwork->recoveryInitialized = true;
+    echoBenchmarkNetwork->lastPrediction = 0;
+    memset(echoBenchmarkNetwork->predictions, 0, sizeof(echoBenchmarkNetwork->predictions));
+    memset(echoBenchmarkNetwork->completedPredictions, 0, sizeof(echoBenchmarkNetwork->completedPredictions));
+}
+
+// First speculative decision per frame. A deferred prediction can be reached
+// repeatedly as additional shards arrive. Count assembly only after all blocks.
+static void observePrediction(uint32_t frame, bool deferred) {
+    if (!echoBenchmarkNetwork || !frame || echoBenchmarkNetwork->lastPrediction == frame) return;
+    echoBenchmarkNetwork->lastPrediction = frame;
+    echoBenchmarkNetwork->lastDeferred = deferred;
+    echoBenchmarkNetwork->predictions[deferred]++;
+}
+
+// No concurrent reads: cleanup calls this only after the receiver joins.
+bool EchoReadBenchmarkRecovery(uint64_t counts[7]) {
+    if (!echoBenchmarkNetwork || !echoBenchmarkNetwork->recoveryInitialized) return false;
+    counts[0] = 1; // schema version
+    counts[1] = echoBenchmarkNetwork->strictIdr;
+#if defined(ECHO_STRICT_IDR_GUARD) && ECHO_STRICT_IDR_GUARD
+    counts[2] = 1;
+#else
+    counts[2] = 0;
+#endif
+    counts[3] = echoBenchmarkNetwork->predictions[0];
+    counts[4] = echoBenchmarkNetwork->completedPredictions[0];
+    counts[5] = echoBenchmarkNetwork->predictions[1];
+    counts[6] = echoBenchmarkNetwork->completedPredictions[1];
+    return true;
+}
+
+// Single depacketizer writer. Counts describe path choice, not decoder success.
+void EchoBenchmarkSubmitAttempt(bool direct) {
+    if (echoBenchmarkNetwork) echoBenchmarkNetwork->submitAttempts[direct ? 0 : 1]++;
+}
+
+// Report only after the receive thread has joined.
+bool EchoReadSubmitAttempts(uint64_t counts[2]) {
+    if (!echoBenchmarkNetwork) return false;
+    counts[0] = echoBenchmarkNetwork->submitAttempts[0];
+    counts[1] = echoBenchmarkNetwork->submitAttempts[1];
+    return true;
+}
+
+// Opt in before the receive thread starts. The network allocation scopes all
+// counters to one benchmark and resets them on normal and interrupted teardown.
+void EchoEnableBenchmarkIngress(void) {
+    if (echoBenchmarkNetwork) echoBenchmarkNetwork->ingressEnabled = true;
+}
+
+void EchoEnableStampAudit(void) {
+    if (echoBenchmarkNetwork) echoBenchmarkNetwork->stampAuditEnabled = true;
+}
+
+EchoStampAudit* EchoBenchmarkStampAudit(void) {
+    return echoBenchmarkNetwork && echoBenchmarkNetwork->stampAuditEnabled ?
+            &echoBenchmarkNetwork->stampAudit : NULL;
+}
+
+EchoIngress* EchoBenchmarkIngress(void) {
+    return echoBenchmarkNetwork && echoBenchmarkNetwork->ingressEnabled ?
+            &echoBenchmarkNetwork->ingress : NULL;
+}
 
 void EchoBenchmarkRead(uint64_t start, uint64_t received, uint64_t kernel) {
     readStart = start;
@@ -367,6 +443,17 @@ static int reconstructFrame(PRTP_VIDEO_QUEUE queue) {
             // NB: We use totalPackets - neededPackets instead of just bufferParityPackets here because we require
             // one extra parity shard for recovery if we're in FEC validation mode.
             if (queue->missingPackets > totalPackets - neededPackets) {
+#if defined(ECHO_STRICT_IDR_GUARD) && ECHO_STRICT_IDR_GUARD
+                // Experimental. Without negotiated RFI, a prediction cannot request
+                // reference invalidation. It can still put the depacketizer into IDR
+                // wait even if the missing packets arrive. Keep the frame pending
+                // and allow normal loss notification on actual block/frame advance.
+                if (EchoDeferStrictIdrPrediction()) {
+                    observePrediction(queue->currentFrameNumber, true);
+                    return -1;
+                }
+#endif
+                observePrediction(queue->currentFrameNumber, false);
                 notifyFrameLost(queue->currentFrameNumber, true);
                 queue->reportedLostFrame = true;
             }
@@ -948,6 +1035,10 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
                     markBenchmarkBit(echoBenchmarkNetwork->completeFrames, queue->currentFrameNumber);
                 }
                 // Submit all FEC blocks to the depacketizer
+                if (echoBenchmarkNetwork && queue->currentFrameNumber &&
+                    echoBenchmarkNetwork->lastPrediction == queue->currentFrameNumber) {
+                    echoBenchmarkNetwork->completedPredictions[echoBenchmarkNetwork->lastDeferred]++;
+                }
                 submitCompletedFrame(queue);
 
                 // submitCompletedFrame() should have consumed all completed FEC data

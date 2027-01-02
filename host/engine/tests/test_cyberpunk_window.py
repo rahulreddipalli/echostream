@@ -21,13 +21,17 @@ class CyberpunkWindowTest(unittest.TestCase):
             result.mkdir()
             summary = result / "summary.json"
             summary.write_text(json.dumps({"Data": {"time": 2, "averageFps": 60,
-                                                    "fpsClamp": 60, "frameGenerationType": 0}}))
+                                                    "fpsClamp": 60, "frameGenerationType": 0,
+                                                    "verticalSync": False, "renderWidth": 2560,
+                                                    "gpuName": "private-device"}}))
             summary.with_name("frames.csv").touch()
             os.utime(summary, ns=(wall_offset + base, wall_offset + base))
             meta = {"benchmark_start_ns": base - 3_000_000_000, "benchmark_end_ns": base + 10_000}
             begin, end, info = scene_window(meta, clocks, Path(directory), wall_offset)
             self.assertEqual((begin, end), (base - 2_000_000_000, base))
             self.assertEqual(info["capturePrerollSeconds"], 1)
+            self.assertEqual(info["gameGraphics"]["fields"], {"verticalSync": False, "renderWidth": 2560})
+            self.assertNotIn("private-device", json.dumps(info))
             meta["benchmark_start_ns"] = base - 1_000_000_000
             with self.assertRaisesRegex(ValueError, "after the estimated start"):
                 scene_window(meta, clocks, Path(directory), wall_offset)

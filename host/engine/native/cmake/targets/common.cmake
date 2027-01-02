@@ -27,6 +27,10 @@ endif()
 
 target_link_libraries(sunshine ${SUNSHINE_EXTERNAL_LIBRARIES} ${EXTRA_LIBS})
 target_compile_definitions(sunshine PUBLIC ${SUNSHINE_DEFINITIONS})
+option(ECHO_BENCHMARK_SEND_TIMING "Trace pacing checks in EchoStream benchmark sessions" OFF)
+if(ECHO_BENCHMARK_SEND_TIMING)
+    target_compile_definitions(sunshine PRIVATE ECHO_BENCHMARK_SEND_TIMING=1)
+endif()
 set_target_properties(sunshine PROPERTIES CXX_STANDARD 23
         VERSION ${PROJECT_VERSION}
         SOVERSION ${PROJECT_VERSION_MAJOR})

@@ -17,12 +17,41 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     private final Context context;
     private final boolean enableAudioFx;
+    private final EchoAudioEvidence evidence;
 
     private AudioTrack track;
 
     public AndroidAudioRenderer(Context context, boolean enableAudioFx) {
+        this(context, enableAudioFx, null);
+    }
+
+    public AndroidAudioRenderer(Context context, boolean enableAudioFx, EchoAudioEvidence evidence) {
         this.context = context;
         this.enableAudioFx = enableAudioFx;
+        this.evidence = evidence;
+    }
+
+    private int readUnderruns() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try { return track.getUnderrunCount(); }
+            catch (RuntimeException | LinkageError ignored) {}
+        }
+        return -1;
+    }
+
+    private void observeSetup(int sampleRate, int channels, int samplesPerFrame,
+                              int bufferSize, boolean lowLatency) {
+        int frames = -1, mode = -1;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try { frames = track.getBufferSizeInFrames(); }
+            catch (RuntimeException | LinkageError ignored) {}
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { mode = track.getPerformanceMode(); }
+            catch (RuntimeException | LinkageError ignored) {}
+        }
+        evidence.begin(sampleRate, channels, samplesPerFrame, bufferSize, lowLatency,
+                frames, mode, readUnderruns());
     }
 
     private AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize, boolean lowLatency) {
@@ -164,6 +193,13 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
                 // Successfully created working AudioTrack. We're done here.
                 LimeLog.info("Audio track configuration: "+bufferSize+" "+lowLatency);
+                if (evidence != null) {
+                    // A diagnostic failure must never release a working track or retry setup.
+                    try {
+                        observeSetup(sampleRate, audioConfiguration.channelCount,
+                                samplesPerFrame, bufferSize, lowLatency);
+                    } catch (RuntimeException | LinkageError ignored) {}
+                }
                 break;
             } catch (Exception e) {
                 // Try to release the AudioTrack if we got far enough
@@ -188,14 +224,17 @@ public class AndroidAudioRenderer implements AudioRenderer {
     @Override
     public void playDecodedAudio(short[] audioData) {
         // Only queue up to 40 ms of pending audio data in addition to what AudioTrack is buffering for us.
-        if (MoonBridge.getPendingAudioDuration() < 40) {
+        int pendingMs = MoonBridge.getPendingAudioDuration();
+        if (pendingMs < 40) {
             // This will block until the write is completed. That can cause a backlog
             // of pending audio data, so we do the above check to be able to bound
             // latency at 40 ms in that situation.
-            track.write(audioData, 0, audioData.length);
+            int written = track.write(audioData, 0, audioData.length);
+            if (evidence != null) evidence.record(pendingMs, audioData.length, false, written);
         }
         else {
             LimeLog.info("Too much pending audio data: " + MoonBridge.getPendingAudioDuration() +" ms");
+            if (evidence != null) evidence.record(pendingMs, audioData.length, true, 0);
         }
     }
 
@@ -226,8 +265,10 @@ public class AndroidAudioRenderer implements AudioRenderer {
     public void cleanup() {
         // Immediately drop all pending data
         track.pause();
+        int underruns = evidence != null ? readUnderruns() : -1;
         track.flush();
 
         track.release();
+        if (evidence != null) evidence.finish(underruns);
     }
 }

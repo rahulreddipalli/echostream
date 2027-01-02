@@ -232,7 +232,7 @@ class _BenchmarkLiveDashboardState extends State<BenchmarkLiveDashboard> {
       }
       _timeline = jsonEncode({
         'duration': math.max(time, .1),
-        'targetFps': widget.fps,
+        'targetFps': metrics['configuredFps'] ?? widget.fps,
         'groups': groups
       });
     }
@@ -277,6 +277,105 @@ class BenchmarkReportDetails extends StatelessWidget {
           _ => 'Unavailable',
         }
       ),
+      if (report['settingsMode'] case final String mode)
+        (
+          'Settings',
+          [mode, report['profileScope']].whereType<String>().join(' · ')
+        ),
+      if (report['meteredBitrateSelected'] case final bool metered)
+        ('Bitrate selection', metered ? 'Metered profile' : 'Unmetered profile'),
+      if (report['networkHint'] case final String network)
+        ('Android network hint', network),
+      if (report['launchTransport'] case final String launch)
+        ('HTTPS launch interface', launch),
+      if (report['videoIngressStatus'] case final String status)
+        (
+          'Video UDP ingress · whole session',
+          [
+            switch (status) {
+              'single' => report['videoIngressTransport'] ?? 'Unresolved',
+              'mixed' => 'Multiple interfaces',
+              'partial' => 'Incomplete coverage',
+              'unresolved' => 'Unresolved interface',
+              'empty' => 'No positive reads',
+              _ => 'Unavailable',
+            },
+            if (report['videoSocketReads'] case final num reads when reads > 0)
+              '${report['videoIngressReads']} of $reads reads identified',
+            if (report['videoIngressChanges'] case final num changes
+                when changes > 0)
+              '$changes transitions',
+          ].join(' · ')
+        ),
+      if (report['networkHintChanges'] case final num count when count > 0)
+        ('Network hint changes since startup', count.toString()),
+      if (report['launchHintConflictSeen'] == true)
+        (
+          'Network discrepancy',
+          'Android and the launch connection indicated different transports.'
+        ),
+      if (report['capturePolicy'] case final String policy)
+        (
+          'Host capture',
+          [
+            policy == 'source'
+                ? 'M3.1'
+                : policy == 'legacy'
+                    ? 'M2'
+                    : 'Unconfirmed',
+            if (report['captureOverride'] == true) 'host override',
+            if (report['captureRequest'] != policy)
+              report['captureRequest'] == 'source'
+                  ? 'requested M3.1'
+                  : 'requested M2',
+          ].join(' · ')
+        ),
+      if (report['requestedHostHz'] case final num host when host > 0)
+        (
+          'Virtual display request',
+          report['sessionOptionsSupported'] == false &&
+                  report['settingsMode'] == 'gameplay'
+              ? 'Older host, verify display'
+              : '$host Hz'
+        ),
+      if (report['reportedRefreshHz'] case final num refresh)
+        (
+          'Phone refresh reported by Android',
+          [
+            '${refresh.toStringAsFixed(2)} Hz',
+            if (report['requestedPhoneHz'] case final num target
+                when target > 0)
+              '$target Hz requested',
+            if (report['requestedPhoneHighest'] == true) 'highest requested',
+            if (report['phoneRateFallback'] == true) 'fallback',
+          ].join(' / ')
+        ),
+      if (report['displayOrRateChanges'] case final num count when count > 0)
+        ('Display or refresh changes since startup', count.toString()),
+      if (report['phoneRateSelection'] case final String selection)
+        (
+          'Selected display hint',
+          selection == 'no_preference'
+              ? 'No preference'
+              : [
+                  benchmarkValue(report['requestedSurfaceHz'], 'Hz'),
+                  if (selection == 'listed') 'listed mode',
+                  if (selection == 'intermediate') 'intermediate rate',
+                ].join(' · ')
+        ),
+      if (report['surfaceRateHint'] case final String hint)
+        (
+          'Video surface hint',
+          switch (hint) {
+            'texture' => 'Flutter texture uses the window hint only',
+            'submitted' => 'Submitted to Android',
+            'cleared' => 'Cleared',
+            'invalid_surface' => 'Surface unavailable',
+            'unsupported' => 'Unsupported on this Android version',
+            'failed' => 'Request failed',
+            _ => 'Unconfirmed',
+          }
+        ),
       if (report['decoder'] case final String codec) ('Decoder', codec),
       if (report['qtiLowLatencyHint'] case final bool qti)
         (

@@ -139,7 +139,10 @@ both ends of future tests. Scan overlap is an association, not a causal test.
 Choose **Cyberpunk 2077** in the benchmark workload menu on a paired Windows
 host that publishes the installed Steam game. EchoStream launches the installed
 game executable with its one-pass benchmark arguments and streams the game
-window at 60 FPS. The host checks for a new game result at exit. Use **End
+window at the selected video rate. In the local M4.10 source, gameplay mode
+inherits the title settings. Custom Cyberpunk rate overrides fall back to 60 FPS
+when omitted. Confirm requested and accepted rates for the build under test.
+The host checks for a new game result at exit. Use **End
 test** to close the benchmark early. An Adaptive run can override its
 presentation lead in the benchmark setup. It offers device-aware Auto and
 fixed leads, including the 1.1 gameplay control. Values below 1.0 can deliberately target a slot inside the
@@ -180,9 +183,12 @@ policies are stay (A), small_budget (B) and budget_only (C). Compare each
 separately from device (Auto) and floor (fixed). Older traces use stage 22
 log time as an input approximation in replay.
 
-Set Cyberpunk's Frame Generation and frame cap in the game before comparing
-runs. The workload uses saved game graphics settings. Check the generated
-summary to verify the settings used during each run.
+The workload uses saved game graphics settings. The primary performance
+workloads use **uncapped gameplay**. Keep the original settings as a live
+reference. A capped workload is a separate diagnostic control and never a
+prerequisite for playing. Stream FPS, display Hz, source supply and any game
+limiter are separate variables. Follow the [run cards](performance-acceptance.md)
+for uncapped high pressure, surplus, CPU limits and actual interaction.
 
 The local companion saves the full video trace and, when it finds a
 corresponding Cyberpunk summary, estimates the scene window from the summary
@@ -190,3 +196,35 @@ file's write time and the reported run duration. File export delay is
 unmeasured. The game JSON records clock alignment uncertainty and how much
 capture surrounds the estimated window. Keep runs with missing or truncated
 scene coverage out of pacing comparisons.
+
+### Separate gameplay workloads before comparing variants
+
+For the uncapped Cyberpunk experiment the local comparison tool accepts
+`--uncapped-screen`. It requires a reported zero game clamp, VSync off and all
+48 tracked graphics fields. Its existing frame-generation exclusions still
+apply. A reported zero cannot rule out an external limiter. Preserve excluded
+attempts in the output. An uncapped run is never certified as GPU-limited or
+in surplus by this option. Verify actual utilization, service times and game
+presentation on the measured route.
+
+```text
+python host/engine/tests/benchmark_compare.py CANDIDATE_FOLDER --baseline REFERENCE_FOLDER --uncapped-screen --output SCRATCH_FOLDER
+```
+
+Without that option, capped controls remain available for historical analysis.
+Both modes separate the game clamp, reported graphics profile and capture
+interval evidence. A mismatch produces separate groups. During scene alignment,
+the companion writes a versioned allowlist of graphics fields to the existing
+game sidecar. Hardware names, unrelated system details and live settings files
+are outside the profile. The phone report still receives just the existing
+game timing values.
+
+For older captures an archived `game-summary.json` can supply the same fields
+if duration, average FPS, clamp and frame generation type agree with the
+aligned scene. Conflicts, duplicate sidecars and invalid settings block matched
+comparisons. Missing reports and partial profiles remain explicit. The profile
+ID is a digest of the available settings, including resolution, preset,
+upscaling, dynamic resolution, VSync and ray tracing. Inactive fields can split
+equivalent workloads conservatively. A matching ID **cannot prove identical
+graphics**, particularly with a Custom preset. Verify the full run card and
+keep B1 and B2 in separate comparisons.

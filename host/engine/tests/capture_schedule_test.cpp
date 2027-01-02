@@ -11,6 +11,13 @@ int main() {
   assert(!schedule::enabled(false, true, "source"));
   assert(!schedule::enabled(true, true, "legacy"));
   assert(!schedule::enabled(true, false, "invalid"));
+  assert(schedule::enabled(true, false, nullptr, "source"));
+  assert(!schedule::enabled(true, true, nullptr, "legacy"));
+  assert(!schedule::enabled(true, false, nullptr, "invalid"));
+  assert(schedule::enabled(true, true, nullptr, "invalid"));
+  assert(!schedule::enabled(false, true, "source", "source"));
+  assert(!schedule::enabled(true, false, "legacy", "source"));
+  assert(schedule::enabled(true, true, "source", "legacy"));
 
   for (auto fps : {30, 60, 90, 120}) {
     const auto period = std::chrono::nanoseconds(1s) / fps;

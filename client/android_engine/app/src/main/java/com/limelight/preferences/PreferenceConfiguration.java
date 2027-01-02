@@ -368,6 +368,7 @@ public class PreferenceConfiguration {
     public int framePacing;
     public int adaptiveLeadTenths = 11;
     public boolean adaptiveLeadAuto;
+    public String adaptiveLeadNotice;
     public boolean deviceSmoothest;
     // In-memory benchmark overrides only. Never read from persisted preferences.
     public String benchmarkAdaptiveVariant = "device";
@@ -714,6 +715,17 @@ public class PreferenceConfiguration {
                 Build.FINGERPRINT.contains("PPR1.180610.011/4079208_2235.1395");
     }
 
+    void readGameplayLead(SharedPreferences prefs) {
+        Object saved = prefs.getAll().get(EchoSessionOptions.ADAPTIVE_LEAD_KEY);
+        String resolved = EchoSessionOptions.gameplayLead(saved);
+        adaptiveLeadNotice = EchoSessionOptions.leadNotice(saved);
+        adaptiveLeadAuto = "auto".equals(resolved);
+        adaptiveLeadTenths = adaptiveLeadAuto ? 11 : Integer.parseInt(resolved);
+        benchmarkAdaptiveVariant = "device";
+        benchmarkLeadHundredths = -1;
+        benchmarkDeadlineFloor = true;
+    }
+
     public static PreferenceConfiguration readPreferences(Context context) {
         return readPreferences(context, null);
     }
@@ -862,14 +874,7 @@ public class PreferenceConfiguration {
 
         config.videoFormat = getVideoFormatValue(prefs);
         config.framePacing = getFramePacingValue(prefs);
-        String adaptiveLead = prefs.getString("adaptive_presentation_lead", "11");
-        config.adaptiveLeadAuto = "auto".equals(adaptiveLead);
-        switch (adaptiveLead) {
-            case "10": config.adaptiveLeadTenths = 10; break;
-            case "auto":
-            case "11": config.adaptiveLeadTenths = 11; break;
-            default: config.adaptiveLeadTenths = 12;
-        }
+        config.readGameplayLead(prefs);
         config.preferLowerDelays = getPreferLowerDelays(context);
 
 

@@ -3668,6 +3668,9 @@ class _EchoScreenState extends State<EchoScreen>
               hostUuid: host, player: _embeddedPlayer,
               hostName: _selectedPc?.name,
               loadFormat: () => _effectiveEmbeddedFormat(null),
+              gameProfiles: {for (final game in games) gameProfileId(host, game.id): game.name},
+              loadProfileFormat: _effectiveEmbeddedFormat,
+              loadProfileSettings: streamLaunchQuality,
             ),
           )));
         } : null,

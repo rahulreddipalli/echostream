@@ -35,6 +35,8 @@ public class StreamConfiguration {
     private boolean enableUltraLowLatency;
     private String echoBenchmarkWorkload = "";
     private int echoBenchmarkDuration;
+    private String echoCapture = "";
+    public String getEchoCapture() { return echoCapture; }
     private int benchmarkDisplayHz;
     public int getBenchmarkDisplayHz() { return benchmarkDisplayHz; }
 
@@ -165,6 +167,11 @@ public class StreamConfiguration {
             return this;
         }
 
+        public Builder setEchoCapture(String policy) {
+            config.echoCapture = "source".equals(policy) || "legacy".equals(policy) ? policy : "";
+            return this;
+        }
+
         public Builder setBenchmarkDisplayHz(int hz) {
             config.benchmarkDisplayHz = hz;
             return this;
@@ -209,20 +216,17 @@ public class StreamConfiguration {
         return height;
     }
     
+    // Inherited protocol uses whole FPS or truncated milli-FPS. Preserve float arithmetic.
+    static int encodeRate(float fps) {
+        return fps == (int)fps ? (int)fps : (int)(fps * 1000);
+    }
+
     public int getRefreshRate() {
-        if (refreshRate == (int)refreshRate) {
-            return (int)refreshRate;
-        } else {
-            return (int)(refreshRate * 1000);
-        }
+        return encodeRate(refreshRate);
     }
 
     public int getLaunchRefreshRate() {
-        if (launchRefreshRate == (int)launchRefreshRate) {
-            return (int) launchRefreshRate;
-        } else {
-            return (int)(launchRefreshRate * 1000);
-        }
+        return encodeRate(launchRefreshRate);
     }
 
     public boolean getVirtualDisplay() { return virtualDisplay; }

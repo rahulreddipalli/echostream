@@ -944,6 +944,10 @@ public class NvHTTP {
         return "1".equals(getXmlString(serverInfo, "EchostreamPasswordPairing", false));
     }
 
+    public boolean hasEchoSessionOptions(String serverInfo) throws IOException, XmlPullParserException {
+        return "1".equals(getXmlString(serverInfo, "EchoSessionOptions", false));
+    }
+
     public boolean isEchoStreamHost(String serverInfo) throws IOException, XmlPullParserException {
         // Older managed hosts advertised password-pairing support even when it was disabled.
         return "1".equals(getXmlString(serverInfo, "EchostreamHost", false)) ||
@@ -1029,7 +1033,23 @@ public class NvHTTP {
             }
         }
 
-        String xmlStr = openHttpConnectionToString(httpClientLongConnectNoReadTimeout, getHttpsUrl(true), verb,
+        OkHttpClient launchClient = httpClientLongConnectNoReadTimeout;
+        if (context.echoSessionOptions) {
+            // A tether and Wi-Fi can be up together. Android's default network can
+            // differ from the route selected for this host. Keep no IP addresses.
+            launchClient = launchClient.newBuilder().eventListener(new okhttp3.EventListener() {
+                @Override public void connectionAcquired(okhttp3.Call call, okhttp3.Connection connection) {
+                    try {
+                        java.net.NetworkInterface nic = java.net.NetworkInterface.getByInetAddress(
+                                connection.socket().getLocalAddress());
+                        context.echoLaunchInterface = nic == null ? null : nic.getName();
+                    } catch (java.net.SocketException | RuntimeException ignored) {
+                        context.echoLaunchInterface = null;
+                    }
+                }
+            }).build();
+        }
+        String xmlStr = openHttpConnectionToString(launchClient, getHttpsUrl(true), verb,
             "appid=" + appId +
             (appUUID == null ? "" : ("&appuuid=" + appUUID)) +
             "&mode=" + context.negotiatedWidth + "x" + context.negotiatedHeight + "x" + fpsInt +
@@ -1048,12 +1068,20 @@ public class NvHTTP {
                 "&echoBenchmarkWorkload=" + context.streamConfig.getEchoBenchmarkWorkload() +
                 "&echoBenchmarkDisplayHz=" + context.streamConfig.getBenchmarkDisplayHz() +
                 "&echoBenchmarkDuration=" + context.streamConfig.getEchoBenchmarkDuration()) +
+            (context.echoSessionOptions ?
+                "&echoCapture=" + context.streamConfig.getEchoCapture() +
+                "&echoDisplayHz=" + context.streamConfig.getBenchmarkDisplayHz() : "") +
             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
             MoonBridge.getLaunchUrlQueryParameters());
         if ((verb.equals("launch") && !getXmlString(xmlStr, "gamesession", true).equals("0") ||
                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {
             // sessionUrl0 will be missing for older GFE versions
+            if (context.echoSessionOptions) {
+                String policy = getXmlString(xmlStr, "EchoCapture", false);
+                if ("source".equals(policy) || "legacy".equals(policy)) context.echoCapture = policy;
+                context.echoCaptureOverride = "1".equals(getXmlString(xmlStr, "EchoCaptureOverride", false));
+            }
             context.rtspSessionUrl = getXmlString(xmlStr, "sessionUrl0", false);
             return true;
         }

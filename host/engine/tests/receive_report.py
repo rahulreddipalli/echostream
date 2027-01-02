@@ -8,6 +8,8 @@ import struct
 
 from benchmark_timeline import load_host_trace
 from presentation_report import summarize
+from rate_manifest import format_check, rate_manifest
+from audio_evidence import audio_evidence
 from trace_report import ClockMapping, ClockSample, frame_events, read_trace, stats
 
 HEADER = struct.Struct("<4sIII")
@@ -15,7 +17,7 @@ RECEIPT = struct.Struct("<QQIHHII")
 MS = 1_000_000
 
 
-def receipts(path, begin, end, stalls=None):
+def receipts(path, begin, end, stalls=None, packet_reads=None):
     # Only packets up to the first completed FEC unit can delay that unit.
     previous_packet = {}
     worst = {}
@@ -40,6 +42,8 @@ def receipts(path, begin, end, stalls=None):
                     complete.setdefault(frame, read)
                     previous_packet.pop(frame, None)
                     continue
+                if packet_reads is not None:
+                    packet_reads.append(read)
                 if frame not in complete:
                     earlier = previous_packet.get(frame)
                     if earlier and read - earlier[0] > worst.get(frame, (0,))[0]:
@@ -132,7 +136,9 @@ def gaps_by_stage(presents, shown, stages, threshold_ns=50 * MS):
         if b - a < threshold_ns:
             continue
         left, right = reverse.get(a), reverse.get(b)
-        gap = {"present_ns": a, "gap_ms": (b - a) / MS, "before": left, "after": right}
+        # present_ns has always denoted the onset (also used by benchmark_wifi).
+        gap = {"present_ns": a, "end_present_ns": b, "gap_ms": (b - a) / MS,
+               "before": left, "after": right}
         if left is not None and right is not None and left < right <= left + 4096:
             for name, times in stages.items():
                 # Do not attribute a gap to a stage with missing intermediate events.
@@ -249,7 +255,7 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
     return data
 
 
-def report(directory):
+def report(directory, *, replay=False):
     snapshots, = directory.glob("*-compositor.json")
     trace, = directory.glob("*-android-[0-9]*[0-9].csv")
     meta, rows = read_trace(trace)
@@ -308,7 +314,10 @@ def report(directory):
     for incident in incidents:
         if incident["after"] in stalls:
             incident["next_frame_packets"] = stalls[incident["after"]]
-    return {"meta": meta, "host": host_meta, "packet": packet, "timing": timings,
+    result = {"meta": meta, "host": host_meta, "packet": packet, "timing": timings,
+            "rate_manifest": rate_manifest(host_meta, meta),
+            "format_check": format_check(host_meta, meta),
+            "audio_evidence": audio_evidence(host_meta, meta),
             "diagnostics": diagnostics(host,
                                        client, host_rows, rows, mapping, shown, presents,
                                        display["display_refresh_periods_ns"], period, begin, end),
@@ -326,10 +335,16 @@ def report(directory):
             "excess_ms_over_1_5_period": sum(x - period for x in gaps if x > 1.5 * period) / MS,
             "cadence_incidents": incidents,
             "incidents": gaps_by_stage(presents, shown, stages)}
+    if replay:
+        from delivery_replay import analyze
+        result["replay"] = analyze(result, presents, shown, stages, display["unobservedSpans"],
+                                   clocks, rows, begin, end, period)
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="One run with companion and matching host CSVs")
+    parser.add_argument("--replay", action="store_true", help="Add passive clock, deadline and gap analysis")
     args = parser.parse_args()
-    print(json.dumps(report(args.directory), indent=2))
+    print(json.dumps(report(args.directory, replay=args.replay), indent=2))

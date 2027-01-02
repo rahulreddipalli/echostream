@@ -23,6 +23,10 @@ public class ConnectionContext {
 
     // This is the sessionUrl0 tag from /resume and /launch
     public String rtspSessionUrl;
+    public boolean echoSessionOptions;
+    public String echoLaunchInterface;
+    public volatile String echoCapture = "unconfirmed";
+    public volatile boolean echoCaptureOverride;
     
     public int negotiatedWidth, negotiatedHeight;
     public boolean negotiatedHdr;

@@ -49,12 +49,19 @@ public class NvConnection {
     private LimelightCryptoProvider cryptoProvider;
     private String uniqueId;
     private ConnectionContext context;
+
+    public String echoLaunchInterface() { return context.echoLaunchInterface; }
+    public String echoCapture() { return context.echoCapture; }
+    public boolean echoCaptureOverride() { return context.echoCaptureOverride; }
+    public boolean hasEchoSessionOptions() { return context.echoSessionOptions; }
     private static Semaphore connectionAllowed = new Semaphore(1);
     private final boolean isMonkey;
     private final Context appContext;
     private boolean echoEmbedded;
     private volatile boolean echoStopRequested;
     private volatile boolean echoOwnsConnection;
+    private volatile boolean echoBenchmarkLaunchAttempted;
+    public boolean didAttemptEchoBenchmarkLaunch() { return echoBenchmarkLaunchAttempted; }
     private volatile NvHTTP echoStartupHttp;
     private Thread echoStartThread;
 
@@ -270,6 +277,7 @@ public class NvConnection {
             h.requireEchoPinnedCertificate();
         }
         String serverInfo = echoEmbedded ? h.getEchoServerInfo() : h.getServerInfo(true);
+        context.echoSessionOptions = echoEmbedded && h.hasEchoSessionOptions(serverInfo);
         
         context.serverAppVersion = h.getServerVersion(serverInfo);
         if (context.serverAppVersion == null) {
@@ -362,6 +370,12 @@ public class NvConnection {
 
         // If there's a game running, resume it
         if (h.getCurrentGame(serverInfo) != 0 || (h.getCurrentGameUUID(serverInfo) != null && !h.getCurrentGameUUID(serverInfo).isEmpty())) {
+            // A benchmark may have started since the initial host status check.
+            // Never attach this run to another test sharing the benchmark UUID.
+            if (echoEmbedded && !context.streamConfig.getEchoBenchmarkWorkload().isEmpty()) {
+                context.connListener.displayMessage("Close the current session before starting the test.");
+                return false;
+            }
             try {
                 if (h.getCurrentGame(serverInfo) == app.getAppId() || Objects.equals(h.getCurrentGameUUID(serverInfo), app.getAppUUID())) {
                     if (!launchWithGameWindow(h, context, "resume", app)) {
@@ -435,6 +449,11 @@ public class NvConnection {
         long deadline = android.os.SystemClock.elapsedRealtime() + 100000;
         while (!echoEmbedded || !echoStopRequested) {
             try {
+                if (echoEmbedded && "launch".equals(verb) &&
+                        !context.streamConfig.getEchoBenchmarkWorkload().isEmpty()) {
+                    // HTTP 425 or a lost reply may follow a successful process launch.
+                    echoBenchmarkLaunchAttempted = true;
+                }
                 return host.launchApp(context, verb, app.getAppUUID(), app.getAppId(), context.negotiatedHdr);
             } catch (HostHttpResponseException error) {
                 if (!echoEmbedded || error.getErrorCode() != 425 ||

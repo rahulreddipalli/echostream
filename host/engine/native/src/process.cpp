@@ -316,7 +316,9 @@ namespace proc {
           target_fps *= 1000;
         }
 
-        if (managed_virtual_display && _app.echo_benchmark && launch_session->benchmark_display_hz) {
+        if (managed_virtual_display && launch_session->echo_display_hz) {
+          target_fps = 1000 * launch_session->echo_display_hz;
+        } else if (managed_virtual_display && _app.echo_benchmark && launch_session->benchmark_display_hz) {
           target_fps = 1000 * launch_session->benchmark_display_hz;
         }
         if (!managed_virtual_display && config::video.double_refreshrate) {

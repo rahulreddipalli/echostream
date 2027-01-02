@@ -135,6 +135,9 @@ void queueRtpPacket(PRTPV_QUEUE_ENTRY queueEntry);
 void stopVideoDepacketizer(void);
 void requestDecoderRefresh(void);
 void notifyFrameLost(unsigned int frameNumber, bool speculative);
+#if defined(ECHO_STRICT_IDR_GUARD) && ECHO_STRICT_IDR_GUARD
+bool EchoDeferStrictIdrPrediction(void);
+#endif
 
 void initializeVideoStream(void);
 void destroyVideoStream(void);

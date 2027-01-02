@@ -78,9 +78,12 @@ public final class EchoPerformanceTrace {
     private File eventSpool;
     private int spooledEvents;
     private Map<String, Object> completedSummary;
+    private boolean frameTracePublished;
+    private Boolean receiptTraceWritten;
     private String workload;
     private int durationSeconds;
     private int configuredBitrate;
+    private volatile int configuredRateToken;
     private volatile Map<String, Object> context = java.util.Collections.emptyMap();
 
     public EchoPerformanceTrace() {
@@ -295,6 +298,11 @@ public final class EchoPerformanceTrace {
         benchmarkUltraLowLatency = ultraLowLatency;
     }
 
+    /** Raw client stream configuration. This is not a server acknowledgement. */
+    public void setConfiguredRateToken(int token) {
+        configuredRateToken = token;
+    }
+
     public void recordAdaptiveSubmission(boolean laterSlot) {
         adaptiveSubmissions.incrementAndGet();
         if (laterSlot) laterSlotSubmissions.incrementAndGet();
@@ -315,6 +323,45 @@ public final class EchoPerformanceTrace {
 
     public void setContext(Map<String, Object> snapshot) {
         context = snapshot;
+    }
+
+    /** Called by the cleanup worker after joining the native receive thread. */
+    public void recordSubmitAttempts(long[] attempts) {
+        Map<String, Object> result = new HashMap<>();
+        String path = "unavailable";
+        if (attempts != null && attempts.length == 2 && attempts[0] >= 0 && attempts[1] >= 0) {
+            result.put("directSubmitAttempts", attempts[0]);
+            result.put("queuedSubmitAttempts", attempts[1]);
+            if (attempts[0] > 0) path = attempts[1] > 0 ? "mixed" : "direct";
+            else if (attempts[1] > 0) path = "queued";
+        }
+        result.put("observedSubmitPath", path);
+        addCompletedContext(result);
+    }
+
+    public void addCompletedContext(Map<String, Object> fields) {
+        Map<String, Object> snapshot = new HashMap<>(context);
+        snapshot.putAll(fields);
+        context = snapshot;
+    }
+
+    /** One read per benchmark after joining native video. Completion is assembly only. */
+    public void recordRecovery(long[] a) {
+        Map<String, Object> result = new HashMap<>();
+        if (a != null && a.length == 7 && a[0] == 1 &&
+                (a[1] == 0 || a[1] == 1) && (a[2] == 0 || a[2] == 1) &&
+                a[3] >= a[4] && a[4] >= 0 && a[5] >= a[6] && a[6] >= 0 &&
+                (a[5] == 0 || (a[1] == 1 && a[2] == 1))) {
+            result.put("recoveryPath", a[1] == 1 ? "strict_idr" : "rfi");
+            result.put("strictGuardBuild", a[2] == 1);
+            result.put("speculativeFrames", a[3]);
+            result.put("speculativeAssembled", a[4]);
+            result.put("deferredFrames", a[5]);
+            result.put("deferredAssembled", a[6]);
+        } else {
+            result.put("recoveryPath", "unavailable");
+        }
+        addCompletedContext(result);
     }
 
     /** Only the diagnostics worker calls this during streaming. */
@@ -369,11 +416,62 @@ public final class EchoPerformanceTrace {
 
     private static void writeRow(BufferedWriter output, BenchmarkAggregate aggregate,
                                  long time, long detail, int frame, int stage) throws IOException {
-        output.write(time + "," + Integer.toUnsignedString(frame) + "," + stage + "," + detail + "\n");
+        if (output != null) output.write(time + "," + Integer.toUnsignedString(frame) + "," + stage + "," + detail + "\n");
         if (aggregate != null) aggregate.record(time, frame, stage);
     }
 
-    public synchronized void write(File directory) throws IOException {
+    // A failed publish can still yield a full summary using the exact same
+    // event order and bounded histogram. Never summarize just the recent tail.
+    private void replayRows(BufferedWriter output, BenchmarkAggregate aggregate) throws IOException {
+        if (spooledEvents > 0) {
+            try (DataInputStream input = new DataInputStream(
+                    new BufferedInputStream(new FileInputStream(eventSpool)))) {
+                for (int i = 0; i < spooledEvents; i++) {
+                    writeRow(output, aggregate, input.readLong(), input.readLong(),
+                            input.readInt(), input.readUnsignedByte());
+                }
+            }
+        }
+        for (int i = 0; i < size; i++) writeRow(output, aggregate, times[i], details[i], frames[i], stages[i]);
+    }
+
+    // Export only scalar policy observations, never device names, addresses or profile IDs.
+    String rateMetadata() {
+        StringBuilder fields = new StringBuilder();
+        if (configuredRateToken > 0) fields.append(",configured_rate_token=").append(configuredRateToken);
+        Map<String, Object> snapshot = context;
+        for (String key : new String[]{"requestedPhoneHighest", "requestedSurfaceHz", "phoneRateSelection",
+                "phoneRateFallback", "surfaceRateHint", "reportedRefreshHz", "displayOrRateChanges",
+                "nativeRenderer", "networkHint", "networkHintSource", "networkHintChanges", "launchTransport",
+                "launchHintConflict", "launchHintConflictSeen", "meteredBitrateSelected",
+                "videoIngressStatus", "videoSocketReads", "videoSocketBytes", "videoIngressReads",
+                "videoIngressBytes", "videoIngressTruncated", "videoIngressChanges", "videoIngressTransport",
+                "stampAudit", "stampSamples", "stampInvalid", "stampPairs", "stampResets", "stampRawTies",
+                "stampRawBack", "stampMappedBack", "stampTieBack", "stampOutside", "stampMaxWidthNs",
+                "stampMaxBackNs",
+                "observedSubmitPath", "directSubmitAttempts", "queuedSubmitAttempts",
+                "recoveryPath", "strictGuardBuild", "speculativeFrames", "speculativeAssembled",
+                "deferredFrames", "deferredAssembled",
+                "audioEvidence", "audioSampleHz", "audioChannels", "audioFramesPerPacket",
+                "audioRequestedFrames", "audioRequestedLowLatency", "audioBufferFrames",
+                "audioPerformanceMode", "audioUnderrunsEnd", "audioUnderrunsDelta",
+                "audioCallbacks", "audioPendingPeakMs", "audioSkipped", "audioSkipBursts",
+                "audioLongestSkip", "audioTrailingSkips", "audioPartialWrites",
+                "audioWriteErrors", "audioWrittenFrames",
+                "benchmarkCleanup"}) {
+            Object value = snapshot.get(key);
+            if (value == null || !value.toString().matches("[A-Za-z0-9_.-]+")) continue;
+            fields.append(',').append(key.replaceAll("([A-Z])", "_$1").toLowerCase(java.util.Locale.ROOT))
+                    .append('=').append(value);
+        }
+        return fields.toString();
+    }
+
+    public void write(File directory) throws IOException {
+        write(directory, path -> MoonBridge.exportReceipts(path));
+    }
+
+    synchronized void write(File directory, java.util.function.Predicate<String> export) throws IOException {
         lock.lock();
         try {
             sealed = true;
@@ -387,7 +485,7 @@ public final class EchoPerformanceTrace {
         try (BufferedWriter output = new BufferedWriter(new FileWriter(temporary))) {
             output.write("# schema=1,clock=android_monotonic_ns,run_id=" + startedNs +
                     ",width=" + width + ",height=" + height +
-                    ",requested_fps=" + fps + ",codec=" + codec + ",decoder=" + decoder +
+                    ",requested_fps=" + fps + ",codec=" + codec + ",decoder=" + decoder + rateMetadata() +
                     ",dropped=" + dropped.get() + ",unmatched_pts=" + unknown +
                     (benchmarkPacing != null ? ",pacing=" + benchmarkPacing +
                             ",ultra_low_latency=" + benchmarkUltraLowLatency +
@@ -406,21 +504,16 @@ public final class EchoPerformanceTrace {
                             ",adaptive_later_slot_submissions=" + laterSlotSubmissions.get() : "") +
                     (measurementStart > 0 ? ",benchmark_start_ns=" + measurementStart +
                             ",benchmark_end_ns=" + measurementEnd +
+                            ",transport=" + context.get("transport") +
+                            ",transport_source=" + context.get("transportSource") +
+                            ",settings_mode=" + context.get("settingsMode") +
+                            ",capture_request=" + context.get("captureRequest") +
+                            ",capture_policy=" + context.get("capturePolicy") +
+                            ",capture_override=" + context.get("captureOverride") +
                             ",fullscreen=" + Boolean.TRUE.equals(context.get("fullscreen")) +
                             ",renderer=" + (surfaceView ? "surface_view" : "flutter_texture") : "") + "\n");
             output.write("time_ns,frame,stage,value\n");
-            if (spooledEvents > 0) {
-                try (DataInputStream input = new DataInputStream(
-                        new BufferedInputStream(new FileInputStream(eventSpool)))) {
-                    for (int i = 0; i < spooledEvents; i++) {
-                        writeRow(output, aggregate, input.readLong(), input.readLong(),
-                                input.readInt(), input.readUnsignedByte());
-                    }
-                }
-            }
-            for (int i = 0; i < size; i++) writeRow(output, aggregate, times[i], details[i], frames[i], stages[i]);
-        } finally {
-            if (eventSpool != null) eventSpool.delete();
+            replayRows(output, aggregate);
         }
         completedSummary = aggregate == null ? null : aggregate.summary();
         try (BufferedWriter output = new BufferedWriter(new FileWriter(new File(directory, basename + "-clock.csv")))) {
@@ -434,12 +527,23 @@ public final class EchoPerformanceTrace {
         }
         if (benchmarkPacing != null && measurementStart > 0) {
             writeNetworkWindows(directory, basename);
-            if (!MoonBridge.exportReceipts(new File(directory, basename + "-rx.bin").getAbsolutePath())) {
-                android.util.Log.w("EchoPerformance", "No complete receive trace");
+            File raw = new File(directory, basename + "-rx.bin");
+            File pending = new File(directory, basename + "-rx.bin.tmp");
+            try {
+                receiptTraceWritten = export.test(pending.getAbsolutePath()) && pending.renameTo(raw);
+            } catch (RuntimeException | UnsatisfiedLinkError unavailable) {
+                receiptTraceWritten = false;
+            } finally {
+                // Never expose a partial EXR1 file under the companion's final name.
+                if (Boolean.FALSE.equals(receiptTraceWritten)) {
+                    try { pending.delete(); } catch (SecurityException ignored) {}
+                }
             }
         }
         File finalTrace = new File(directory, basename + ".csv");
         if (!temporary.renameTo(finalTrace)) throw new IOException("Could not publish benchmark frame trace");
+        frameTracePublished = true;
+        if (eventSpool != null) eventSpool.delete();
         if (benchmarkPacing != null) pruneTraces(directory, finalTrace);
     }
 
@@ -496,11 +600,25 @@ public final class EchoPerformanceTrace {
     }
 
     /** Summarize the measured window after teardown, off the playback threads. */
-    public Map<String, Object> benchmarkReport(long startNs) {
-        Map<String, Object> report = summarizeBenchmark(startNs, measurementEnd, 0, false);
-        if (completedSummary != null) report.putAll(completedSummary);
-        else if (spooledEvents == 0) report.putAll(summarizeBenchmark(startNs, measurementEnd, size, false));
+    public synchronized Map<String, Object> benchmarkReport(long startNs) {
+        Map<String, Object> report = benchmarkMetadata();
+        report.put("frameTracePublished", frameTracePublished);
+        if (receiptTraceWritten != null) report.put("receiptTraceWritten", receiptTraceWritten);
+        if (completedSummary != null) {
+            report.putAll(completedSummary);
+            report.put("frameSummaryStatus", "aggregated");
+        } else {
+            BenchmarkAggregate recovered = new BenchmarkAggregate(startNs, measurementEnd, fps);
+            try {
+                replayRows(null, recovered);
+                report.putAll(recovered.summary());
+                report.put("frameSummaryStatus", "recovered");
+            } catch (IOException | SecurityException error) {
+                report.put("frameSummaryStatus", "unavailable");
+            }
+        }
         report.put("presentationRunId", runId());
+        addClockMetrics(report, startNs, measurementEnd, false);
         addBenchmarkNetworkMetrics(startNs, report);
         return report;
     }
@@ -523,7 +641,7 @@ public final class EchoPerformanceTrace {
         return metrics;
     }
 
-    private Map<String, Object> summarizeBenchmark(long startNs, long endNs, int eventCount, boolean live) {
+    private Map<String, Object> benchmarkMetadata() {
         Map<String, Object> report = new HashMap<>();
         report.put("width", width);
         report.put("height", height);
@@ -541,9 +659,16 @@ public final class EchoPerformanceTrace {
             report.put("workload", workload);
             report.put("durationSeconds", durationSeconds);
             report.put("configuredBitrateKbps", configuredBitrate);
+            if (fps > 0) report.put("configuredFps", fps);
+            if (configuredRateToken > 0) report.put("configuredRateToken", configuredRateToken);
             report.put("codec", codec);
             report.putAll(context);
         }
+        return report;
+    }
+
+    private Map<String, Object> summarizeBenchmark(long startNs, long endNs, int eventCount, boolean live) {
+        Map<String, Object> report = benchmarkMetadata();
         Map<Integer, Long> packet = new HashMap<>();
         Map<Integer, Long> input = new HashMap<>();
         List<Long> decode = new ArrayList<>();
@@ -593,6 +718,11 @@ public final class EchoPerformanceTrace {
         if (live && measuredSeconds > 0) {
             report.put("surfaceFps", feedbackTimes.size() / measuredSeconds);
         }
+        addClockMetrics(report, startNs, endNs, live);
+        return report;
+    }
+
+    private void addClockMetrics(Map<String, Object> report, long startNs, long endNs, boolean live) {
         ClockSample first = null, last = null;
         lock.lock();
         try {
@@ -618,7 +748,6 @@ public final class EchoPerformanceTrace {
                         100.0 * counts.missingPackets / counts.sentPackets);
             }
         }
-        return report;
     }
 
     private void addBenchmarkNetworkMetrics(long startNs, Map<String, Object> report) {

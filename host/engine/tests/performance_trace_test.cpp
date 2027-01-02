@@ -7,6 +7,10 @@
 
 int main() {
   using namespace stream::performance;
+  static_assert(static_cast<unsigned>(stage::capture_rejected) == 23);
+  static_assert(static_cast<unsigned>(stage::pacing_anchor) == 24);
+  static_assert(static_cast<unsigned>(stage::pacing_check) == 25);
+  static_assert(static_cast<unsigned>(stage::pacing_due) == 26);
   using std::chrono::duration_cast;
   const auto reference = clock::time_point {duration_cast<clock::duration>(std::chrono::hours(24 * 365))};
   const auto later = reference + duration_cast<clock::duration>(std::chrono::microseconds(13));

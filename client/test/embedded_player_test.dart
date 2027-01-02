@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,121 @@ import 'package:echostream/models.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('echostream/embedded_player');
+
+  test('Only an accepted benchmark can collect its report once', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var stops = 0;
+    var reject = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'start') {
+        if (reject) throw PlatformException(code: 'benchmark_options');
+        return 15;
+      }
+      if (call.method == 'stop') {
+        stops++;
+        return {'presentationRunId': 'accepted'};
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final player = EmbeddedPlayer();
+    addTearDown(player.dispose);
+    await player.startBenchmark('pc', 1920, 1080);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('playerEvent', {'texture': 15, 'type': 'ended'}),
+      ),
+      (_) {},
+    );
+    expect(player.texture, isNull);
+    expect((await player.finishBenchmark())?['presentationRunId'], 'accepted');
+    expect(await player.finishBenchmark(), isNull);
+    reject = true;
+    await expectLater(player.startBenchmark('pc', 1920, 1080),
+        throwsA(isA<PlatformException>()));
+    expect(await player.finishBenchmark(), isNull);
+    expect(stops, 1);
+  });
+
+  test('Cancellation during benchmark startup closes a late session once',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final sent = Completer<void>();
+    final response = Completer<int>();
+    var stops = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'start') {
+        sent.complete();
+        return response.future;
+      }
+      if (call.method == 'stop') stops++;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final player = EmbeddedPlayer();
+    addTearDown(player.dispose);
+    final cancelled = player.startBenchmark('pc', 1920, 1080);
+    expect(await player.finishBenchmark(), isNull);
+    await cancelled;
+    expect(sent.isCompleted, isFalse);
+    final pending = player.startBenchmark('pc', 1920, 1080);
+    await sent.future;
+    expect(await player.finishBenchmark(), isNull);
+    expect(stops, 0);
+    response.complete(17);
+    await pending;
+    expect(player.texture, isNull);
+    expect(stops, 1);
+  });
+
+  test('Gameplay benchmark sends the profile without cached test controls',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final starts = <Map<Object?, Object?>>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'start') {
+        starts.add(Map<Object?, Object?>.from(call.arguments as Map));
+        return 41;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final player = EmbeddedPlayer();
+    addTearDown(player.dispose);
+    for (final mode in ['custom', 'gameplay', 'experimental']) {
+      await player.startBenchmark('pc', 1920, 1080,
+          profile: 'title',
+          settingsMode: mode,
+          rates: const {'fps': 120, 'mbps': 80},
+          pacing: BenchmarkPacing.adaptive,
+          ultraLowLatency: true,
+          adaptiveVariant: mode == 'experimental' ? null : 'budget_only',
+          adaptiveLeadHundredths: mode == 'custom' ? null : 75,
+          adaptiveDeadlineFloor: false);
+    }
+    expect(starts.first['benchmarkAdaptiveVariant'], 'budget_only');
+    expect(starts.first.containsKey('profile'), isFalse);
+    expect(starts.last['benchmarkAdaptiveLeadHundredths'], 75);
+    expect(starts.last['benchmarkDeadlineFloor'], isFalse);
+    expect(starts[1]['profile'], 'title');
+    expect(starts[1]['benchmarkMode'], 'gameplay');
+    for (final key in [
+      'benchmarkCapture',
+      'benchmarkPacing',
+      'benchmarkRates',
+      'benchmarkUltraLowLatency',
+      'benchmarkAdaptiveLeadHundredths',
+      'benchmarkAdaptiveVariant',
+      'benchmarkDeadlineFloor',
+    ]) {
+      expect(starts[1].containsKey(key), isFalse, reason: key);
+    }
+    await player.stop();
+  });
 
   testWidgets('The player shows Lite and Full metrics without intercepting input',
       (tester) async {
@@ -77,6 +194,8 @@ void main() {
       const Game('fez', 'FEZ', null, null, nativeId: 224760),
       'pc', 'profile', 1920, 1080, resumeOnly: false, emulateDualShock4: true,
     );
+    expect(await player.finishBenchmark(), isNull);
+    expect(player.texture, 41);
     expect(await player.gameReady(), isFalse);
     expect(probes, 0);
 

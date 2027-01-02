@@ -989,6 +989,7 @@ namespace rtsp_stream {
     args.try_emplace("x-ss-video[0].intraRefresh"sv, "0"sv);
 
     stream::config_t config;
+    auto &rate = config.benchmark_rate;
 
     std::int64_t configuredBitrateKbps;
     config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio;
@@ -1024,8 +1025,14 @@ namespace rtsp_stream {
       config.monitor.dynamicRange = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
       config.monitor.capture_window = session.capture_window;
       config.monitor.echo_benchmark = session.echo_benchmark;
+      config.monitor.echo_source_capture = session.echo_source_capture;
       config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
       config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
+      if (session.echo_benchmark) {
+        rate.raw_fps = config.monitor.framerate;
+        rate.launch_mhz = session.fps;
+        rate.limited = config::video.limit_framerate;
+      }
 
       if (config::video.limit_framerate) {
         config.monitor.encodingFramerate = session.fps;
@@ -1046,6 +1053,11 @@ namespace rtsp_stream {
       config.monitor.input_only = session.input_only;
 
       configuredBitrateKbps = util::from_view(args.at("x-ml-video.configuredBitrateKbps"sv));
+      if (session.echo_benchmark) {
+        rate.extension = configuredBitrateKbps;
+        rate.legacy = config.monitor.bitrate;
+        rate.cap = config::video.max_bitrate;
+      }
 
       if (!configuredBitrateKbps) {
         configuredBitrateKbps = config.monitor.bitrate;
@@ -1060,11 +1072,13 @@ namespace rtsp_stream {
       }
 
       BOOST_LOG(info) << "Host Streaming bitrate is [" << configuredBitrateKbps << "kbps]";
+      if (session.echo_benchmark) rate.capped = configuredBitrateKbps;
 
       // Hack: Restore bitrate for warp mode
       size_t warp_factor = std::round((float)config.monitor.framerate * 1000 / session.fps);
       if (config::video.limit_framerate && warp_factor >= 2) {
         configuredBitrateKbps *= warp_factor;
+        if (session.echo_benchmark) rate.warp = warp_factor;
         BOOST_LOG(info) << "Warp factor [" << warp_factor << "] engaged";
       }
 
@@ -1115,6 +1129,10 @@ namespace rtsp_stream {
     // too low, we'll allow it to exceed the limits rather than reducing the encoding bitrate
     // down to nearly nothing.
     if (configuredBitrateKbps) {
+      if (session.echo_benchmark) {
+        rate.budget = configuredBitrateKbps;
+        rate.fec = config::stream.fec_percentage;
+      }
       BOOST_LOG(debug) << "Client configured bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
 
       // If the FEC percentage isn't too high, adjust the configured bitrate to ensure video
@@ -1124,9 +1142,11 @@ namespace rtsp_stream {
       }
 
       // Adjust the bitrate to account for audio traffic bandwidth usage (capped at 20% reduction).
+      if (session.echo_benchmark) rate.after_fec = configuredBitrateKbps;
       // The bitrate per channel is 256 Kbps for high quality mode and 96 Kbps for normal quality.
       auto audioBitrateAdjustment = (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels;
       configuredBitrateKbps -= std::min((std::int64_t) audioBitrateAdjustment, configuredBitrateKbps / 5);
+      if (session.echo_benchmark) rate.after_audio = configuredBitrateKbps;
 
       // Reduce it by another 500Kbps to account for A/V packet overhead and control data
       // traffic (capped at 10% reduction).
@@ -1134,6 +1154,21 @@ namespace rtsp_stream {
 
       BOOST_LOG(debug) << "Final adjusted video encoding bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
       config.monitor.bitrate = configuredBitrateKbps;
+      if (session.echo_benchmark) {
+        rate.channels = config.audio.channels;
+        rate.high_quality = config.audio.flags[audio::config_t::HIGH_QUALITY];
+        rate.audio_ms = config.audio.packetDuration;
+        rate.packet = config.packetsize;
+        rate.min_parity = config.minRequiredFecPackets;
+        rate.encoding_mhz = config.monitor.encodingFramerate;
+        rate.range = config.monitor.dynamicRange;
+        rate.chroma = config.monitor.chromaSamplingType;
+        rate.csc = config.monitor.encoderCscMode;
+        rate.slices = config.monitor.slicesPerFrame;
+        rate.refs = config.monitor.numRefFrames;
+        rate.intra_refresh = config.monitor.enableIntraRefresh;
+        rate.captured = true;
+      }
     }
 
     if (config.monitor.videoFormat == 1 && video::active_hevc_mode == 1) {

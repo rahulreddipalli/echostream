@@ -52,6 +52,7 @@ namespace video {
     bool input_only;
     echostream_host::window_target capture_window;
     bool echo_benchmark = false;
+    bool echo_source_capture = false;
   };
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type);

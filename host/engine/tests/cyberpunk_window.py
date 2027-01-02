@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import time
 
+from game_profile import graphics
 from trace_report import ClockMapping, ClockSample, read_trace
 
 
@@ -42,6 +43,7 @@ def scene_window(meta, clocks, results, wall_minus_host):
         "gameAverageFps": data["averageFps"],
         "gameFpsCap": data["fpsClamp"],
         "gameFrameGenerationType": data["frameGenerationType"],
+        "gameGraphics": graphics(data),
         "clockHalfWidthMs": (bounds[1] - bounds[0]) / 2e6,
         "capturePrerollSeconds": (begin - capture_begin) / 1e9,
         "resultAfterCaptureSeconds": (end - capture_end) / 1e9,

@@ -25,6 +25,7 @@
 
 // local includes
 #include "echostream_host.h"
+#include "capture_schedule.h"
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
@@ -405,11 +406,15 @@ namespace nvhttp {
     if (echostream_host::managed) {
       const auto workload = get_arg(args, "echoBenchmarkWorkload", "dynamic");
       if (workload == "steady" || workload == "extreme" || workload == "cyberpunk") launch_session->benchmark_workload = workload;
-      const auto hz = get_arg(args, "echoBenchmarkDisplayHz", "0");
-      if (!hz.empty() && hz.size() <= 3 && hz.find_first_not_of("0123456789") == std::string::npos) {
+      const auto display_hz = [](const std::string &hz) {
+        if (hz.empty() || hz.size() > 3 || hz.find_first_not_of("0123456789") != std::string::npos) return 0;
         const int rate = std::stoi(hz);
-        if (rate >= 24 && rate <= 480) launch_session->benchmark_display_hz = rate;
-      }
+        return rate >= 24 && rate <= 480 ? rate : 0;
+      };
+      launch_session->benchmark_display_hz = display_hz(get_arg(args, "echoBenchmarkDisplayHz", "0"));
+      launch_session->echo_display_hz = display_hz(get_arg(args, "echoDisplayHz", "0"));
+      const auto capture = get_arg(args, "echoCapture", "");
+      if (capture == "source" || capture == "legacy") launch_session->echo_capture_request = capture;
       const auto duration = get_arg(args, "echoBenchmarkDuration", "300");
       if (duration.size() <= 4 && !duration.empty() && duration.find_first_not_of("0123456789") == std::string::npos) {
         launch_session->benchmark_duration = std::clamp(std::stoi(duration), 10, 3600);
@@ -1005,6 +1010,15 @@ namespace nvhttp {
     pending_echo_audio = {};
   }
 
+  static void resolve_echo_capture(rtsp_stream::launch_session_t &session, boost::property_tree::ptree &tree) {
+    if (!echostream_host::managed || !session.capture_window.handle) return;
+    const auto local = std::getenv("ECHOSTREAM_CAPTURE_SCHEDULE");
+    session.echo_source_capture = echostream_host::capture_schedule::enabled(
+      true, session.echo_benchmark, local, session.echo_capture_request);
+    tree.put("root.EchoCapture", session.echo_source_capture ? "source" : "legacy");
+    tree.put("root.EchoCaptureOverride", local && *local ? 1 : 0);
+  }
+
   static bool bind_echo_window(rtsp_stream::launch_session_t &session, const std::string &owner) {
     if (echo_game && echo_game->uuid == proc::proc.get_running_app_uuid()) {
       session.capture_window = echo_game->capture_target();
@@ -1127,6 +1141,7 @@ namespace nvhttp {
       tree.put("root.VirtualDisplayCapable", !echostream_host::managed);
       if (echostream_host::managed) {
         tree.put("root.EchoStreamVirtualDisplay", 1);
+        tree.put("root.EchoSessionOptions", 1);
         tree.put("root.VirtualDisplayDriverReady", false);
       } else if (!!(named_cert_p->perm & PERM::_all_actions)) {
         tree.put("root.VirtualDisplayDriverReady", proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK);
@@ -1725,6 +1740,7 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_message", "EchoStream is waiting for the game window.");
       return;
     }
+    resolve_echo_capture(*launch_session, tree);
 #endif
     tree.put("root.<xmlattr>.status_code", 200);
     tree.put("root.sessionUrl0", launch_session->rtsp_url_scheme + net::addr_to_url_escaped_string(request->local_endpoint().address()) + ':' + std::to_string(net::map_port(rtsp_stream::RTSP_SETUP_PORT)));
@@ -1806,6 +1822,7 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_message", "EchoStream is waiting for the game window.");
       return;
     }
+    resolve_echo_capture(*launch_session, tree);
 #endif
 
     if (no_active_sessions && !proc::proc.virtual_display) {

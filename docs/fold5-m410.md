@@ -47,6 +47,8 @@ The game cap is separate from the **60 FPS video stream**. Both displays ran at 
 
 ## Incident review
 
+**Timing correction from [raw replay](fold5-offline-replay.md).** In the original gap table, `end_s` recorded the preceding presentation. That value is now `start_s`. The corrected `end_s` records the next presentation. All original interval values, core memberships and counts reproduced. The additional paired columns compare identical adjacent frame IDs. Earlier stage maxima can come from different frame pairs.
+
 The full scenes contain 26 wired and 36 wireless gaps of at least 50 ms. Removing the edges leaves 20, all on Wi-Fi. Six full-scene gaps reached 100 ms. Five were inside the core.
 
 * wifi-CZ-1 contributed three core gaps. During the 166.63 ms freeze the host sent frames 16.43 ms apart. Kernel receipt was 168.10 ms apart and decoder output 175.76 ms apart.

@@ -77,6 +77,7 @@ void initializeVideoDepacketizer(int pktSize) {
     dropStatePending = false;
     idrFrameProcessed = false;
     strictIdrFrameWait = !isReferenceFrameInvalidationEnabled();
+    EchoBenchmarkRecoveryInit(strictIdrFrameWait);
 }
 
 // Free the NAL chain
@@ -510,6 +511,7 @@ static void reassembleFrame(int frameNumber) {
             nalChainDataLength = 0;
 
             if ((VideoCallbacks.capabilities & CAPABILITY_DIRECT_SUBMIT) == 0) {
+                if (qdu->decodeUnit.traceReadyNs) EchoBenchmarkSubmitAttempt(false);
                 if (LbqOfferQueueItem(&decodeUnitQueue, qdu, &qdu->entry) == LBQ_BOUND_EXCEEDED) {
                     Limelog("Video decode unit queue overflow\n");
 
@@ -535,6 +537,7 @@ static void reassembleFrame(int frameNumber) {
             else {
                 // Submit the frame to the decoder
                 validateDecodeUnitForPlayback(&qdu->decodeUnit);
+                if (qdu->decodeUnit.traceReadyNs) EchoBenchmarkSubmitAttempt(true);
                 LiCompleteVideoFrame(qdu, VideoCallbacks.submitDecodeUnit(&qdu->decodeUnit));
             }
 
@@ -1121,6 +1124,14 @@ static void processRtpPayload(PNV_VIDEO_PACKET videoPacket, int length,
         reassembleFrame(frameIndex);
     }
 }
+
+#if defined(ECHO_STRICT_IDR_GUARD) && ECHO_STRICT_IDR_GUARD
+bool EchoDeferStrictIdrPrediction(void) {
+    // Use only session configuration and the receive thread's drop counter.
+    // Preserve the existing emergency IDR threshold during a sustained loss.
+    return strictIdrFrameWait && consecutiveFrameDrops == 0;
+}
+#endif
 
 // Called by the video RTP FEC queue to notify us of a lost frame
 // if it determines the frame to be unrecoverable. This lets us

@@ -737,8 +737,7 @@ namespace platf::dxgi {
     }
 
     client_frame_rate = config.framerate;
-    window_encode_millihz = echostream_host::capture_schedule::enabled(
-      config.capture_window.handle != 0, config.echo_benchmark, std::getenv("ECHOSTREAM_CAPTURE_SCHEDULE"))
+    window_encode_millihz = config.capture_window.handle && config.echo_source_capture
       ? config.encodingFramerate : 0;
     dxgi::output6_t output6 {};
     status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);

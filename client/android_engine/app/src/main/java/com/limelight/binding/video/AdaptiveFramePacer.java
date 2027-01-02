@@ -57,6 +57,7 @@ final class AdaptiveFramePacer {
     private static final int FEEDBACK_MASK = 63;
 
     private final Policy policy;
+    private final boolean preserveSkippedReservation;
     private final int leadHundredths;
     private final boolean deadlineFloor;
     private final float streamFps;
@@ -93,7 +94,14 @@ final class AdaptiveFramePacer {
     }
 
     AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor, Policy policy) {
+        this(leadTenths, streamFps, benchmarkLead, floor, policy, false);
+    }
+
+    // Offline comparison only. All renderer constructors leave the experiment disabled.
+    AdaptiveFramePacer(int leadTenths, float streamFps, int benchmarkLead, boolean floor,
+                       Policy policy, boolean preserveSkippedReservation) {
         this.policy = policy;
+        this.preserveSkippedReservation = preserveSkippedReservation;
         int window = Math.max(1, Math.min(1000, Math.round(streamFps)));
         errors = policy == Policy.SMALL_BUDGET || policy == Policy.BUDGET_ONLY ? new long[window] : null;
         ordered = errors == null ? null : new long[window];
@@ -123,7 +131,17 @@ final class AdaptiveFramePacer {
             if (!platformTimeline || periodNs <= 0 || periodNs != this.periodNs ||
                     advance <= 0 || Math.abs(advance - periodNs) > periodNs / 4 ||
                     deadlineNs <= 0 || deadlineNs >= expectedPresentNs) {
-                if (periodNs != this.periodNs || stableCallbacks >= STABLE_CALLBACKS) reset();
+                if (periodNs != this.periodNs || stableCallbacks >= STABLE_CALLBACKS) {
+                    // One missed callback can invalidate learning while a submitted
+                    // buffer still occupies the same grid. Never carry across a new
+                    // period, missing timeline, explicit reset or longer interruption.
+                    long pending = preserveSkippedReservation && platformTimeline &&
+                            periodNs > 0 && periodNs == this.periodNs && advance > 0 &&
+                            Math.abs(advance - 2 * periodNs) <= periodNs / 10 &&
+                            deadlineNs > 0 && deadlineNs < expectedPresentNs ? lastPresentSlotNs : 0;
+                    reset();
+                    lastPresentSlotNs = pending;
+                }
                 stableCallbacks = 0;
             } else if (stableCallbacks < STABLE_CALLBACKS) {
                 stableCallbacks++;

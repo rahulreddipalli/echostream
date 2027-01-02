@@ -11,6 +11,77 @@ public class AdaptiveFramePacerTest {
     private static final long PERIOD = 8_333_333L;
     private static final long TIMESTAMP_LEAD = 4_000_000L;
 
+    private AdaptiveFramePacer pendingSlot(boolean guard) {
+        AdaptiveFramePacer p = new AdaptiveFramePacer(11, 60, -1, true,
+                AdaptiveFramePacer.Policy.SMOOTHEST, guard);
+        for (int i = -40; i <= 0; i++) {
+            long expected = START + i * PERIOD;
+            p.updateDisplay(expected, expected - PERIOD, PERIOD);
+        }
+        assertTrue(p.targetFor(START - PERIOD / 4) > 0);
+        p.submitted(1);
+        return p;
+    }
+
+    @Test
+    public void missedCallbackReservationIsExperimentOnly() {
+        for (boolean guard : new boolean[]{false, true}) {
+            AdaptiveFramePacer p = pendingSlot(guard);
+            long target = p.decisionPresentNs;
+            p.updateDisplay(START + 2 * PERIOD, START + PERIOD, PERIOD);
+            assertTrue(p.targetFor(START + PERIOD / 2) > 0);
+            assertEquals(target + (guard ? PERIOD : 0), p.decisionPresentNs);
+            assertTrue((p.decisionFlags & AdaptiveFramePacer.TIMING_FALLBACK) != 0);
+        }
+    }
+
+    @Test
+    public void explicitRecoveryDoesNotCarryReservation() {
+        AdaptiveFramePacer p = pendingSlot(true);
+        long target = p.decisionPresentNs;
+        p.reset();
+        p.updateDisplay(START + 2 * PERIOD, START + PERIOD, PERIOD);
+        assertTrue(p.targetFor(START + PERIOD / 2) > 0);
+        assertEquals(target, p.decisionPresentNs);
+    }
+
+    @Test
+    public void skippedReservationDoesNotCrossReportedDiscontinuities() {
+        long next = START + 2 * PERIOD;
+        for (int row = 0; row < 7; row++) {
+            AdaptiveFramePacer original = pendingSlot(false);
+            AdaptiveFramePacer guarded = pendingSlot(true);
+            long period = row == 0 ? PERIOD / 2 : row == 1 ? 2 * PERIOD : PERIOD;
+            long timestamp = row == 2 ? START : row == 3 ? next + PERIOD : next;
+            long deadline = row == 4 ? 0 : row == 5 ? timestamp : timestamp - period;
+            for (AdaptiveFramePacer p : new AdaptiveFramePacer[]{original,guarded}) {
+                p.updateDisplay(timestamp,deadline,period,row != 6);
+            }
+            long ready = START + PERIOD / 2;
+            assertEquals(original.targetFor(ready),guarded.targetFor(ready));
+            assertEquals(original.decisionPresentNs,guarded.decisionPresentNs);
+        }
+    }
+
+    @Test
+    public void unreportedSlowerPanelCanLookExactlyLikeOneMiss() {
+        AdaptiveFramePacer guarded = pendingSlot(true);
+        long previous = guarded.decisionPresentNs;
+        // The cached period can remain P on the first 2P callback after a mode change.
+        // These inputs are identical to skipping one callback with no mode change.
+        guarded.updateDisplay(START + 2 * PERIOD, START + PERIOD, PERIOD);
+        assertTrue(guarded.targetFor(START + PERIOD / 2) > 0);
+        assertEquals(previous + PERIOD,guarded.decisionPresentNs);
+        // Once the actual period reaches the scheduler the reservation must expire.
+        long actual = 2 * PERIOD;
+        long expected = START + 4 * PERIOD;
+        AdaptiveFramePacer fresh = new AdaptiveFramePacer(11, 60, -1, true,
+                AdaptiveFramePacer.Policy.SMOOTHEST, true);
+        guarded.updateDisplay(expected,expected - actual,actual);
+        fresh.updateDisplay(expected,expected - actual,actual);
+        assertEquals(fresh.targetFor(START + PERIOD),guarded.targetFor(START + PERIOD));
+    }
+
     @Test
     public void benchmarkLeadsResolveExactSlotBoundariesAcrossRates() {
         for (int hz : new int[]{60, 90, 120, 144}) {

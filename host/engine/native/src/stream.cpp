@@ -1369,7 +1369,11 @@ namespace stream {
       std::thread writer {[trace = session.trace, path = session.trace_path,
                            id = session.launch_session_id, width = video.width, height = video.height,
                            fps = video.framerate, bitrate = video.bitrate, format = video.videoFormat,
+                           rate = session.config.benchmark_rate,
                            workload = session.benchmark_workload, duration = session.benchmark_duration,
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+                           send_timing = session.echo_benchmark,
+#endif
                            source_id = session.benchmark_source_session] {
         const auto ready = util::fail_guard([] { writing_trace.store(false, std::memory_order_release); });
         try {
@@ -1380,6 +1384,10 @@ namespace stream {
           output << "# echostream_host_trace_v1,clock=host_steady_ns,session=" << id
                  << ",loss=" << trace->lost() << ",width=" << width << ",height=" << height
                  << ",framerate=" << fps << ",bitrate_kbps=" << bitrate << ",video_format=" << format;
+          rate.write(output);
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+          if (send_timing) output << ",send_timing=1";
+#endif
           if (duration > 0) {
             output << ",workload_version=" << benchmark_workload::version << ",workload_seed=" << benchmark_workload::seed
                    << ",workload=" << workload << ",duration_seconds=" << duration
@@ -1659,6 +1667,10 @@ namespace stream {
 
             if (x - next_shard_to_send + 1 >= send_batch_size ||
                 x + 1 == shards.size()) {
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+              performance::clock::time_point checked_at {}, due_at {};
+              bool checked = false;
+#endif
               // Do pacing within the frame.
               // Also trigger pacing before the first send_batch() of the frame
               // to account for the last send_batch() of the previous frame.
@@ -1672,6 +1684,11 @@ namespace stream {
                 if (now < due) {
                   timer->sleep_for(due - now);
                 }
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+                checked = true;
+                checked_at = now;
+                due_at = due;
+#endif
 
                 ratecontrol_group_packets_sent = 0;
               }
@@ -1713,6 +1730,18 @@ namespace stream {
                     performance::clock::now() - batch_start).count());
                 performance::record(session, packet->frame_index(), performance::stage::batch_duration_ns,
                                     static_cast<std::uint32_t>(std::min(elapsed, std::uint64_t {UINT32_MAX})));
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+                // Publish existing clock samples after this batch. The trace can lose
+                // either row. Consumers verify offsets and exact pacing arithmetic.
+                if (session->echo_benchmark && checked) {
+                  const auto offset = static_cast<std::uint32_t>(ratecontrol_frame_packets_sent);
+                  performance::record_at(session, packet->frame_index(),
+                    offset ? performance::stage::pacing_due : performance::stage::pacing_anchor,
+                    due_at, offset ? offset : static_cast<std::uint32_t>(ratecontrol_packets_in_1ms));
+                  performance::record_at(session, packet->frame_index(), performance::stage::pacing_check,
+                                         checked_at, offset);
+                }
+#endif
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
 
@@ -2350,6 +2379,9 @@ namespace stream {
           false
         };
         session->video.gcm_iv_counter = 0;
+        if (session->config.benchmark_rate.captured) {
+          session->config.benchmark_rate.prefix = sizeof(video_packet_enc_prefix_t);
+        }
       }
 
       constexpr auto max_block_size = crypto::cipher::round_to_pkcs7_padded(2048);

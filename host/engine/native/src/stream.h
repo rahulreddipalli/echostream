@@ -12,6 +12,7 @@
 
 // local includes
 #include "audio.h"
+#include "benchmark_rate.h"
 #include "crypto.h"
 #include "video.h"
 
@@ -36,6 +37,7 @@ namespace stream {
     uint32_t encryptionFlagsEnabled;
 
     std::optional<int> gcmap;
+    benchmark_rate_t benchmark_rate;
   };
 
   namespace session {

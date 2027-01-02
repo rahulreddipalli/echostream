@@ -8,6 +8,9 @@ import math
 from pathlib import Path
 import statistics
 
+from rate_manifest import format_check, rate_manifest
+from audio_evidence import audio_evidence
+
 NS_PER_MS = 1_000_000
 MAX_SYNC_AGE = 5_000_000_000
 MAX_EXCHANGE = 250_000_000
@@ -84,8 +87,23 @@ class TraceRows:
 
 def read_trace(path):
     with path.open(newline="", encoding="utf-8") as stream:
-        metadata = dict(segment.split("=", 1) for segment in stream.readline().strip().removeprefix("# ").split(",")
-                        if "=" in segment)
+        metadata = {}
+        rate_error = False
+        audio_error = False
+        for segment in stream.readline().strip().removeprefix("# ").split(","):
+            name, sep, value = segment.partition("=")
+            if name.startswith("audio_"):
+                audio_error |= not sep or name in metadata
+            if name.startswith("rate_") or name in ("bitrate_kbps", "configured_bitrate_kbps",
+                                                   "framerate", "clock", "session", "video_format",
+                                                   "width", "height", "codec"):
+                rate_error |= not sep or name in metadata
+            if sep:
+                metadata[name] = value
+        if rate_error:
+            metadata["_rate_header_error"] = "1"
+        if audio_error:
+            metadata["_audio_header_error"] = "1"
         return metadata, TraceRows(path) if path.stat().st_size >= (16 << 20) else list(csv.DictReader(stream))
 
 
@@ -94,8 +112,10 @@ def frame_events(rows, *, host_trace=False):
     duplicates = 0
     for row in rows:
         stage, time = int(row["stage"]), int(row["time_ns"])
-        if stage == 10 or (stage == 20 and not host_trace) or (host_trace and stage == 23):
-            continue  # Texture acquisition is keyed by its producer timestamp.
+        # Host rejection/packet timing and client texture acquisition have
+        # identities distinct from a frame's single timing sample per stage.
+        if stage == 10 or (stage == 20 and not host_trace) or (host_trace and stage in (23, 24, 25, 26)):
+            continue
         events = frames.setdefault(int(row["frame"]), {})
         if stage in events:
             duplicates += 1
@@ -181,6 +201,9 @@ def report(host_path, client_path, clock_path):
     client, client_dupes = frame_events(client_rows)
     return {
         "host": host_meta, "android": client_meta, "clock": clock_meta,
+        "rate_manifest": rate_manifest(host_meta, client_meta),
+        "format_check": format_check(host_meta, client_meta),
+        "audio_evidence": audio_evidence(host_meta, client_meta),
         "clock_valid_samples": len(sync.samples), "clock_offset_drift_interval_ppm": sync.drift_ppm(),
         "host_frames": len(host), "android_frames": len(client),
         "same_frame_identities": len(host.keys() & client.keys()) if sync.samples else None,

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="echo_adaptive_lead_title">Adaptive presentation lead</string>
-    <string name="echo_adaptive_lead_summary">Auto tunes the margin using the current display timing. Fixed leads apply on the next stream.</string>
+    <string name="echo_adaptive_lead_summary">Auto uses display timing. Applies to Adaptive pacing on the next stream. Adaptive C is available in benchmarks only.</string>
     <string-array name="echo_adaptive_lead_labels">
         <item>Auto (device-aware)</item>
         <item>1.0 display periods</item>
@@ -13,5 +13,67 @@
         <item>10</item>
         <item>11</item>
         <item>12</item>
+    </string-array>
+    <string name="echo_capture_policy_title">Host capture scheduling</string>
+    <string name="echo_capture_policy_summary">Auto keeps standard window capture during gameplay. Source-aware adjusts pickup to frame arrivals.</string>
+    <string-array name="echo_capture_policy_values" translatable="false">
+        <item>auto</item>
+        <item>legacy</item>
+        <item>source</item>
+    </string-array>
+    <string-array name="echo_capture_policy_labels">
+        <item>Auto</item>
+        <item>Standard (M2)</item>
+        <item>Source-aware (M3.1, experimental)</item>
+    </string-array>
+    <string name="echo_host_refresh_title">Host virtual display</string>
+    <string name="echo_host_refresh_summary">Applies when a new virtual display is created. Stream FPS stays unchanged.</string>
+    <string-array name="echo_host_refresh_values" translatable="false">
+        <item>auto</item>
+        <item>match</item>
+        <item>double</item>
+        <item>60</item>
+        <item>90</item>
+        <item>120</item>
+        <item>144</item>
+        <item>180</item>
+        <item>240</item>
+    </string-array>
+    <string-array name="echo_host_refresh_labels">
+        <item>Auto</item>
+        <item>Match stream FPS</item>
+        <item>Prefer 2x stream FPS</item>
+        <item>60 Hz</item>
+        <item>90 Hz</item>
+        <item>120 Hz</item>
+        <item>144 Hz</item>
+        <item>180 Hz</item>
+        <item>240 Hz</item>
+    </string-array>
+    <string name="echo_phone_refresh_title">Phone display</string>
+    <string name="echo_phone_refresh_summary">Requests a display rate for this stream. Android may choose a different rate.</string>
+    <string-array name="echo_phone_refresh_values" translatable="false">
+        <item>auto</item>
+        <item>match</item>
+        <item>double</item>
+        <item>highest</item>
+        <item>60</item>
+        <item>90</item>
+        <item>96</item>
+        <item>120</item>
+        <item>144</item>
+        <item>165</item>
+    </string-array>
+    <string-array name="echo_phone_refresh_labels">
+        <item>Auto</item>
+        <item>Match stream FPS</item>
+        <item>Prefer 2x stream FPS</item>
+        <item>Highest supported</item>
+        <item>60 Hz</item>
+        <item>90 Hz</item>
+        <item>96 Hz</item>
+        <item>120 Hz</item>
+        <item>144 Hz</item>
+        <item>165 Hz</item>
     </string-array>
 </resources>

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Video.h"
+#include "EchoIngress.h"
+#include "EchoStampAudit.h"
 
 typedef struct _RTPV_QUEUE_ENTRY {
     struct _RTPV_QUEUE_ENTRY* next;
@@ -56,6 +58,14 @@ void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
 void EchoSetVideoTraceEnabled(bool enabled);
 bool EchoBenchmarkReceiving(void);
+void EchoEnableBenchmarkIngress(void);
+EchoIngress* EchoBenchmarkIngress(void);
+void EchoEnableStampAudit(void);
+EchoStampAudit* EchoBenchmarkStampAudit(void);
+void EchoBenchmarkSubmitAttempt(bool direct);
+bool EchoReadSubmitAttempts(uint64_t counts[2]);
+void EchoBenchmarkRecoveryInit(bool strictIdr);
+bool EchoReadBenchmarkRecovery(uint64_t counts[7]);
 void EchoBenchmarkRead(uint64_t start, uint64_t received, uint64_t kernel);
 void EchoSetBenchmarkNetworkEnabled(bool enabled);
 bool EchoReadBenchmarkNetwork(uint32_t firstPacket, uint32_t endPacket,

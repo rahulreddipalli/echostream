@@ -226,6 +226,12 @@ public class MoonBridge {
     private static native void setVideoTraceEnabled(boolean enabled);
     public static synchronized native boolean exportReceipts(String path);
     public static synchronized native void setBenchmarkNetworkEnabled(boolean enabled);
+    public static synchronized native void enableBenchmarkIngress();
+    public static synchronized native long[] readBenchmarkIngress();
+    public static synchronized native void enableStampAudit();
+    public static synchronized native long[] readStampAudit();
+    public static synchronized native long[] readSubmitAttempts();
+    public static synchronized native long[] readBenchmarkRecovery();
     public static synchronized native int[] readBenchmarkNetwork(long firstPacket, long endPacket,
                                                      long firstFrame, long endFrame);
 

@@ -88,6 +88,9 @@ class EmbeddedPlayer extends ChangeNotifier {
           bool adaptiveDeadlineFloor = true,
           int durationSeconds = 300,
           Map<String, int> rates = const {},
+          String settingsMode = 'custom',
+          String? profile,
+          String capture = 'source',
           String workload = 'dynamic'}) =>
       _start({
         'hostUuid': hostUuid,
@@ -96,14 +99,20 @@ class EmbeddedPlayer extends ChangeNotifier {
         'width': width,
         'height': height,
         'benchmark': true,
+        'benchmarkMode': settingsMode,
+        if (settingsMode == 'gameplay' && profile != null) 'profile': profile,
         'benchmarkFullscreen': fullscreen,
-        'benchmarkRates': rates,
-        'benchmarkPacing': pacing.name,
-        'benchmarkUltraLowLatency': ultraLowLatency,
-        if (adaptiveVariant != null) 'benchmarkAdaptiveVariant': adaptiveVariant,
-        if (adaptiveLeadHundredths != null) ...{
-          'benchmarkAdaptiveLeadHundredths': adaptiveLeadHundredths,
-          'benchmarkDeadlineFloor': adaptiveDeadlineFloor,
+        if (settingsMode != 'gameplay') ...{
+          'benchmarkCapture': capture,
+          'benchmarkRates': rates,
+          'benchmarkPacing': pacing.name,
+          'benchmarkUltraLowLatency': ultraLowLatency,
+          if (adaptiveVariant != null)
+            'benchmarkAdaptiveVariant': adaptiveVariant,
+          if (adaptiveLeadHundredths != null) ...{
+            'benchmarkAdaptiveLeadHundredths': adaptiveLeadHundredths,
+            'benchmarkDeadlineFloor': adaptiveDeadlineFloor,
+          },
         },
         'benchmarkDurationSeconds': durationSeconds,
         'benchmarkWorkload': workload,
@@ -112,8 +121,10 @@ class EmbeddedPlayer extends ChangeNotifier {
 
   Future<void> _start(Map<String, Object?> arguments, int width, int height,
       {bool emulateDualShock4 = false, bool benchmark = false}) async {
-    await stop();
-    if (_disposed) return;
+    final previous = stop();
+    final stoppingRevision = _revision;
+    await previous;
+    if (_disposed || stoppingRevision != _revision) return;
     if (!_listening) {
       _channel.setMethodCallHandler(_onEvent);
       _listening = true;
@@ -121,13 +132,13 @@ class EmbeddedPlayer extends ChangeNotifier {
     final revision = ++_revision;
     failure = null;
     benchmarkComplete = false;
-    _benchmark = benchmark;
     final id = await _channel.invokeMethod<int>('start', arguments);
     if (id == null) throw StateError('EchoStream did not create the stream.');
     if (_disposed || revision != _revision) {
       await _channel.invokeMethod<void>('stop');
       return;
     }
+    _benchmark = benchmark;
     texture = id;
     dualShock4 = emulateDualShock4;
     aspectRatio ??= width / height;
@@ -243,7 +254,12 @@ class EmbeddedPlayer extends ChangeNotifier {
     await _stop();
   }
 
-  Future<Map<String, Object?>?> finishBenchmark() => _stop(force: true);
+  Future<Map<String, Object?>?> finishBenchmark() {
+    // An accepted run can end natively before Flutter requests its report.
+    // A rejected start owns neither a run nor the previous cached report.
+    if (texture != null && !_benchmark) return Future.value(null);
+    return _stop(force: _benchmark);
+  }
 
   Future<void> exportBenchmark(Map<String, Object?> report,
           {required bool raw}) =>

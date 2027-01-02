@@ -3,12 +3,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../lib/benchmark_reports.dart';
+import '../lib/benchmark_dashboard.dart';
 import '../lib/embedded_player.dart';
 import '../lib/demo_session.dart' show StreamFormat;
 import '../lib/stream_benchmark.dart';
 
 class _BenchmarkPlayer extends EmbeddedPlayer {
+  @override
+  Future<bool> supportsLiveSurface() async => false;
+
   int finishes = 0;
+  String? mode;
+  String? requestedProfile;
+  String? requestedCapture;
   int? duration;
   Map<String, int>? overrides;
   String? workloadMode;
@@ -18,6 +25,8 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
   bool? requestedFloor;
   bool? requestedUltraLowLatency;
   Map<String, Object?>? presentationCapture;
+  int captureRequests = 0;
+  Map<String, Object?> extraReport = {};
   final live = ValueNotifier<Map<String, Object?>?>(null);
 
   void finishGame() {
@@ -30,6 +39,7 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
 
   @override
   Future<Map<String, Object?>?> loadBenchmarkPresentation(String runId) async {
+    captureRequests++;
     expectSync(runId, '42');
     return presentationCapture;
   }
@@ -51,7 +61,13 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
       bool adaptiveDeadlineFloor = true,
       int durationSeconds = 300,
       Map<String, int> rates = const {},
+      String settingsMode = 'custom',
+      String? profile,
+      String capture = 'source',
       String workload = 'dynamic'}) async {
+    mode = settingsMode;
+    requestedProfile = profile;
+    requestedCapture = capture;
     overrides = rates;
     duration = durationSeconds;
     workloadMode = workload;
@@ -75,6 +91,9 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
     notifyListeners();
     return {
       'videoMbps': 24.25,
+      if (workloadMode == 'cyberpunk') 'benchmarkCleanup': 'unconfirmed',
+      'configuredFps': 59.94005966,
+      'configuredBitrateKbps': 10500,
       'ultraLowLatency': requestedUltraLowLatency,
       'encoderMbps': 24.59,
       'rendererDrops': 2,
@@ -83,7 +102,8 @@ class _BenchmarkPlayer extends EmbeddedPlayer {
       'fecRecoveredDataPct': 80.0,
       'networkSampleSeconds': 22.0,
       'presentationRunId': '42',
-      'telemetryDrops': 0
+      'telemetryDrops': 0,
+      ...extraReport,
     };
   }
 }
@@ -109,6 +129,73 @@ Future<void> _open(WidgetTester tester, _BenchmarkPlayer player,
 }
 
 void main() {
+  testWidgets('Gameplay uses a title profile and skips benchmark overrides',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final player = _BenchmarkPlayer();
+    await tester.pumpWidget(MaterialApp(
+        home: StreamBenchmarkPage(
+      hostUuid: 'paired-pc',
+      player: player,
+      loadFormat: _format,
+      gameProfiles: const {'abc': 'Test game'},
+      loadProfileFormat: (key) async =>
+          StreamFormat(1280, 720, key == 'abc' ? 120 : 60, 24),
+      loadProfileSettings: (key) async => {
+        'pacing': 'adaptive',
+        'adaptive': '11',
+        'adaptiveLeadNotice': 'Adaptive C is benchmark-only.',
+        'capture': 'legacy',
+        'ull': true
+      },
+    )));
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Custom',
+      'Use gameplay settings',
+      'Global settings',
+      'Test game'
+    ]) {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('120Hz'), findsOneWidget);
+    expect(find.textContaining('ULL on'), findsOneWidget);
+    expect(find.textContaining('Adaptive C is benchmark-only.'), findsOneWidget);
+    expect(find.byTooltip('Benchmark rates'), findsNothing);
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    expect(player.mode, 'gameplay');
+    expect(player.requestedProfile, 'abc');
+    expect(player.overrides, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.dispose();
+  });
+  testWidgets('Custom selects M2 and Adaptive C without lab-only leads',
+      (tester) async {
+    final player = _BenchmarkPlayer();
+    await _open(tester, player);
+    for (final label in [
+      'Source-aware (M3.1)',
+      'Standard (M2)',
+      'Adaptive',
+      'Auto (device-aware)',
+      'C · Up to 1/4 refresh'
+    ]) {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Immediate release'), findsNothing);
+    await tester.tap(find.text('Start test'));
+    await tester.pump();
+    expect(player.mode, 'custom');
+    expect(player.requestedCapture, 'legacy');
+    expect(player.requestedVariant, 'budget_only');
+    await tester.pumpWidget(const SizedBox.shrink());
+    player.dispose();
+  });
+
   for (final variant in {
     'A · Keep new phase': 'stay',
     'B · Up to 1/8 refresh': 'small_budget',
@@ -117,6 +204,10 @@ void main() {
     testWidgets('Adaptive benchmark passes ${variant.value}', (tester) async {
       final player = _BenchmarkPlayer();
       await _open(tester, player);
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Experimental').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Adaptive'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Auto (device-aware)'));
@@ -132,7 +223,8 @@ void main() {
     });
   }
 
-  testWidgets('fullscreen leaves only the video until tapped and restores the window',
+  testWidgets(
+      'fullscreen leaves only the video until tapped and restores the window',
       (tester) async {
     final modes = <bool>[];
     final player = _BenchmarkPlayer();
@@ -157,13 +249,112 @@ void main() {
   test('saved reports separate lead policies and accept older tenths', () {
     const old = {'adaptiveLeadTenths': 11};
     const floor = {'adaptiveLeadHundredths': 50, 'adaptiveLeadPolicy': 'floor'};
-    const direct = {'adaptiveLeadHundredths': 50, 'adaptiveLeadPolicy': 'direct'};
+    const direct = {
+      'adaptiveLeadHundredths': 50,
+      'adaptiveLeadPolicy': 'direct'
+    };
     expect(BenchmarkReports.differences(old, {'adaptiveLeadHundredths': 110}),
         isEmpty);
     expect(BenchmarkReports.differences(floor, direct),
         ['Adaptive presentation lead']);
     expect(BenchmarkReports.differences(old, {'adaptiveLeadHundredths': 0}),
         ['Adaptive presentation lead']);
+  });
+
+  test('comparison separates preview rates from client configuration', () {
+    const setup = {'format': '1280 × 720 × 60Hz', 'bitrateMbps': 12};
+    const client = {
+      ...setup,
+      'configuredFps': 60,
+      'configuredRateToken': 60,
+      'configuredBitrateKbps': 12000,
+    };
+    expect(BenchmarkReports.differences(setup, setup), isEmpty);
+    expect(
+        BenchmarkReports.differences(client, {...client, 'configuredFps': 60.0}),
+        isEmpty);
+    expect(BenchmarkReports.differences(client, {
+      ...client,
+      'configuredFps': 59.999996,
+      'configuredRateToken': 59999,
+      'configuredBitrateKbps': 10500,
+    }), ['client bitrate', 'client stream FPS', 'stream rate field']);
+    expect(BenchmarkReports.differences(client, setup),
+        contains('stream rate field'));
+    expect(
+        BenchmarkReports.differences(client, {...client, 'targetFps': 59.94}),
+        ['requested stream FPS']);
+  });
+
+  testWidgets('display details separate the hint from Android observations',
+      (tester) async {
+    const base = {
+      'requestedPhoneHz': 90,
+      'requestedSurfaceHz': 90,
+      'reportedRefreshHz': 120,
+      'phoneRateSelection': 'intermediate',
+      'surfaceRateHint': 'submitted',
+      'displayOrRateChanges': 2,
+    };
+    final fallback = {
+      ...base,
+      'requestedSurfaceHz': 0,
+      'phoneRateSelection': 'no_preference',
+      'phoneRateFallback': true,
+      'surfaceRateHint': 'texture',
+    };
+    Future<void> show(Map<String, Object?> report) async {
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child: BenchmarkReportDetails(report: report)))));
+    }
+
+    await show(base);
+    expect(find.text('120.00 Hz / 90 Hz requested'), findsOneWidget);
+    expect(find.text('90.00 Hz · intermediate rate'), findsOneWidget);
+    expect(find.text('Submitted to Android'), findsOneWidget);
+    expect(find.text('Display or refresh changes since startup'), findsOneWidget);
+    await show(fallback);
+    expect(find.text('120.00 Hz / 90 Hz requested / fallback'), findsOneWidget);
+    expect(find.text('No preference'), findsOneWidget);
+    expect(find.textContaining('window hint only'), findsOneWidget);
+    expect(BenchmarkReports.differences(base, fallback), [
+      'selected display hint',
+      'display mode availability',
+      'display fallback',
+      'video surface hint',
+    ]);
+  });
+
+  testWidgets('network hint, bitrate choice and launch route stay separate',
+      (tester) async {
+    const result = {
+      'meteredBitrateSelected': true,
+      'networkHint': 'Wi-Fi',
+      'launchTransport': 'Ethernet',
+      'videoIngressStatus': 'mixed',
+      'videoIngressChanges': 2,
+      'videoSocketReads': 1421,
+      'videoIngressReads': 1420,
+      'launchHintConflictSeen': true,
+      'networkHintChanges': 1,
+    };
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: BenchmarkReportDetails(report: result)))));
+    expect(find.text('Metered profile'), findsOneWidget);
+    expect(find.text('Wi-Fi'), findsOneWidget);
+    expect(find.text('Ethernet'), findsOneWidget);
+    expect(find.text('Multiple interfaces · 1420 of 1421 reads identified · 2 transitions'),
+        findsOneWidget);
+    expect(find.text('Network discrepancy'), findsOneWidget);
+    expect(find.text('Network hint changes since startup'), findsOneWidget);
+    expect(BenchmarkReports.differences(result, {
+      ...result,
+      'meteredBitrateSelected': false,
+    }), ['bitrate profile']);
   });
 
   testWidgets('Default five minute run shows matching compositor results',
@@ -196,6 +387,9 @@ void main() {
     await tester.pump();
     expect(player.finishes, 1);
     expect(find.text('Benchmark results'), findsOneWidget);
+    expect(find.text('Setup · 1280 × 720 × 60Hz · 12 Mbps'), findsOneWidget);
+    expect(find.text('Client configuration · 59.940 FPS · 10.500 Mbps'),
+        findsOneWidget);
     expect(find.text('Off (control)'), findsOneWidget);
     expect(find.text('24.25 Mbps'), findsOneWidget);
 
@@ -217,7 +411,12 @@ void main() {
 
   testWidgets('Ending an Adaptive run preserves an interrupted ULL report',
       (tester) async {
-    final player = _BenchmarkPlayer();
+    final player = _BenchmarkPlayer()
+      ..extraReport = {
+        'frameTracePublished': false,
+        'frameSummaryStatus': 'recovered',
+        'cleanupFailures': ['trace_write'],
+      };
     await _open(tester, player);
     await tester.tap(find.text('1 min'));
     await tester.tap(find.text('Adaptive'));
@@ -232,6 +431,11 @@ void main() {
     await tester.pump();
     expect(player.finishes, 1);
     expect(find.textContaining('Interrupted'), findsOneWidget);
+    expect(find.textContaining('raw trace could not be saved'), findsOneWidget);
+    expect(find.textContaining('Incomplete cleanup'), findsOneWidget);
+    expect(player.captureRequests, 0);
+    expect(tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Export raw traces')).onPressed, isNull);
     expect(find.text('On'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     player.dispose();
@@ -241,6 +445,10 @@ void main() {
       (tester) async {
     final player = _BenchmarkPlayer();
     await _open(tester, player);
+    await tester.tap(find.text('Custom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Experimental').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Dynamic'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cyberpunk 2077').last);
@@ -278,6 +486,7 @@ void main() {
     await tester.pump();
     expect(player.finishes, 1);
     expect(find.textContaining('Completed'), findsOneWidget);
+    expect(find.textContaining('Could not confirm Cyberpunk closed'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     player.dispose();
   });

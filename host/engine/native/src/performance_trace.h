@@ -33,6 +33,9 @@ namespace stream::performance {
     capture_wake_due,   // 21, absent if no timed wait
     capture_woke,       // 22
     capture_rejected,   // 23, value = rejected WGC sequence, not a transmitted frame
+    pacing_anchor,      // 24, first due time, value = packets per millisecond
+    pacing_check,       // 25, before possible sleep, value = packets already sent this frame
+    pacing_due,         // 26, subsequent due time, value = same packet offset
   };
 
   using clock = std::chrono::steady_clock;
