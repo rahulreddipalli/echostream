@@ -61,7 +61,6 @@ def evidence(folder,game,issues,warnings):
         result["game_cap_state"] = "positive" if cap else "zero_reported"
     else:
         result["game_cap_state"] = "unknown"
-        warnings.append("unknown game clamp")
     profile = game.get("gameGraphics")
     archive = folder / "game-summary.json"
     if archive.is_file():
@@ -74,12 +73,18 @@ def evidence(folder,game,issues,warnings):
         if not joined:
             issues.append("unmatched game summary")
             return result
+        # The uncapped PC benchmark with MaximumFPS_OnOff=false writes -1.
+        # Require the game's matching sidecar before accepting this sentinel.
+        if cap == -1:
+            result["game_cap_state"] = "disabled_reported"
         saved = graphics(summary)
         if profile is None:
             profile = saved
         elif profile != saved:
             issues.append("conflicting game graphics")
             return result
+    if result["game_cap_state"] == "unknown":
+        warnings.append("unknown game clamp")
     if profile is None:
         profile = graphics({})
     if (not isinstance(profile,dict) or type(profile.get("version")) is not int
@@ -111,8 +116,8 @@ def uncapped_issues(row):
     if row.get("workload")!="cyberpunk":
         return ["uncapped screen needs Cyberpunk evidence"]
     issues = []
-    if row.get("game_cap_state")!="zero_reported":
-        issues.append("no verified zero game clamp")
+    if row.get("game_cap_state") not in ("zero_reported", "disabled_reported"):
+        issues.append("no verified disabled game clamp")
     if row.get("game_vsync") is not False:
         issues.append("game VSync on or unverified")
     if row.get("game_profile_state")!="reported":

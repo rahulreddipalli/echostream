@@ -50,6 +50,17 @@ class GameProfileTest(unittest.TestCase):
             self.game["gameFpsCap"] = cap
             self.assertTrue(uncapped_issues(self.capture(self.report)))
 
+    def test_disabled_limit_requires_matched_game_summary(self):
+        self.game["gameFpsCap"] = -1
+        self.assertTrue(uncapped_issues(self.capture(self.report)))
+        self.side.write_text(json.dumps({"Data":self.report|dict(fpsClamp=-1)}))
+        row = self.capture(self.report)
+        self.assertEqual(row["game_cap_state"], "disabled_reported")
+        self.assertFalse(uncapped_issues(row))
+        self.game["gameFpsCap"] = -2
+        self.side.write_text(json.dumps({"Data":self.report|dict(fpsClamp=-2)}))
+        self.assertTrue(uncapped_issues(self.capture(self.report)))
+
     def test_archive(self):
         warnings,issues = [],[]
         self.side.write_text(json.dumps({"Data":self.report}))

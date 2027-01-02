@@ -255,7 +255,7 @@ def main():
     parser.add_argument("--baseline", nargs="+", type=Path, default=[])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--uncapped-screen", action="store_true",
-                        help="Require reported zero Cyberpunk clamp, VSync off and graphics evidence. "
+                        help="Require a disabled Cyberpunk clamp, VSync off and graphics evidence. "
                              "Does not establish GPU pressure, surplus or lack of external limiters.")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

@@ -200,9 +200,12 @@ scene coverage out of pacing comparisons.
 ### Separate gameplay workloads before comparing variants
 
 For the uncapped Cyberpunk experiment the local comparison tool accepts
-`--uncapped-screen`. It requires a reported zero game clamp, VSync off and all
-48 tracked graphics fields. Its existing frame-generation exclusions still
-apply. A reported zero cannot rule out an external limiter. Preserve excluded
+`--uncapped-screen`. It requires a disabled game clamp, VSync off and all
+48 tracked graphics fields. A zero is accepted as before. The PC build tested
+on 2 January reported `fpsClamp=-1` with `MaximumFPS_OnOff=false`. Accept this
+value only with a matching game summary. Other negative values stay unknown.
+Existing frame-generation exclusions still apply. Neither value rules out an
+external limiter. Preserve excluded
 attempts in the output. An uncapped run is never certified as GPU-limited or
 in surplus by this option. Verify actual utilization, service times and game
 presentation on the measured route.
