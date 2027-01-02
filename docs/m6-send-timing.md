@@ -18,6 +18,8 @@ Check the first batch, then only batches preceded by a group reaching the packet
 
 ## Analysis
 
+In a diagnostic build with the local `ECHOSTREAM_CAPTURE_LAB` directory set, enable timing for one benchmark by writing a single ASCII line `on` in `send-timing.txt` before starting. Missing or malformed markers leave it off. The engine samples the marker once during session allocation. This enables off/on comparison within one compiled binary. Without a lab directory the opt-in build still traces all benchmarks. The default build compiles out this observer. No timing code changes the due time or initiates a sleep.
+
 Run `python host/engine/tests/send_timing_report.py <host-trace.csv>`. The [reader](../host/engine/tests/send_timing_report.py) needs no phone or host clock synchronization. It keeps bounded state per frame, verifies publication order, counts, fallback size, check offsets, target arithmetic, timestamp order, packet and parity totals and failed sends. A missing optional fallback marker cannot be identified from missing records alone. Treat nonzero trace loss as partial even if all observed envelopes validate. Analyze rejected and incomplete observations separately. An absent gate yields unavailable, never zero delay.
 
 * Planned wait is the positive part of due minus check. Existing lateness is the opposite positive part. Neither measures sleep accuracy.

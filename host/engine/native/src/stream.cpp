@@ -356,6 +356,9 @@ namespace stream {
     std::shared_ptr<performance_spool> trace;
     std::filesystem::path trace_path;
     bool echo_benchmark = false;
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+    bool trace_send_timing = false;
+#endif
     std::string benchmark_workload;
     int benchmark_duration = 0;
     std::uint32_t benchmark_source_session = 0;
@@ -1372,7 +1375,7 @@ namespace stream {
                            rate = session.config.benchmark_rate,
                            workload = session.benchmark_workload, duration = session.benchmark_duration,
 #if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
-                           send_timing = session.echo_benchmark,
+                           send_timing = session.trace_send_timing,
 #endif
                            source_id = session.benchmark_source_session] {
         const auto ready = util::fail_guard([] { writing_trace.store(false, std::memory_order_release); });
@@ -1733,7 +1736,7 @@ namespace stream {
 #if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
                 // Publish existing clock samples after this batch. The trace can lose
                 // either row. Consumers verify offsets and exact pacing arithmetic.
-                if (session->echo_benchmark && checked) {
+                if (session->trace_send_timing && checked) {
                   const auto offset = static_cast<std::uint32_t>(ratecontrol_frame_packets_sent);
                   performance::record_at(session, packet->frame_index(),
                     offset ? performance::stage::pacing_due : performance::stage::pacing_anchor,
@@ -2327,6 +2330,18 @@ namespace stream {
       session->echo_benchmark = launch_session.echo_benchmark;
       if (session->echo_benchmark) {
         session->benchmark_workload = launch_session.benchmark_workload;
+#if defined(ECHO_BENCHMARK_SEND_TIMING) && ECHO_BENCHMARK_SEND_TIMING
+        // In the local capture lab, pair controls on this same binary. Snapshot
+        // once before the session starts. Never read files on the sender thread.
+        const auto lab = std::getenv("ECHOSTREAM_CAPTURE_LAB");
+        if (lab && *lab) {
+          std::ifstream marker(std::filesystem::path(lab) / "send-timing.txt");
+          std::string value;
+          session->trace_send_timing = std::getline(marker, value) && value == "on" && marker.peek() == EOF;
+        } else {
+          session->trace_send_timing = true;
+        }
+#endif
         session->benchmark_duration = launch_session.benchmark_duration;
         session->benchmark_source_session = launch_session.benchmark_source_session;
       }

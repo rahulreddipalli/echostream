@@ -214,11 +214,16 @@ def analyze(folder, confidence=False):
         raise ValueError("wrong transport block")
     if not 1 <= int(index) <= len(order) or order[int(index)-1] != f"{profile}-{arm}-{focus}":
         raise ValueError("unknown trial")
+    return audit_trial(folder, profile, arm, focus, link, confidence)
+
+
+def audit_trial(folder, profile, arm, focus, link, require_probe):
+    """Shared trial checks after the caller validates its own experiment order."""
     expected = folder.parent / ("game-light.json" if profile == "light" else "game-1.json")
     if expected.read_bytes() != (folder/"input.json").read_bytes():
         raise ValueError("wrong game profile")
     extra = detail(folder, arm, focus == "B")
-    if confidence and ("pressure" not in extra or extra["focus"] != "background"):
+    if require_probe and ("pressure" not in extra or extra["focus"] != "background"):
         raise ValueError("wrong probe or focus")
     run_id, record, incidents = replay(folder, link, 120, "legacy" if arm in "AB" else "source", costs=True)
     # Old core_unexplained sees only replacements on *accepted* pickups
