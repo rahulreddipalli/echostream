@@ -233,6 +233,7 @@ namespace platf::dxgi {
    * Acquire a read-write lock, make the produced frame available to the capture thread, then wake the capture thread.
    */
   void wgc_capture_t::on_frame_arrived(winrt::Direct3D11CaptureFramePool const &sender, winrt::IInspectable const &) {
+    const auto entered = window_target.experiment.arm ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
     if (stats) ++stats->callbacks;
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame frame {nullptr};
     try {
@@ -253,6 +254,7 @@ namespace platf::dxgi {
       produced_frame = frame;
       if (track_arrivals) {
         ++sequence;
+        callback = entered;
         arrival = std::chrono::steady_clock::now();
       }
       ReleaseSRWLockExclusive(&frame_lock);
@@ -333,6 +335,7 @@ namespace platf::dxgi {
         sample = {};
         sample.consumed = std::chrono::steady_clock::now();
         sample.arrived = arrival;
+        sample.callback = callback;
         sample.sequence = sequence;
         sample.replaced = replaced;
         replaced = 0;
@@ -370,6 +373,12 @@ namespace platf::dxgi {
       }();
       const auto counter = qpc_counter();
       const auto now = std::chrono::steady_clock::now();
+      if (window_target.experiment.arm) {
+        sample.sampled = now;
+        sample.wgc_100ns = timestamp;
+        sample.qpc = counter;
+        sample.qpc_hz = frequency;
+      }
       if (counter && frequency && timestamp > 0) {
         const auto ticks = (counter / frequency) * 10000000 +
           (counter % frequency) * 10000000 / frequency;

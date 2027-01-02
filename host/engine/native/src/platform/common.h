@@ -368,6 +368,8 @@ namespace platf {
   struct capture_sample_t {
     std::chrono::steady_clock::time_point source {}, arrived {}, consumed {}, target {}, wake {};
     std::uint32_t sequence {}, replaced {}, schedule {};
+    std::chrono::steady_clock::time_point callback {}, sampled {};
+    std::int64_t wgc_100ns {}, qpc {}, qpc_hz {};
   };
 
   struct img_t: std::enable_shared_from_this<img_t> {

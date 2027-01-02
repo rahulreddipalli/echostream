@@ -354,7 +354,7 @@ namespace platf::dxgi {
     std::uint32_t sequence {}, replaced {};
     bool track_arrivals {};
     capture_sample_t sample {};
-    std::chrono::steady_clock::time_point arrival {};
+    std::chrono::steady_clock::time_point arrival {}, callback {};
     void report_stats();
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};

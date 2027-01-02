@@ -35,6 +35,7 @@ extern "C" {
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
+  #include "platform/windows/capture_probe.h"
 extern "C" {
   #include <libavutil/hwcontext_d3d11va.h>
 }
@@ -1997,6 +1998,11 @@ namespace video {
     }
 
     std::chrono::steady_clock::time_point encode_frame_timestamp;
+    echostream_host::capture_experiment experiment {};
+#ifdef _WIN32
+    echostream_host::capture_probe probe(config.echo_benchmark ? config.capture_window : echostream_host::window_target {});
+    experiment = probe.policy();
+#endif
 
     while (true) {
       // Break out of the encoding loop if any of the following are true:
@@ -2039,7 +2045,18 @@ namespace video {
           // Do not reject a valid short source interval a second time, or
           // advance the synthetic timestamp beyond that bounded credit.
           const bool scheduled = config.capture_window.handle && img->capture_sample.schedule;
-          if (time_diff < -frame_variation_threshold && !scheduled) {
+          const bool bypass = experiment.bypass(scheduled, config.capture_window.handle && img->capture_sample.sequence);
+          const bool reject = time_diff < -frame_variation_threshold && !bypass;
+          const bool snap = time_diff >= -frame_variation_threshold && time_diff < frame_variation_threshold;
+#ifdef _WIN32
+          if (experiment.arm) {
+            probe.record(img->capture_sample, *frame_timestamp, encode_frame_timestamp,
+                         frame_variation_threshold, reject ? 0 : frame_nr, bypass,
+                         reject ? std::chrono::steady_clock::time_point {} :
+                           (snap ? encode_frame_timestamp : *frame_timestamp));
+          }
+#endif
+          if (reject) {
             if (img->capture_sample.sequence) stream::performance::record(channel_data, 0,
               stream::performance::stage::capture_rejected, img->capture_sample.sequence);
             continue;
@@ -2052,7 +2069,7 @@ namespace video {
           }
           stream::performance::record(channel_data, frame_nr, stream::performance::stage::conversion_returned);
 
-          if (time_diff >= -frame_variation_threshold && time_diff < frame_variation_threshold) {
+          if (snap) {
             *frame_timestamp = encode_frame_timestamp;
           } else {
             encode_frame_timestamp = *frame_timestamp;

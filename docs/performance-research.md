@@ -4,6 +4,12 @@
 
 ## Production timing and fresh images
 
+### M3.2 · Capture evidence and Windows focus, 2 January 2027
+
+Microsoft describes [SystemRelativeTime](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime?view=winrt-26100) in terms of compositor rendering and [QPC](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) in terms of a hardware-dependent counter frequency. Compare raw frame time in 100 ns units with frequency-normalised QPC. Test the result against the observed callback, pending-slot publication and pickup before treating it as causal. The [prior clock review](m3-capture-authority.md) and [live test](fold5-capture-factorial.md) leave the inherited timestamp unchanged.
+
+Windows can refuse [SetForegroundWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow). [AllowSetForegroundWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow) requires an eligible grantor and permission can lapse. The experiment suppresses the normal focus request for a background control and retains it for the foreground request. Verify the captured HWND and owner at each encoder decision, independently of the request outcome. Check WGC's periodic samples as well. A failed activation cannot establish the effect of foreground gameplay.
+
 ### LoopTailor
 
 Li et al., [NSDI 2025](https://www.usenix.org/conference/nsdi25/presentation/li-yang), [full paper sections 2–6, Figs 9–18](https://www.usenix.org/system/files/nsdi25-li-yang.pdf). The key insight is that a small delay change can cross several periodic boundaries. The 16-stage X-MCG loop runs from client input capture, uplink and injection through these waits to scanout.

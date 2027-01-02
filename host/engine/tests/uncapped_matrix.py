@@ -33,9 +33,9 @@ surface_p50 surface_p95 decode_p95 assembly_p95 clock_p95 host_loss android_loss
 missing_frames missing_packets worst_ms freezes warnings""".split()
 
 
-def validate(meta, row, link, fps):
+def validate(meta, row, link, fps, scheduler="legacy"):
     wanted = SETTINGS | {"configured_rate_token": str(fps), "video_ingress_transport": TRANSPORT[link],
-                         "launch_transport": TRANSPORT[link]}
+                         "launch_transport": TRANSPORT[link], "capture_policy": scheduler}
     issues = uncapped_issues(row)
     issues.extend(k for k, v in wanted.items() if meta.get(k) != v)
     if row["issues"]:
@@ -74,13 +74,13 @@ def pair_details(trace, rate, packets, batches, selected, client, shown, frames,
                                     default=None)
 
 
-def replay(folder, link, fps):
+def replay(folder, link, fps, scheduler="legacy"):
     result = report(folder)
     meta = result["meta"]
     scene, = folder.glob("*-game.json")
     game = json.loads(scene.read_text(encoding="utf-8-sig"))
     row = run_row(folder, result, game, observed_host(folder))
-    validate(meta, row, link, fps)
+    validate(meta, row, link, fps, scheduler)
     with (folder/"game-frames.csv").open(encoding="utf-8-sig") as src:
         intervals = [float(r["Frame time (ms)"]) for r in csv.DictReader(src, skipinitialspace=True)]
     times = []

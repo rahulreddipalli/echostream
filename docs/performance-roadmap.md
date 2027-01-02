@@ -2,7 +2,9 @@
 
 Make a normal game launch smooth, responsive and dependable at the player's chosen resolution, FPS, bitrate, codec, HDR and pacing preference. Adapt to the existing game, host, display and connection. No game cap, lower graphics or per-title engineering is a condition of success. Keep pairing, pinned read-only management, existing decoders and opt-in hardware boundaries intact.
 
-**Hardware checkpoint · 2 January 2027 · `engine-performance` at `4e2fa90`.** [All 16 uncapped Fold 5 controls](fold5-uncapped.md) completed on the updated host and client. Every trial confirmed a single video ingress interface. At 120 FPS the game averaged 203.35 FPS, WGC retrieved 117.43 Hz and bitstream output reached 114.55 FPS. Acquisition and early rejection both deserve attention. Three delivery-side gaps clustered in one wireless run. All capture samples reported background focus. Repeat with confirmed foreground and isolate selection from rejection before changing gameplay. This is a separate cohort from M4.10.
+**M3.2a/b · 2 January 2027.** [20 uncapped Ethernet trials and a trace-loss repeat](fold5-capture-factorial.md) separated pickup from early rejection. M3.1 delivered 116.79 fresh FPS versus M2's 113.95, with 97.54% versus 95.04% one-slot cadence and 24.86 versus 26.53 ms median capture-availability to compositor presentation. First-packet latency increased and every run remained background. M2 stays the default. M3.2c has not started.
+
+**Earlier hardware checkpoint · 2 January 2027 · `engine-performance` at `4e2fa90`.** [All 16 uncapped Fold 5 controls](fold5-uncapped.md) completed on the updated host and client. Every trial confirmed a single video ingress interface. At 120 FPS the game averaged 203.35 FPS, WGC retrieved 117.43 Hz and bitstream output reached 114.55 FPS. Acquisition and early rejection both deserve attention. Three delivery-side gaps clustered in one wireless run. All capture samples reported background focus. This is a separate cohort from M4.10.
 
 **Earlier local review based on `2d1b8ba`.** The [coupled capture and delivery experiment](m3-m6-coupled.md) found no general win for bypassing encoder rejection. Prioritise uncapped gameplay with measured supply and matched wired and wireless paths. Local experiments do not change the frozen trial count.
 
@@ -122,6 +124,12 @@ Open **Stream Benchmark → Benchmark rates**. Choose stream FPS, Windows virtua
 4. Use five-minute Steady, Dynamic and Extreme synthetic runs across Latest, Balanced and Adaptive. Alternate rapid movement and Extreme order. Follow with real gameplay, fullscreen and long thermal soaks. Retain timeline, per-run reports, rejection reasons and comparison summaries. Recheck overhead and audio sync. Use the separate production gate before promoting any intervention.
 
 ## M3 · Source-aware host capture
+
+**M3.2a · instrumentation implemented, focus contrast blocked.** The local [experiment and evidence](fold5-capture-factorial.md) retain both sides of the encoder guard, exact time units, effective timestamp and per-decision focus. All 152,329 core decisions were background. Repeat the two foreground controls with a user-initiated Windows focus grant and check focus through the scene before drawing foreground conclusions. Do not treat compositor time as readiness.
+
+**M3.2b · wired background screen complete.** Two passes of each arm per profile. M3.1 improved fresh FPS, cadence and availability-to-presentation P50 and P95 in all four pairs. Unconditional bypass had 290 short kernel intervals versus 42 for M3.1 and 21 for M2. Guarded source-aware pickup shortened waiting but lost most of the fresh FPS improvement. Keep the existing M3.1 combination as the candidate. No global guard removal, new clock or quality change.
+
+**Before M3.2c.** Review the latency moved downstream and the repeatable end-of-scene stalls. Require matched foreground and varied Wi-Fi with Ethernet controls. Include variable and CPU-limited supply, sustained load, actual interaction, non-divisor rates, other devices and presets before deployment. Verify late-slot risk, compressed delivery and quality when supply slows. The earlier variable-supply replay remains a counterexample.
 
 **Offline factor separation.** The [two-mailbox replay](m3-simulation.md) reproduced a variable-supply cadence risk in 72/72 held-out M3.1 scheduled-bypass cases. Removing rejection alone under M2 produced 77/720 worthwhile primary results, all with more short intervals. In the [archived host check](m6-host-compression.md), 3,532/3,713 short-ready pairs remained short at first submission. Modeled extra unfinished work depended strongly on spare service. Check actual discard and presentation outcomes before considering a timing change. Keep the guard.
 

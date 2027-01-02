@@ -1,5 +1,7 @@
 #pragma once
 
+#include "capture_experiment.h"
+
 #include <cstdint>
 #include <atomic>
 #include <chrono>
@@ -11,6 +13,7 @@ namespace echostream_host {
     std::uintptr_t handle = 0;
     std::uint32_t process = 0;
     std::shared_ptr<std::atomic_int64_t> last_frame;
+    capture_experiment experiment {};
   };
 
   inline std::int64_t capture_time() {

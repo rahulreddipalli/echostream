@@ -1,10 +1,30 @@
 #include "../native/src/capture_schedule.h"
+#include "../native/src/capture_experiment.h"
 #include <cassert>
 
 using namespace std::chrono_literals;
 using schedule = echostream_host::capture_schedule;
 
 int main() {
+  using lab = echostream_host::capture_experiment;
+  for (auto request : {"A F", "A B", "B F", "C F", "D F"}) {
+    auto scheduler = request[0] < 'C' ? "legacy" : "source";
+    auto active = lab::select(request, true, "cyberpunk", scheduler, false);
+    assert(active.arm == request[0] && active.background == (request[2] == 'B'));
+    assert(!lab::select(request, false, "cyberpunk", scheduler, false).arm);
+    assert(!lab::select(request, true, "dynamic", scheduler, false).arm);
+    assert(!lab::select(request, true, "cyberpunk", scheduler, true).arm);
+    assert(!lab::select(request, true, "cyberpunk", request[0] < 'C' ? "source" : "legacy", false).arm);
+    for (bool scheduled : {true, false}) {
+      assert(lab{}.bypass(scheduled, true) == scheduled);
+      assert(active.bypass(scheduled, false) == scheduled);
+      assert(active.bypass(scheduled, true) == (active.arm == 'B' || (active.arm != 'C' && scheduled)));
+    }
+  }
+  for (auto bad : {"", "A", "A F ", "B B", "B 1", "C B", "D B", "E F"}) {
+    assert(!lab::select(bad, true, "cyberpunk", "legacy", false).arm);
+    assert(!lab::select(bad, true, "cyberpunk", "source", false).arm);
+  }
   assert(schedule::enabled(true, true, nullptr));
   assert(!schedule::enabled(true, false, nullptr));
   assert(schedule::enabled(true, false, "source"));

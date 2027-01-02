@@ -1034,7 +1034,23 @@ namespace nvhttp {
         echo_focus_target = session.capture_window;
         echo_focus_owner = owner;
         const auto window = reinterpret_cast<HWND>(session.capture_window.handle);
-        if (window != GetForegroundWindow()) {
+        if (session.echo_benchmark && session.benchmark_workload == "cyberpunk") {
+          const auto folder = std::getenv("ECHOSTREAM_CAPTURE_LAB");
+          const auto local = std::getenv("ECHOSTREAM_CAPTURE_SCHEDULE");
+          if (folder && *folder) {
+            std::ifstream input(std::filesystem::path(folder) / "request.txt");
+            std::string request;
+            if (std::getline(input, request) && input.peek() == EOF) {
+              session.capture_window.experiment = echostream_host::capture_experiment::select(
+                request, session.echo_benchmark, session.benchmark_workload, session.echo_capture_request, local && *local);
+            }
+          }
+        }
+        const auto experiment = session.capture_window.experiment;
+        if (experiment.arm) {
+          BOOST_LOG(info) << "Benchmark WGC arm=" << experiment.arm << " background=" << experiment.background;
+        }
+        if (!experiment.background && window != GetForegroundWindow()) {
           const bool activated = SetForegroundWindow(window) != FALSE;
           BOOST_LOG(info) << "Selected a background game window for capture. "sv
             << (activated ? "Windows accepted the focus request."sv : "Windows kept the current focus."sv);
