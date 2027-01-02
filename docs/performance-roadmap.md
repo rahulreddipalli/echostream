@@ -15,6 +15,37 @@ Make a normal game launch smooth, responsive and dependable at the player's chos
 
 Each milestone inherits the [A–D workload definitions and fifteen checks](performance-acceptance.md) and [eligibility and fallback rules](performance-policy.md). B means representative uncapped play with pressure, surplus, variable supply and actual interaction. All-preset work must cover Lowest Latency, Balanced, Adaptive and Smoothest. Never change user quality for a score. Keep M2 capture for normal gameplay, Lowest Latency as factory preset, ULL off and fixed 1.1 when Adaptive is selected unless the user chose otherwise.
 
+## General-purpose adaptive engine
+
+**Design requirement for M1–M9 and lifecycle work.** For any supported combination of resolution, aspect ratio, stream FPS, bitrate, codec, HDR, host refresh and client refresh, deliver the freshest useful game image at the earliest reliable presentation opportunity within the selected preset’s budget. Re-evaluate that choice throughout play. The listed rates, resolutions and Fold screening targets below are diagnostic controls. They define neither the supported range nor a lookup table for policy selection. This is the intended architecture. See the [implementation audit](performance-audit.md) for what runs today.
+
+### Establish feasibility at launch and during play
+
+* **Requested quality stays authoritative.** Retain requested, resolved, host-accepted and observed values separately. Check combinations against protocol precision, codec alignment and throughput, conversion format, surface limits and display capabilities. Individual maxima need not work together. Distinguish unsupported, supported but currently overloaded, and unknown. Explain rejection or an explicitly permitted fallback. Never silently round a requested rate, change game settings, reduce quality or switch presets.
+* **Measure the independent clocks.** Track game production and frame-time distribution, host display opportunities, actual capture callbacks, encoded rate, delivery completion, decode readiness and client presentation. Preserve fractional rates and timestamps through analysis. A nominal mode cannot establish fresh supply. Keep the requested interval as the reference for deficits even when observed FPS drops.
+* **Measure work as well as time.** Track visible and coded dimensions, pixels/s, actual payload and wire bytes per frame, backlog and time remaining. For video rate F and target video bitrate B in bits/s, B/(8F) gives a planning average in bytes. Re-estimate from scene and frame type before encoding and replace with actual size afterward. Budget headers, parity, audio and competing traffic separately. Measure GPU queue, conversion, encode and decoder service times under contention. Express deadlines and residence in milliseconds and fractions of observed periods.
+* **Bound pending work.** Define age, byte, surface and queue limits for each path. If demand exceeds supply, preserve input and audio service, replace obsolete independent captures, release superseded decoded outputs and retain necessary compressed references or use negotiated recovery. Count all skips, repeats and quality deficits. No queue can create fresh game frames, display slots or sustained link capacity.
+
+### Make a decision at each useful opportunity
+
+1. At capture, compare the newest available image with the chance that a newer one can still reach the same slot. Include encoder availability. Reassess when a pending image is replaced or the source changes between limited, surplus, static and stalled.
+2. At encode, transmission and repair, update the predicted remaining time from current work and delivery evidence. At decoder admission and release, use local readiness and the earliest credible compositor deadline. Charge all elective waits to [one end-to-end budget](performance-policy.md#one-end-to-end-time-budget). Never block local progress for clock acquisition or a host round trip.
+3. On a stable display grid, carry fractional phase across slots. At 60 FPS on 144 Hz, five stream intervals occupy twelve refreshes. At a sustained 120 FPS on 90 Hz, at most 75% of frames can receive distinct display slots. Select the newest useful decoded output for each opportunity. For adaptive or changing refresh use observed and predicted timelines, clear obsolete reservations and suspend fixed-grid steering until stability returns. Retain the session’s missed-opportunity history.
+4. Compare predicted with actual delivery, queue age, fresh presentation and missed slots. Distinguish upstream starvation from a preventable local wait. Track confidence and observation age. Fall back immediately on invalid assumptions, expire stale feedback and reacquire with hysteresis. Recheck after thermal, surface, fold, route, workload and display changes. Report the active policy, limiting stage, reason and duration for every fallback.
+
+Keep the fast path local. Coordinate only where the peer supports it and evidence shows the action changes a useful outcome. Validate each timing change alone before combining policies. The [research review](performance-research.md) explains why renderer interception, permanent jitter buffering and always-on phase control are poor general defaults.
+
+### Frame pacing presets
+
+Design every preset to adapt to measured conditions. Apply compatible capture, GPU, delivery, recovery, decoder and display improvements across all four. The preset determines how much latency may be traded for cadence. Quality adaptation requires separate consent in every preset. On unreliable timing, fall back to a compatible policy with the same priority.
+
+* **Lowest Latency** prioritizes the newest frame and the earliest feasible refresh.
+* **Balanced** targets dependable cadence with a modest latency budget. Keep the inherited display-timed queue as a benchmark reference.
+* **Adaptive** uses measured timing to balance latency and even presentation, and releases extra wait after bursts.
+* **Smoothest** prioritizes consistent ordered presentation. Justify any additional bounded buffering by measuring the cadence benefit and latency cost against Balanced.
+
+Target automatic device-aware tuning within each preset after validation. This goal does not change the current Adaptive lead. Put supported manual pacing overrides under **Advanced**, with an **Auto** value that follows the selected preset. Show the effective policy and any fallback in diagnostics and benchmark exports. Validate the presets at matched stream settings on the Fold 5 and Find N6 before choosing defaults.
+
 ## Success criteria
 
 Use callback arrival as the first causal Windows observation. On the Fold test rig the WGC SystemRelativeTime timestamp could be later than arrival. Preserve it as a separate display-grid reference.
@@ -42,6 +73,8 @@ Aim for 99.9% fresh frames in moving scenes with sufficient source FPS, 99.9% ex
 ## M2 · Reproducible experiments
 
 **Operational laboratory, gameplay equivalence open.** [Adaptability measurements](https://doi.org/10.1016/j.comnet.2026.112214) show client setup can dominate results. Use M1 joins and the four-stage manifest on every preset. Reproduce matched B1/B2 and B4 blocks across restarts, deliberately reject wrong route/mode/profile and replay the archive to the same scores. Use common external observations if internal counters differ. Completion requires repeatable grouping and honest invalid/unsupported rows. Below are retained **Level A** recipes, never production gates.
+
+**M2 and M4.10 coverage gap.** The [benchmark picker](../client/lib/stream_benchmark.dart) offers four explicit video rates and six bitrate choices. The [Android session](../client/android_engine/app/src/main/java/com/echostream/client/EchoEmbeddedStream.java) parses integer overrides of 24–240 FPS, 1–150 Mbps and 24–480 Hz, treating out-of-range values as absent. Neither list proves end-to-end support. Inventory precision and limits through gameplay, benchmark, launch, negotiation and observation. Exercise valid values outside the picker through a verified path or record the tooling gap. Test invalid and unrepresentable requests explicitly. An ignored override cannot count as a successful test of the requested value.
 
 Open **Stream Benchmark → Benchmark rates**. Choose stream FPS, Windows virtual display Hz, phone Hz and Mbps independently. Auto retains defaults including Cyberpunk's 60 FPS request. Check actual resolution and negotiated codec. The current embedded offer lacks Main10 HDR formats. Choose workload, renderer, pacing, lead and ULL on the benchmark page. The game cap is independent and is verified from Cyberpunk's result. Record actual modes, codec and decoder hint. Discard mismatched configurations from matched comparisons.
 
@@ -101,25 +134,6 @@ The largest timing changes appeared between host submission and phone kernel rec
 Carry the remaining performance targets into gameplay validation and later milestones. Retain the Fold 1440p60/120 Hz screening goals of ≥99.5% even cadence, ≤0.6 ms jitter, ≤17 ms median decoder-output-to-display, ≤35/45 ms median/P95 callback-to-display and ≥59.8 fresh FPS. Track ≥98% ordered cadence at 90/120 and ≥99% at 120/120 with sufficient source frames. Do not mask drops or tail stutter with averages.
 
 **Run passive M5 alongside M4.10.** Start with passive measurements at 60 FPS on 120 Hz using fixed 1.1 and Balanced as references. Validate uncertainty, drift and reset behavior before testing steering. Keep fractional cadence and 1:1 supply limits as separate controls. Carry the ~115 FPS capture limitation into host capture follow-up and packet delivery stalls into M6. No phase steering has been enabled.
-
-### Architecture and validation across rates
-
-Optimise the whole pipeline for the freshest frame that can reliably meet its presentation deadline within the selected preset's latency budget. Express time in both milliseconds and fractions of the **observed** video and display periods. Treat game production rate, Windows capture cadence, encoded stream rate and phone refresh as independent inputs. Track actual bytes per frame and available delivery time alongside the configured bitrate. Preserve user-selected quality settings. Keep hardware and title-specific measurements out of general policy constants.
-
-* Sweep low, medium and high bitrates within each device's supported range, including large frames, changes in scene complexity, link contention and CPU/GPU load. Compare at constant FPS and at similar bits per frame. Record configured, negotiated and measured rates separately. Do not infer link headroom from configured Mbps alone.
-* Include 30, 60, 90 and 120 FPS streams, 59.94/119.88 Hz variants and supported 60/90/120/144 Hz displays. Test 1:1, integer multiples, fractional ratios, slower displays and mid-stream refresh changes. For fractional ratios check both slot distribution and order over time. For slower displays measure intentional skips separately from missed feasible deadlines.
-* Exercise source-limited, surplus, static and changing sources. Measure capture freshness, encoder and network interval tails, decoded readiness, queue depth, actual presentation, sustained thermal behaviour and battery cost. Report per-stage costs alongside the full chain. Compare across sessions and devices before adopting defaults.
-
-### Frame pacing presets
-
-Use the selected preset to set the latency and smoothness priorities. Adjust how it runs using the device's observed refresh rate, stream cadence, presentation timing reliability and decoder behavior. Fall back to a compatible policy with the same priority when timing is unreliable. Keep resolution, stream FPS and bitrate under the user's control.
-
-* **Lowest Latency** prioritizes the newest frame and the earliest feasible refresh.
-* **Balanced** keeps the inherited display-timed queue as a stable option and a benchmark reference.
-* **Adaptive** uses measured timing to balance latency and even presentation, and releases extra wait after bursts.
-* **Smoothest** can use more bounded buffering to absorb jitter. Validate how much it improves cadence over Balanced and what that costs in latency.
-
-Target automatic device-aware tuning within each preset after validation. This goal does not change the current Adaptive lead. Put supported manual pacing overrides under **Advanced**, with an **Auto** value that follows the selected preset. Show the effective policy and any fallback in diagnostics and benchmark exports. Validate the presets at matched stream settings on the Fold 5 and Find N6 before choosing defaults.
 
 ### M4.9E · Wired control · complete
 
@@ -214,6 +228,22 @@ In [M4.7](fold5-m47.md), Fold 5 fullscreen Adaptive 1.1 at 1440p60 HEVC, 50 Mbps
 
 Use the Ethernet control to detect extra delay on a good path and Wi-Fi to test recovery when delivery varies. A transport label alone must never select a deeper queue. Separate the selected video bitrate from how fast each frame's packets are sent.
 
+### Respond to unpredictable delivery
+
+Treat these as hypotheses to test on any transport. Conditions can overlap or change within one frame train. Infer them from same-frame evidence and recent trends, with uncertainty. Never infer spare capacity from silence or nominal link speed.
+
+|Observed condition|Candidate response and guardrail|
+|---|---|
+|Stable delivery or small random variation|Keep the fast path. Spend a bounded reserve only if it prevents measured misses under the preset. Release it when the variation subsides.|
+|Large frame or clustered packet arrivals|Compare send and receive spans by actual bytes and queue depth. Change grouping only if final useful completion improves without increasing backlog.|
+|Rising delay before loss|Check sustained arrival-minus-send spacing growth against source and encoder timing. Test bounded pacing first. A single delay spike cannot establish congestion.|
+|Isolated or burst loss and reordering|Separate late, missing and repaired data. Protect required references and prioritize repairs with useful time left. Bound overhead and verify decoder recovery.|
+|Temporary stall, with or without loss|Expire stale reservations, suppress phase corrections and avoid a catch-up flood. Resume from the newest decodable state, requesting recovery if needed. Measure time back to fresh play.|
+|Sustained demand above available capacity|Bound queue growth and report the unsustainable request and observed deficit. Keep the fixed quality policy unless the user explicitly authorized adaptation within limits. Verify restoration after recovery.|
+|Unknown path, route change or stale feedback|Invalidate old path estimates, use the compatible baseline and collect fresh local evidence before rearming. No speculative rate cut.|
+
+### Experiments
+
 1. **M6.1 — Repeatable link conditions.** Record a clean wired baseline. Apply deterministic delay variation, isolated and burst loss, reordering, stalls, capacity steps and competing traffic on a controlled path. Replay seeds across policies and verify on real Wi-Fi. Record route, Wi-Fi lock acquisition and release, scans where observable, power, thermals and background traffic. A low-latency lock does not prove scans never happened.
 2. **M6.2 — Locate the variation.** [EchoStream](../host/engine/native/src/stream.cpp), [Apollo](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/src/stream.cpp#L1464) and [Sunshine](https://github.com/SunshineStream/Sunshine/blob/ae1f07048efcce70a7a5cc4d50ba274eb185f621/src/stream.cpp#L1811) already pace packet batches at roughly 800 Mbps. Instrument target and actual batch timing, frame sizes, send return, transmit timestamps where available, kernel receipt, reads, FEC and completion. Send return cannot establish wire time. The prior frame's packet spread was a weak warning in M4.6.
 3. **M6.3 — Packet pacing.** Sweep bounded burst sizes and rates at fixed video quality and FEC. Adapt to measured delivery headroom and remaining frame budget. Score first and last packet timing together. Slowing a burst can also delay decode.
@@ -237,6 +267,8 @@ Trace controller/touch sampling through host injection and the next visible resp
 ## M9 · Defaults and release
 
 **No new default qualified.** [Commercial client variability](https://dl.ifip.org/db/conf/networking/networking2024/1570990372.pdf) and the Fold-only trade-offs argue for demonstrated capability classes. Use the [promotion record](performance-acceptance.md) per preset after M4.10, lifecycle checks and relevant milestone evidence. Shadow candidate selection, then stage an opt-in trial against unchanged defaults on B1–B4, C and D. Require whole-session benefit, visible fallbacks, preserved overrides and tested rollback across upgrades. Unknown devices keep the known baseline. No dependency on shipping a phase controller or ABR.
+
+**Generalisation gate.** Apply the [held-out configuration and transition checks](performance-acceptance.md#generalisation-checks) before claiming support beyond a measured cohort. Document the validated operating range, unsupported combinations and evidence for safe behaviour outside that range. A device or title identifier alone cannot establish eligibility. If a policy works only in a measured regime, require observable entry and exit conditions. Otherwise retain the existing preset path.
 
 Select conservative profiles using observed capabilities and confidence. Expose latency, smoothness and quality choices, a diagnostic overlay and manual overrides. Invalidate stale profiles and fall back on regression. Require tests, hardware matrix, long runs, exportable comparisons and rollback before changing defaults. Review matched product comparisons separately from improvements over prior EchoStream releases. Publish eligibility, fallback frequency, known failures and the evidence for each promoted setting.
 

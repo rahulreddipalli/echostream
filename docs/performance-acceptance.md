@@ -34,11 +34,28 @@ A known mismatch invalidates a **matched comparison**. Retain the attempt in the
 3. **B3 variability.** Use a second title with CPU-limited crowded simulation or traversal, plus an irregular producer with asset loads or shader compilation. Record CPU per-core limits, GPU idle/busy, frame-time percentiles, cold/warm cache and loading boundaries. Retain genuine game stalls and attribute them separately. Verify the regime or label it unexercised.
 4. **B4 live.** Fixed start, repeated turn/aim/press sequences at varying phases, scripted route markers plus open play. Include launch, interaction, pause/menu, static scene, scene change and return. Report input type and player variation separately. A built-in flythrough alone cannot pass.
 
-**Minimum screen per candidate.** Automated checks and one targeted A falsifier, then one paired B1 and B2 built-in block and one ≥5 min paired B4 route on healthy Wi-Fi. Use 1440p60 HEVC SDR at the chosen reference bitrate (50 Mbps configured for continuity), measured host and phone rates, first affected preset. Add one wired pair to locate delivery changes. Stop for regression or mismatched configuration. This screens cost and direction only.
+**Minimum screen per candidate.** Automated checks and one targeted A falsifier, then one paired B1 and B2 built-in block and one ≥5 min paired B4 route on healthy Wi-Fi. Use 1440p60 HEVC SDR at the chosen reference bitrate (50 Mbps configured for continuity), measured host and phone rates and the first affected preset when applicable. If this anchor cannot exercise the mechanism, select a supported pair that can, record the reason and retain the anchor as a fallback control where available. Add one wired pair to locate delivery changes. Stop for regression or mismatched configuration. This screens cost and direction only.
 
 **Expanded, by mechanism.** M3 add B3, static, near-threshold source and GPU/encoder backlog. M4/5 add slower displays, 30/60, 60/60 vs 60/120, 90/90 vs 90/120 and 120/120, 59.94/119.88, supported 144 Hz and adaptive transitions. M6 add controlled impairment below. M7 sample low/high bitrates, equal bits/frame and supported AVC, HEVC, AV1, SDR/HDR paths and high-rate 4K120. M8 add audio/input routes. M9 and lifecycle repeat launch, downgrade, unsupported peers and recovery. Label failures to sustain a mode. Keep high-rate work visible even if one endpoint is blocked.
 
 **Promotion.** Independent matched blocks of B1–B4 as relevant, including live play on both phones, a second title and affected presets. Universal work covers all four. Add a distinct decoder and GPU vendor before generalizing across vendors. Include both clean and impaired links plus D. Narrow eligibility to demonstrated classes. Each release sweep rotates a pairwise subset of the remaining dimensions and repeats the anchor and prior worst case. Do not require every rate on every phone for each code edit.
+
+### Generalisation checks
+
+For a policy intended to operate across configurations, describe the eligible range in observable terms before tuning. Include capability limits, quality constraints, timing confidence and the resources it consumes. Keep the proposed thresholds in [the policy matrix](performance-policy.md) provisional. Record actual values, failed requests and time outside eligibility for every attempt.
+
+**A · Generate cases from capabilities.** Use seeded replay or simulation for valid combinations, values just inside and outside limits, missing observations and unsupported requests. Include uncommon aspect ratios, odd or misaligned dimensions, fractional clocks and combinations whose individual fields are valid but whose combined load exceeds a codec or link limit. Verify correct rejection or reported negotiation. Replay cannot establish that a device supports a mode.
+
+|Dimension|Vary independently, then combine high-risk pairs|Check|
+|---|---|---|
+|Resolution and compute|Native, scaled and ultrawide where supported. Change pixel count at fixed FPS and bitrate, then FPS at fixed dimensions. Include high-rate 4K120 where feasible.|Visible vs coded dimensions, alignment, crop, colour, memory, GPU queue, encode/decode service and thermal limits.|
+|Production and presentation|Source below, near and above demand in one session. Independently change host Hz, stream FPS and client Hz. Include near-integer drift, unfamiliar fractional ratios, a slower display and adaptive refresh.|Ordered slots, unique identities, age, intentional omissions, bounded phase error on stable grids, and safe reset on a verified mode change.|
+|Video and wire demand|Low, medium and high supported bitrates at constant FPS, then similar bits/frame across rates. Include scene cuts and keyframes. Compare steady and bursty trains with similar average payload.|Measure actual bytes, parity, arrival and completion tails. Identify whether the bottleneck moved between compute, link and presentation.|
+|Network and feedback|Clean → variable delay → stall → recovery, then persistent contention and relief. Include route handover, reordered or missing feedback and a clean control with feedback disabled.|No stale actuation, unbounded queue growth or oscillation. Score time to recover, lost opportunities, useful repairs, damage and stable-link cost.|
+
+**B–D · Confirm transfer.** Keep at least one supported combination outside the tuning set and one previously unseen delivery trace or impairment sequence for confirmation. Choose a combination outside the usual presets where possible. For instance, run separate matched pairs at 60 FPS on 144 Hz, 120 FPS on 165 Hz and a stream above panel rate where supported. Verify actual rates. Rotate cases across releases to keep the matrix manageable. Run the same uncapped interactive task on baseline and candidate with unchanged user quality. Confirm separately on real variable Wi-Fi. Include an overlap case such as GPU saturation during a delivery stall after isolating both causes.
+
+Freeze the candidate before testing held-out cases. Report predicted vs observed deadlines, peak queue age and bytes, activation and fallback fractions, and guardrails by regime and across the whole session. Apply the same predeclared benefit and harm margins to eligible cases. Ineligible periods must demonstrate safe fallback without material regression. If tuning resumes, reserve fresh confirmation cases. If hardware coverage is blocked, narrow the claim and keep broader deployment experimental.
 
 ### Immediate M4.10 run sheet
 
@@ -97,7 +114,7 @@ Attach proof for **every** item. Missing, blocked or ambiguous evidence keeps th
 9. Repeatable benefit with uncertainty and exposure.
 10. Latency, cadence, freshness, quality, resource and reliability guardrails.
 11. Significant outlier and failure review including unexplained cases.
-12. Compatibility, lifecycle and sustained coverage for intended population.
+12. Compatibility, lifecycle, sustained coverage and [generalisation checks](#generalisation-checks) for the intended population.
 13. Demonstrated deactivation and safe fallback including stale data.
 14. Documented limitations, exclusions and unsupported hardware.
 15. Exercised rollback, preserved preferences and release decision.
