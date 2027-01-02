@@ -255,7 +255,24 @@ def diagnostics(host, client, host_rows, rows, mapping, shown, presents, periods
     return data
 
 
-def report(directory, *, replay=False):
+def matched_cost(host, client, mapped, first, shown):
+    """Additive mean costs, one population of presented IDs and one offset per ID."""
+    fields = ("wait", "handoff", "service", "submit", "transit", "to_output", "to_release", "to_present")
+    points = [stage(host, s) for s in (19, 20, 1, 4, 7)] + [first, stage(client, 5), stage(client, 6), shown]
+    ids = set(mapped).intersection(*points)
+    totals = [0] * len(fields)
+    for fid in ids:
+        # Every host event for this frame uses the clock bound at first submission.
+        # Keep negative transit estimates, which are possible within uncertainty.
+        offset = mapped[fid] - points[4][fid]
+        times = [p[fid] + (offset if i < 5 else 0) for i, p in enumerate(points)]
+        for i, (a, b) in enumerate(zip(times, times[1:])):
+            totals[i] += b-a
+    return {"matched_ids": len(ids), **{"mean_"+k+"_ms": t / len(ids) / MS if ids else None
+                                         for k, t in zip(fields, totals)}}
+
+
+def report(directory, *, replay=False, costs=False):
     snapshots, = directory.glob("*-compositor.json")
     trace, = directory.glob("*-android-[0-9]*[0-9].csv")
     meta, rows = read_trace(trace)
@@ -335,6 +352,8 @@ def report(directory, *, replay=False):
             "excess_ms_over_1_5_period": sum(x - period for x in gaps if x > 1.5 * period) / MS,
             "cadence_incidents": incidents,
             "incidents": gaps_by_stage(presents, shown, stages)}
+    if costs:
+        result["costs"] = matched_cost(host, client, mapped, first, shown)
     if replay:
         from delivery_replay import analyze
         result["replay"] = analyze(result, presents, shown, stages, display["unobservedSpans"],

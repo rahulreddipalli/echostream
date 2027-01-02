@@ -14,7 +14,7 @@ namespace echostream_host {
       if (!benchmark || workload != "cyberpunk" || overridden || request.size() != 3 ||
           request[1] != ' ' || (request[2] != 'F' && request != "A B")) return {};
       const auto arm = request[0];
-      if (arm < 'A' || arm > 'D' || scheduler != (arm < 'C' ? "legacy" : "source")) return {};
+      if (arm < 'A' || arm > 'E' || scheduler != (arm < 'C' ? "legacy" : "source")) return {};
       return {arm, request[2] == 'B'};
     }
 

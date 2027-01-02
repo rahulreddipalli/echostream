@@ -1,5 +1,6 @@
 // Offline two-mailbox model. Only the schedule implementation is production code.
 #include "../native/src/capture_schedule.h"
+#include "../native/src/capture_confidence.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -12,7 +13,7 @@ using Ns = std::int64_t;
 using namespace std::chrono_literals;
 constexpr Ns start = 1'000'000'000;
 constexpr int warm = 64, slots = 768;
-enum class Picker { legacy, production, immediate, bounded };
+enum class Picker { legacy, production, immediate, bounded, confidence, recovery };
 struct Job {
     Ns arrive, pickup = 0, ready = 0, output = 0;
     unsigned id, policy = 0;
@@ -54,14 +55,30 @@ Result replay(const std::vector<Job>& source, Work work, Picker picker, bool byp
     Ns p = work.period;
     assert(p > 0);
     Schedule schedule{std::chrono::nanoseconds{p}};
+    echostream_host::capture_confidence confidence{std::chrono::nanoseconds{p}};
+    const bool gated = picker == Picker::confidence || picker == Picker::recovery;
+    const bool timed = picker == Picker::production || gated;
     Result run;
     Ns available = start, group = 0, creditTick = 0, prior = 0;
     size_t index = 0;
     while (index < source.size()) {
-        bool useSchedule = picker == Picker::production && schedule.policy() != Schedule::mode::learning;
-        bool grouped = picker == Picker::legacy || (picker == Picker::production && !useSchedule);
+        bool useSchedule = timed && schedule.policy() != Schedule::mode::learning &&
+          (!gated || confidence.trusted());
+        bool grouped = picker == Picker::legacy || (timed && !useSchedule);
         Ns due = 0;
-        if (useSchedule) due = schedule.next().time_since_epoch().count();
+        if (useSchedule) {
+            due = schedule.next().time_since_epoch().count();
+            if (gated) {
+                // Offline-only alternative. If the last picture waited over a
+                // quarter period, permit a bounded earlier recovery pickup.
+                const auto &last = run.captured.back();
+                if (picker == Picker::recovery && last.pickup - last.arrive > p/4) {
+                    due = std::max(due, last.pickup + 3*p/4);
+                } else {
+                    due = confidence.next(schedule.next()).time_since_epoch().count();
+                }
+            }
+        }
         else if (grouped && group > available) due = group;
         else if (picker == Picker::bounded && prior) due = std::max(prior + p * 3/4, creditTick - p/4);
         Ns now = due > available ? due + work.wake(due) : available;
@@ -69,6 +86,7 @@ Result replay(const std::vector<Job>& source, Work work, Picker picker, bool byp
         if (source[index].arrive > now + 200'000'000) {
             available = now + 210'000'000; // empty blocking snapshot and 10 ms backoff
             schedule.reset();
+            confidence.reset();
             group = creditTick = prior = 0;
             ++run.resets;
             continue;
@@ -83,8 +101,13 @@ Result replay(const std::vector<Job>& source, Work work, Picker picker, bool byp
         Job job = source[index++];
         job.pickup = now;
         job.ready = now + work.copy(now);
-        job.policy = picker == Picker::production ? unsigned(schedule.policy()) : unsigned(!grouped);
-        if (picker == Picker::production) schedule.observe(job.id, point(job.arrive), point(now));
+        job.policy = useSchedule ? unsigned(schedule.policy()) : unsigned(!grouped);
+        if (timed) schedule.observe(job.id, point(job.arrive), point(now));
+        if (gated) {
+            confidence.observe(job.id, point(job.arrive), point(now));
+            confidence.account(std::chrono::nanoseconds{job.ready - now},
+                               std::chrono::nanoseconds{due > available ? work.wake(due) : 0});
+        }
         // Pickup is a proxy for the legacy frame timestamp. Do not substitute WGC stage 18.
         group = (pollHit ? group : now) + p;
         creditTick = !prior || now > creditTick + p ? now + p : creditTick + p;
@@ -103,7 +126,7 @@ Result replay(const std::vector<Job>& source, Work work, Picker picker, bool byp
         run.displaced += unsigned(index - first);
         Job job = run.captured[index++];
         Ns delta = job.pickup - expected;
-        if (delta < -(p/4) && !(bypass && (picker != Picker::production || job.policy))) {
+        if (delta < -(p/4) && !(bypass && (!timed || job.policy))) {
             ++run.rejected;
             continue;
         }
@@ -143,6 +166,15 @@ std::vector<Job> producer(Ns p, unsigned seed, unsigned regime) {
             case 7: step = i % 200 == 199 ? 350'000'000. / p : .85; break;
             case 8: step = (1'000'000'000. / 144) / p; break;
             case 9: step = (1'001'000'000. / 60) / p; break;
+            // Independent compositor slots with callback jitter and occasional
+            // missed slots. Unlike the legacy synthetic cases this is neither
+            // a flat producer nor a repeating burst.
+            case 10: {
+                const auto slot = std::llround((t-start)/double(p));
+                const int advance = sample() < .035 ? 2 : 1;
+                t = start + Ns(std::llround((slot + advance + .4 * (sample() - .5)) * p));
+                continue;
+            }
             default: assert(false);
         }
         t += std::max<Ns>(1, std::llround(p * step));
@@ -199,9 +231,9 @@ void score(const std::vector<Job>& jobs, Work work, unsigned hz1000, unsigned re
         std::nth_element(series.begin(), series.begin()+k, series.end());
         return double(series[k])/p;
     };
-    const char* names[] = {"m2", "m31", "immediate", "bounded"};
+    const char* names[] = {"m2", "m31", "immediate", "bounded", "confidence", "recovery"};
     const char* supply[] = {"slow","equal","double","surplus","alternating","variable","burst","static",
-                            "fixed144","fixed59_94"};
+                            "fixed144","fixed59_94","jittered"};
     std::cout << work.seed << ',' << hz1000 << ',' << supply[regime] << ',' << work.pressure
               << ',' << names[method] << ',' << bypass << ',' << jobs.size() << ',' << run.overwritten
               << ',' << run.displaced << ',' << run.rejected << ',' << run.resets << ',' << copies
@@ -211,20 +243,24 @@ void score(const std::vector<Job>& jobs, Work work, unsigned hz1000, unsigned re
 }
 // Export synthetic event times only. Keep encoder and arrival traces on
 // the same relative clock for the offline network queue simulation.
-void delivery(unsigned seed) {
+void delivery(unsigned seed, bool confidence) {
     std::cout << "seed,hz1000,regime,pressure,picker,bypass,period,source_id,arrival,output\n";
     for (unsigned hz : {30000, 59940, 90000, 120000}) {
         Ns p = 1'000'000'000'000LL / hz;
-        for (unsigned regime : {1,3,5,6}) {
+        for (unsigned regime : {1,3,5,6,10}) {
+            if (!confidence && regime == 10) continue;
             auto jobs = producer(p,seed,regime);
             for (unsigned pressure : {1,2,3}) {
-                for (Picker picker : {Picker::legacy,Picker::production}) {
+                for (Picker picker : {Picker::legacy,Picker::production,Picker::confidence}) {
+                    if (!confidence && picker == Picker::confidence) continue;
                     for (bool bypass : {false,true}) {
+                        if (confidence && bypass != (picker != Picker::legacy)) continue;
                         auto run = replay(jobs,{p,pressure,seed},picker,bypass);
                         for (const auto& j : run.output) {
                             if (j.output >= start + (warm+slots)*p) break;
                             std::cout << seed << ',' << hz << ',' << regime << ',' << pressure
-                                      << ',' << (picker==Picker::legacy ? "m2" : "m31")
+                                      << ',' << (picker==Picker::legacy ? "m2" :
+                                                 picker==Picker::production ? "m31" : "confidence")
                                       << ',' << bypass << ',' << p << ',' << j.id
                                       << ',' << j.arrive-start << ',' << j.output-start << '\n';
                         }
@@ -239,21 +275,22 @@ void delivery(unsigned seed) {
 int main(int argc, char** argv) {
     check();
     if (argc == 1) return 0;
-    if (argc == 3 && std::string(argv[1]) == "--delivery") {
-        delivery(unsigned(std::stoul(argv[2])));
+    if (argc == 3 && (std::string(argv[1]) == "--delivery" || std::string(argv[1]) == "--confidence-delivery")) {
+        delivery(unsigned(std::stoul(argv[2])), std::string(argv[1]) == "--confidence-delivery");
         return 0;
     }
     std::cout.precision(10);
     std::cout << "seed,millihz,supply,pressure,picker,bypass,produced,overwritten,displaced,rejected,resets,"
                  "copies,fresh,gaps,age50,age95,interval99,worst,compressed,interval01\n";
-    for (int arg = 1; arg < argc; ++arg) {
+    const bool candidate = std::string(argv[1]) == "--confidence";
+    for (int arg = candidate ? 2 : 1; arg < argc; ++arg) {
         unsigned seed = unsigned(std::stoul(argv[arg]));
         for (unsigned hz : {23976, 30000, 59940, 60000, 90000, 119880, 120000, 144000, 240000}) {
             Ns p = 1'000'000'000'000LL / hz;
-            for (unsigned source = 0; source < 10; ++source) {
+            for (unsigned source = 0; source < (candidate ? 11u : 10u); ++source) {
                 auto jobs = producer(p, seed, source);
                 for (unsigned pressure = 1; pressure <= 4; ++pressure)
-                    for (unsigned method = 0; method < 4; ++method)
+                    for (unsigned method = 0; method < (candidate ? 6u : 4u); ++method)
                         for (bool bypass : {false, true})
                             score(jobs, {p, pressure, seed}, hz, source, method, bypass);
             }

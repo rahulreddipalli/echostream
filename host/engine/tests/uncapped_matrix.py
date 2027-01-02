@@ -74,8 +74,8 @@ def pair_details(trace, rate, packets, batches, selected, client, shown, frames,
                                     default=None)
 
 
-def replay(folder, link, fps, scheduler="legacy"):
-    result = report(folder)
+def replay(folder, link, fps, scheduler="legacy", costs=False):
+    result = report(folder, costs=costs)
     meta = result["meta"]
     scene, = folder.glob("*-game.json")
     game = json.loads(scene.read_text(encoding="utf-8-sig"))
@@ -113,6 +113,10 @@ def replay(folder, link, fps, scheduler="legacy"):
     incidents = analyze_run(folder, lambda *args: pair_details(*args, frames, times))
     if sum(r["core"] for r in incidents) != display["core_gaps50"]:
         raise ValueError("inconsistent incident count")
+    if costs:
+        record.update(result["costs"])
+        record["arrival_p99"] = row["arrival_p99"]
+        record["surface_p99"] = row["surface_p99"]
     return meta["run_id"], record, incidents
 
 

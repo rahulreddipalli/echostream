@@ -14,6 +14,7 @@ SIZE = 1408
 WARM, SCORE = 64, 768
 RATES = {30000:12,59940:30,90000:55,120000:90}
 POLICIES = ("m2_0","m2_1","m31_0","m31_1")
+CONFIDENCE = ("m2_0","m31_1","confidence_1")
 
 
 def links(period,mbps):
@@ -95,7 +96,7 @@ def exposure(frames):
                 weighted=sum(i*n for i,n in enumerate(sizes,1)))
 
 
-def run(path, timing_control=False):
+def run(path, timing_control=False, policies=POLICIES):
     seen = set()
     with path.open(encoding="utf-8-sig",newline="") as f:
         reader = csv.reader(f)
@@ -108,7 +109,7 @@ def run(path, timing_control=False):
             seen.add(key)
             seed,hz,regime,pressure = map(int,key[:4])
             policy = "_".join(key[4:])
-            if policy not in POLICIES:
+            if policy not in policies:
                 raise ValueError("unknown policy")
             p = 10**12//hz
             mbps = RATES[hz]
@@ -142,6 +143,7 @@ def run(path, timing_control=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--confidence", action="store_true")
     parser.add_argument("--timing-control",action="store_true",
                         help="noncausal equally spaced train, whole-train drops only")
     for name in ("screen","holdout","output"):
@@ -149,7 +151,7 @@ def main():
     args = parser.parse_args()
     rows = []
     for path in (args.screen,args.holdout):
-        rows.extend(run(path,args.timing_control))
+        rows.extend(run(path,args.timing_control,CONFIDENCE if args.confidence else POLICIES))
         print(len(rows),flush=True)
     save_csv(args.output,rows)
 

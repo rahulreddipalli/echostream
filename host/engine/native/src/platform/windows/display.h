@@ -174,6 +174,7 @@ namespace platf::dxgi {
 
     int client_frame_rate;
     int window_encode_millihz {};
+    bool confidence_experiment {};
 
     DXGI_FORMAT capture_format;
     D3D_FEATURE_LEVEL feature_level;

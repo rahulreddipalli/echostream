@@ -21,6 +21,8 @@ ORDER = (
 GAP_FIELDS = """start_s core display_gap_ms status delivery_screen game_peak_ms arrival_ms pickup_ms
 ready_ms send_end_ms last_kernel_ms complete_ms output_ms receipt_expected receipt_missing
 receipt_compressed control_send_end_ms control_last_kernel_ms""".split()
+FIRST_PASS = "light-A ultra-E light-D ultra-A light-E ultra-D".split()
+CONFIDENCE_ORDER = [case+"-F" for case in FIRST_PASS + FIRST_PASS[::-1] + FIRST_PASS[::-1] + FIRST_PASS]
 
 
 def pct(xs, quantile=95):
@@ -36,7 +38,13 @@ def validate(row, arm, background):
         raise ValueError("invalid event order")
     if row["schedule"] not in range(4) or (arm in "AB" and row["schedule"]):
         raise ValueError("unexpected pickup schedule")
-    bypass = arm == "B" or (arm == "D" and row["schedule"] != 0)
+    reason = row.get("confidence", 0)
+    if arm == "E":
+        if reason not in (1, 2, 3) or (reason == 2) != bool(row["schedule"]):
+            raise ValueError("missing confidence evidence")
+    elif reason:
+        raise ValueError("candidate used in control")
+    bypass = arm == "B" or (arm in ("D", "E") and row["schedule"] != 0)
     diff = row["input"] - row["deadline"]
     tol = row["tolerance"]
     reject = diff < -tol and not bypass
@@ -82,6 +90,46 @@ def resources(folder):
                 host_cores=(cpu[-1][1]-cpu[0][1])/(cpu[-1][0]-cpu[0][0]).total_seconds())
 
 
+def recovery(samples, period=NS//120):
+    # We know when the replacement was published. Its predecessor's timestamp
+    # is missing. Count exposure to a shorter floor, never infer a save.
+    active = early = exposed = overdue = transitions = 0
+    for previous, current in zip(samples, samples[1:]):
+        if not current["replaced"] or not current["schedule"]:
+            continue
+        active += 1
+        gap = current["pickup"] - previous["pickup"]
+        early += gap < period
+        exposed += (3*period//4 < current["available"]-previous["pickup"] <= 7*period//8)
+        overdue += previous["pickup"]-previous["available"] > period//4
+        transitions += not previous["schedule"]
+    return dict(scheduled_overwrite_events=active, subperiod_overwrites=early,
+                floor_exposed=exposed, after_old_pickup=overdue, after_fallback=transitions)
+
+
+def consistency(samples, period):
+    """Compositor only. Include every observed presentation, even without a video ID."""
+    times = [t for t, _ in samples if NS <= t < 63*NS]
+    gaps = [b-a for a, b in zip(times, times[1:])]
+    if not gaps or min(gaps) <= 0 or period <= 0:
+        raise ValueError("invalid compositor timeline")
+    slots = [round(dt/period) for dt in gaps]
+    # Count observed presentations in each rolling [t, t + 1s) starting
+    # immediately after a presentation. Include the beginning of the core.
+    right, minimum = 0, len(times)
+    for left in range(len(times)+1):
+        start = NS if left == 0 else times[left-1] + 1
+        if start > 62*NS:
+            break
+        right = max(right, left)
+        while right < len(times) and times[right] < start+NS:
+            right += 1
+        minimum = min(minimum, right-left)
+    return dict(core_p99_ms=pct(gaps, 99)/1e6, core_p999_ms=pct(gaps, 99.9)/1e6,
+                core_worst_ms=max(gaps)/1e6, core_missed_slots=sum(max(0,s-1) for s in slots),
+                core_holds3=sum(s >= 3 for s in slots), core_worst_second=minimum)
+
+
 def detail(folder, arm, background):
     rows = decisions(folder, arm, background)
     trace, = (p for p in folder.glob("host-benchmark-*.csv") if not p.name.endswith("-source.csv"))
@@ -91,7 +139,8 @@ def detail(folder, arm, background):
     seen = set(rejected)
     if len(expected)-len(rejected) > lost or rejected != [seq for seq in expected if seq in seen]:
         raise ValueError("rejection trace mismatch")
-    ids = [f for t, f in observations(folder)["samples"] if NS <= t < 63*NS and f is not None]
+    obs = observations(folder)
+    ids = [f for t, f in obs["samples"] if NS <= t < 63*NS and f is not None]
     lo, hi = ids[0], ids[-1]
     samples = [r for r in rows if frames[lo]["18"][1] < r["seq"] <= frames[hi]["18"][1]]
     accepted = [r for r in samples if r["frame"]]
@@ -118,6 +167,13 @@ def detail(folder, arm, background):
                **resources(folder))
     for a, b in [("callback", "available"), ("available", "pickup"), ("pickup", "dequeue")]:
         out[a+"_to_"+b+"_p95"] = pct([(r[b]-r[a])/1e6 for r in samples])
+    if "confidence" in rows[0]:
+        states = [r["confidence"] for r in samples]
+        out.update(consistency(obs["samples"], obs["periods"][0]))
+        out.update(recovery(samples))
+        out.update(learning_or_unstable=states.count(1), pressure=states.count(3),
+                   transitions=sum(a != b for a, b in zip(states, states[1:])),
+                   scheduled_pct=100*out["scheduled"]/len(samples))
     with trace.open(encoding="utf-8-sig") as src:
         next(src)
         next(src)
@@ -150,15 +206,21 @@ def detail(folder, arm, background):
     return out
 
 
-def analyze(folder):
+def analyze(folder, confidence=False):
     index, profile, arm, focus, *_ = folder.name.split("-")
-    if not 1 <= int(index) <= len(ORDER) or ORDER[int(index)-1] != f"{profile}-{arm}-{focus}":
+    order = CONFIDENCE_ORDER if confidence else ORDER
+    link = "wifi" if confidence and int(index) <= 12 else "wired"
+    if confidence and folder.name.split("-")[4:5] != [link]:
+        raise ValueError("wrong transport block")
+    if not 1 <= int(index) <= len(order) or order[int(index)-1] != f"{profile}-{arm}-{focus}":
         raise ValueError("unknown trial")
     expected = folder.parent / ("game-light.json" if profile == "light" else "game-1.json")
     if expected.read_bytes() != (folder/"input.json").read_bytes():
         raise ValueError("wrong game profile")
     extra = detail(folder, arm, focus == "B")
-    run_id, record, incidents = replay(folder, "wired", 120, "legacy" if arm in "AB" else "source")
+    if confidence and ("pressure" not in extra or extra["focus"] != "background"):
+        raise ValueError("wrong probe or focus")
+    run_id, record, incidents = replay(folder, link, 120, "legacy" if arm in "AB" else "source", costs=True)
     # Old core_unexplained sees only replacements on *accepted* pickups
     # and counts encoded frames without a new picture in its output rate.
     residual = (record["core_retrieved"] - record["core_emitted"] - extra["logged_rejects"]
@@ -174,12 +236,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--confidence", action="store_true", help="require the full 24-trial M3.2c matrix")
     args = parser.parse_args()
     results, gaps, ids = [], [], set()
     for folder in sorted(args.archive.glob("[0-9][0-9]-*")):
         if not (folder/"pass.txt").exists():
             continue
-        run, record, incidents = analyze(folder)
+        run, record, incidents = analyze(folder, args.confidence)
         if not run or run in ids:
             raise ValueError("missing or duplicate trial")
         ids.add(run)
@@ -188,6 +251,8 @@ def main():
         print(folder.name, record["focus"], record["core_encode_hz"], record["core_cadence"], flush=True)
     if not results:
         raise ValueError("no completed trials")
+    if args.confidence and [int(r["trial"][:2]) for r in results] != list(range(1,25)):
+        raise ValueError("incomplete or duplicate M3.2c trial")
     save_csv(args.output, results)
     with args.output.with_name(args.output.stem+"-gaps.csv").open("w", encoding="utf-8", newline="") as dest:
         writer = csv.DictWriter(dest, fieldnames=["trial", *GAP_FIELDS], lineterminator="\n")

@@ -6,7 +6,7 @@ from math import isfinite
 from pathlib import Path
 from statistics import median
 
-from capture_delivery import SCORE,POLICIES,RATES
+from capture_delivery import SCORE,POLICIES,RATES,CONFIDENCE
 from fold_replay import load_csv,save_csv
 
 SCENES = (1,3,5,6)
@@ -27,7 +27,9 @@ def compare(base,row):
     return dict(**delta,**reasons,benefit=benefit,passed=benefit and not any(reasons.values()))
 
 
-def paired(rows):
+def paired(rows, confidence=False):
+    policies = CONFIDENCE if confidence else POLICIES
+    scenes = SCENES + (10,) if confidence else SCENES
     cells = {}
     for r in rows:
         seed,hz,regime,pressure = (int(r[k]) for k in ("seed","hz","regime","pressure"))
@@ -41,10 +43,10 @@ def paired(rows):
                 or not values["goodput"]<=values["payload"]<=values["wire"]):
             raise ValueError("invalid accounting")
         cells[key] = values
-    expected = set(product((251,673),RATES,SCENES,PRESSURES,POLICIES,LINKS))
+    expected = set(product((251,673),RATES,scenes,PRESSURES,policies,LINKS))
     if cells.keys()!=expected:
         raise ValueError("unbalanced matrix")
-    for seed,hz,regime,pressure,policy in product((251,673),RATES,SCENES,PRESSURES,POLICIES[1:]):
+    for seed,hz,regime,pressure,policy in product((251,673),RATES,scenes,PRESSURES,policies[1:]):
         block = seed,hz,regime,pressure
         scores = {}
         for link in LINKS:
@@ -80,7 +82,8 @@ def summary(rows):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--confidence", action="store_true")
     parser.add_argument("results",type=Path)
     parser.add_argument("summary",type=Path)
     args = parser.parse_args()
-    save_csv(args.summary,list(summary(paired(load_csv(args.results)))))
+    save_csv(args.summary,list(summary(paired(load_csv(args.results),args.confidence))))

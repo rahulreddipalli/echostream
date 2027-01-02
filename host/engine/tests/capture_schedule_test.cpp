@@ -1,13 +1,52 @@
 #include "../native/src/capture_schedule.h"
 #include "../native/src/capture_experiment.h"
+#include "../native/src/capture_confidence.h"
 #include <cassert>
 
 using namespace std::chrono_literals;
 using schedule = echostream_host::capture_schedule;
 
 int main() {
+  for (int hz : {24, 60, 90, 120, 144, 240}) {
+    const auto period = std::chrono::nanoseconds(1s) / hz;
+    echostream_host::capture_confidence confidence(period);
+    schedule::time now {1s};
+    unsigned id = 0;
+    auto step = [&](auto dt) {
+      now += dt;
+      confidence.observe(++id, now, now);
+      confidence.account(0ns, 0ns);
+    };
+    for (int i = 0; i < 24; ++i) step(period);
+    assert(!confidence.trusted());
+    step(period);
+    assert(confidence.trusted());
+    assert(confidence.next(now) == now + period * 7 / 8);
+    assert(confidence.next(now + period) == now + period);
+    confidence.account(period, 0ns);
+    assert(confidence.pressured() && !confidence.trusted());
+    for (int i = 0; i < 71; ++i) step(period);
+    assert(!confidence.trusted());
+    step(period);
+    assert(confidence.trusted());
+    confidence.account(0ns, period);
+    assert(!confidence.trusted());
+    step(4 * period);
+    assert(!confidence.pressured() && !confidence.trusted());
+    for (int i = 0; i < 24; ++i) step(period);
+    assert(confidence.trusted());
+    for (int i = 0; i < 12; ++i) step(i % 2 ? period/2 : period*3/2);
+    assert(!confidence.trusted());
+    for (int i = 0; i < 24; ++i) step(period);
+    assert(confidence.trusted());
+    confidence.observe(id, now, now);
+    assert(!confidence.trusted());
+    confidence.reset();
+    for (int i = 0; i < 50; ++i) { ++id; step(period); }
+    assert(!confidence.trusted());
+  }
   using lab = echostream_host::capture_experiment;
-  for (auto request : {"A F", "A B", "B F", "C F", "D F"}) {
+  for (auto request : {"A F", "A B", "B F", "C F", "D F", "E F"}) {
     auto scheduler = request[0] < 'C' ? "legacy" : "source";
     auto active = lab::select(request, true, "cyberpunk", scheduler, false);
     assert(active.arm == request[0] && active.background == (request[2] == 'B'));
@@ -21,7 +60,7 @@ int main() {
       assert(active.bypass(scheduled, true) == (active.arm == 'B' || (active.arm != 'C' && scheduled)));
     }
   }
-  for (auto bad : {"", "A", "A F ", "B B", "B 1", "C B", "D B", "E F"}) {
+  for (auto bad : {"", "A", "A F ", "B B", "B 1", "C B", "D B", "E B", "F F"}) {
     assert(!lab::select(bad, true, "cyberpunk", "legacy", false).arm);
     assert(!lab::select(bad, true, "cyberpunk", "source", false).arm);
   }

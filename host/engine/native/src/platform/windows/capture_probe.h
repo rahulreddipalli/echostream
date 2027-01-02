@@ -62,7 +62,7 @@ namespace echostream_host {
         if (!dir || !*dir) return;
         auto path = std::filesystem::path(dir) / ("decisions-" + std::to_string(ns(rows.front().dequeued)) + ".csv");
         std::ofstream out(path);
-        out << "arm,background,overflow,seq,replaced,schedule,wgc_100ns,qpc,qpc_hz,sampled,source,callback,available,pickup,dequeue,input,deadline,tolerance,used,frame,bypass,foreground\n";
+        out << "arm,background,overflow,seq,replaced,schedule,wgc_100ns,qpc,qpc_hz,sampled,source,callback,available,pickup,dequeue,input,deadline,tolerance,used,frame,bypass,foreground,confidence\n";
         for (const auto &r : rows) {
           const auto &s = r.sample;
           out << target.experiment.arm << ',' << target.experiment.background << ',' << overflow << ','
@@ -70,7 +70,7 @@ namespace echostream_host {
               << s.qpc << ',' << s.qpc_hz << ',' << ns(s.sampled) << ',' << ns(s.source) << ','
               << ns(s.callback) << ',' << ns(s.arrived) << ',' << ns(s.consumed) << ',' << ns(r.dequeued) << ','
               << ns(r.input) << ',' << ns(r.deadline) << ',' << r.tolerance_ns << ',' << ns(r.used) << ','
-              << r.frame << ',' << r.bypass << ',' << r.foreground << '\n';
+              << r.frame << ',' << r.bypass << ',' << r.foreground << ',' << s.confidence << '\n';
         }
       } catch (const std::exception &) {
         // Missing traces invalidate a trial, never interrupt session cleanup.

@@ -1,7 +1,8 @@
 import unittest
 from collections import Counter
 
-from capture_factorial import ORDER, validate
+from capture_factorial import ORDER, CONFIDENCE_ORDER, NS, consistency, validate
+from receive_report import matched_cost
 
 
 def sample(**changes):
@@ -14,6 +15,42 @@ def sample(**changes):
 
 
 class CaptureFactorialTest(unittest.TestCase):
+    def test_worst_second_can_straddle_two_windows(self):
+        # Remove eight neighbouring 10-ms presentations crossing a second.
+        samples = [(NS+i*10_000_000, None) for i in range(6200) if not 96 <= i < 104]
+        data = consistency(samples, 10_000_000)
+        self.assertEqual(data["core_worst_second"], 92)
+        self.assertEqual(data["core_missed_slots"], 8)
+        self.assertEqual(data["core_worst_ms"], 90)
+        self.assertEqual(data["core_holds3"], 1)
+
+    def test_confidence_matrix(self):
+        self.assertEqual(len(CONFIDENCE_ORDER), 24)
+        for start in (0, 12):
+            block = CONFIDENCE_ORDER[start:start+12]
+            self.assertEqual(set(block[:6]), {f"{p}-{a}-F" for p in ("light", "ultra") for a in "ADE"})
+            self.assertEqual(block[:6], block[6:][::-1])
+
+    def test_confidence_requires_matching_telemetry(self):
+        validate(sample(arm="E", confidence=2, schedule=1, bypass=1), "E", False)
+        for mode in (1, 3):
+            validate(sample(arm="E", confidence=mode), "E", False)
+        for changes in (dict(confidence=0), dict(confidence=2), dict(confidence=1, schedule=2),
+                        dict(confidence=3, bypass=1), dict(confidence=2, schedule=1)):
+            with self.assertRaises(ValueError):
+                validate(sample(arm="E", **changes), "E", False)
+        with self.assertRaises(ValueError):
+            validate(sample(confidence=1), "A", False)
+
+    def test_same_frame_means_exclude_partial_ids_and_keep_signed_transit(self):
+        host = {1: {19: 100, 20: 120, 1: 130, 4: 140, 7: 150}, 2: {19: 99}}
+        client = {1: {5: 208, 6: 215}, 2: {5: 250, 6: 290}}
+        data = matched_cost(host, client, {1: 200, 2: 210}, {1: 198, 2: 220}, {1: 230, 2: 300})
+        self.assertEqual(data.pop("matched_ids"), 1)
+        self.assertEqual(data["mean_transit_ms"], -2e-6)
+        self.assertAlmostEqual(sum(data.values()), 80e-6)
+        self.assertIsNone(matched_cost(host, client, {}, {}, {})["mean_wait_ms"])
+
     def test_plan(self):
         self.assertEqual(len(ORDER), 20)
         self.assertEqual(set(ORDER[:4]), {f"{p}-A-{f}" for p in ("ultra", "light") for f in "FB"})

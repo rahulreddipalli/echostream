@@ -32,7 +32,7 @@ def compare(base, row):
                 compression_loss=short > .5, **guards)
 
 
-def paired(paths):
+def paired(paths, confidence=False):
     groups = defaultdict(dict)
     for path in paths:
         with path.open(encoding="utf-8-sig", newline="") as src:
@@ -46,7 +46,8 @@ def paired(paths):
                     raise ValueError("duplicate")
                 groups[key][method] = row
     for (seed, rate, supply, pressure), methods in groups.items():
-        if set(methods) != {f"{m}_{b}" for b in (0,1) for m in ("m2","m31","bounded","immediate")}:
+        policies = ("m2","m31","bounded","immediate") + (("confidence","recovery") if confidence else ())
+        if set(methods) != {f"{m}_{b}" for b in (0,1) for m in policies}:
             raise ValueError("incomplete controls")
         if len({row["produced"] for row in methods.values()}) != 1:
             raise ValueError("mismatched supply")
@@ -75,10 +76,11 @@ def summarize(rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--confidence", action="store_true")
     parser.add_argument("csv", type=Path)
     parser.add_argument("paths", type=Path, nargs="+")
     args = parser.parse_args()
-    result = list(summarize(paired(args.paths)))
+    result = list(summarize(paired(args.paths,args.confidence)))
     with args.csv.open("w", encoding="utf-8", newline="") as out:
         writer = csv.DictWriter(out, fieldnames=result[0].keys(), lineterminator="\n")
         writer.writeheader()

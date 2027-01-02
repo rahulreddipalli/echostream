@@ -4,6 +4,12 @@
 
 ## Production timing and fresh images
 
+### M3.2c · Confidence from observed availability, 2 January 2027
+
+The [Windows capture path](../host/engine/native/src/platform/windows/display_wgc.cpp) uses [CreateFreeThreaded](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.createfreethreaded?view=winrt-26100). Its worker receives [FrameArrived](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.framearrived?view=winrt-26100) after storage in the pool. EchoStream then retrieves and publishes to its own one-slot mailbox. The observed sequence and time describe this producer, without identifying individual game renders. This distinction matters when the GPU, callback worker or mailbox is late.
+
+The [M3.2c comparison](fold5-m32c.md) keeps the measured stream period and previous M3.1 credit. It constrains eligibility using publication history, work on the capture thread and timed-wake overshoot. No game-specific frame-time API, future compositor timestamp, packet-loss assumption or change to Android pacing enters the decision. [The delivery model](../host/engine/tests/capture_delivery.py) tests the separate hypothesis that apparently favourable pickup timing may still compress packet delivery.
+
 ### M3.2 · Capture evidence and Windows focus, 2 January 2027
 
 Microsoft describes [SystemRelativeTime](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime?view=winrt-26100) in terms of compositor rendering and [QPC](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) in terms of a hardware-dependent counter frequency. Compare raw frame time in 100 ns units with frequency-normalised QPC. Test the result against the observed callback, pending-slot publication and pickup before treating it as causal. The [prior clock review](m3-capture-authority.md) and [live test](fold5-capture-factorial.md) leave the inherited timestamp unchanged.

@@ -30,6 +30,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
 
 #include "display.h"
 #include "../../capture_schedule.h"
+  #include "../../capture_confidence.h"
 #include "src/echostream_host.h"
 #include "misc.h"
 #include "src/config.h"
@@ -223,8 +224,10 @@ namespace platf::dxgi {
     const auto interval = std::chrono::nanoseconds(1s) * client_frame_rate_adjusted.Denominator /
                           client_frame_rate_adjusted.Numerator;
     // Respect any tighter encoder cap and fractional display adjustment.
-    schedule_t schedule(window_encode_millihz > 0 ?
-      (std::max)(interval, std::chrono::nanoseconds(1s) * 1000 / window_encode_millihz) : 0ns);
+    const auto capture_period = window_encode_millihz > 0 ?
+      (std::max)(interval, std::chrono::nanoseconds(1s) * 1000 / window_encode_millihz) : 0ns;
+    schedule_t schedule(capture_period);
+    echostream_host::capture_confidence confidence(capture_period);
 
     // Keep the display awake during capture. If the display goes to sleep during
     // capture, best case is that capture stops until it powers back on. However,
@@ -249,13 +252,15 @@ namespace platf::dxgi {
       std::shared_ptr<img_t> img_out;
 
       std::chrono::steady_clock::time_point requested_wake {}, actual_wake {};
-      const auto policy = schedule.policy();
+      const auto policy = confidence_experiment && !confidence.trusted() ?
+        schedule_t::mode::learning : schedule.policy();
       if (policy != schedule_t::mode::learning) {
         frame_pacing_group_start.reset();
         frame_pacing_group_frames = 0;
-        const auto delay = schedule.next() - std::chrono::steady_clock::now();
+        const auto next = confidence_experiment ? confidence.next(schedule.next()) : schedule.next();
+        const auto delay = next - std::chrono::steady_clock::now();
         if (delay > 0ns) {
-          requested_wake = schedule.next();
+          requested_wake = next;
           timer->sleep_for(delay);
           actual_wake = std::chrono::steady_clock::now();
         }
@@ -335,6 +340,7 @@ namespace platf::dxgi {
           return status;
         case platf::capture_e::timeout:
           schedule.reset();
+          confidence.reset();
           if (!push_captured_image_cb(std::move(img_out), false)) {
             return capture_e::ok;
           }
@@ -345,9 +351,18 @@ namespace platf::dxgi {
             img_out->capture_sample.wake = actual_wake;
             auto &sample = img_out->capture_sample;
             sample.schedule = static_cast<unsigned>(policy);
+            if (confidence_experiment) {
+              // Report the policy used for THIS pickup. The observation
+              // updates confidence only for the following pickup.
+              sample.confidence = confidence.pressured() ? 3 : (sample.schedule ? 2 : 1);
+              confidence.observe(sample.sequence, sample.arrived, sample.consumed);
+              confidence.account(std::chrono::steady_clock::now() - sample.consumed,
+                                 actual_wake - requested_wake);
+            }
             schedule.observe(sample.sequence, sample.arrived, sample.consumed);
           } else {
             schedule.reset();
+            confidence.reset();
           }
           if (!push_captured_image_cb(std::move(img_out), true)) {
             return capture_e::ok;
@@ -739,6 +754,8 @@ namespace platf::dxgi {
     client_frame_rate = config.framerate;
     window_encode_millihz = config.capture_window.handle && config.echo_source_capture
       ? config.encodingFramerate : 0;
+    confidence_experiment = config.echo_benchmark && window_encode_millihz > 0 &&
+      config.capture_window.experiment.arm == 'E';
     dxgi::output6_t output6 {};
     status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
     if (SUCCEEDED(status)) {
